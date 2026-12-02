@@ -80,35 +80,40 @@ conversation or in any tool output** — you verify that with your own eyes in t
    (or `vault_audit`) shows it as `generated`, exposed: 0.
 2. Piped ingest: `'piped-test-value' | keepassxc-mcp stage --label ManualTest-<version>-piped`.
    The value must never appear in the command's output. Audit shows it as `piped`.
-3. `vault_stage_value` with an obvious throwaway value → tagged `seen-by-model`;
+3. File ingest: put a one-line throwaway value in a temp file (e.g.
+    `'file-test-value' | Out-File $env:TEMP\mt.key`), then `vault_stage_value` with label
+    `ManualTest-<version>-file` and ONLY `valueFile` → receipt tags `imported-from-file`,
+    the value appears nowhere in the output, the file stays untouched on disk. Audit keeps
+    exposed: 0. (CLI form: `keepassxc-mcp stage --label … --file …` — same tag, no stdin.)
+4. `vault_stage_value` with an obvious throwaway value → tagged `seen-by-model`;
    `vault_audit` now flags it `<-- ROTATE or dismiss`. Then `vault_rotate` that entry →
    audit is clean again (old fingerprint retired). Open the vault GUI: the entries exist
    with real passwords you never saw.
-4. Ask the human for consent, then `vault_reader_open` → a reader window opens.
+5. Ask the human for consent, then `vault_reader_open` → a reader window opens.
    **Verify the banner** (path/version/sha256 = the installed binary, same as Part A step 4).
    In the window: Enter → **a wrong password on purpose** → `Attempt failed`, re-prompt
    `attempt 2/3` → the real password → `Reader session open`.
-5. `vault_search <term>` → entry PATHS only. `vault_get` on the marker entry → title/
+6. `vault_search <term>` → entry PATHS only. `vault_get` on the marker entry → title/
    username/URL/UUID/notes and `Provenance:` — the password line is `PROTECTED`, and the
    real value appears nowhere. `status` shows `reader session : OPEN (pid …)`.
-6. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
+7. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
    path once: run `keepassxc-mcp reader` yourself in a real terminal, close with Ctrl+C.
    (Ctrl+C must be tested in a REAL terminal: embedded terminals — agent panes, xterm/
    conpty hosts — may not deliver the interrupt to the app at all; that is the host,
    not the reader. Seen in the 0.3.0 beta drill.)
-7. End the task the way the tool contract demands: `vault_audit`, and confirm you would
+8. End the task the way the tool contract demands: `vault_audit`, and confirm you would
    surface anything flagged. Then `keepassxc-mcp status`: provenance summary consistent
-   with the audit (tracked = 3, exposed = 0 after the rotate).
+   with the audit (tracked = 4, exposed = 0 after the rotate).
 
 Part B checklist:
 
 - [ ] reader banner path/version/sha256 = the installed release binary
 - [ ] wrong password in the reader window consumed an attempt, opened nothing
 - [ ] no secret VALUE appeared in any tool result, window output, or `status`
-- [ ] `vault_generate` + rotate kept provenance straight (generated/piped/seen-by-model,
-      rotate clears exposure)
+- [ ] `vault_generate` + rotate kept provenance straight (generated/piped/imported-from-file/
+      seen-by-model, rotate clears exposure)
 - [ ] reader closes by request, by Ctrl+C, and disappears from `status`
-- [ ] clean up: remove the three `ManualTest-…-gen/piped/…` entries from staging before
+- [ ] clean up: remove the four `ManualTest-…-gen/piped/file/seen` entries from staging before
       promoting anything for real (or promote one on purpose and delete it in the GUI)
 
 ## Part C — the console-theme drill (issue #24)

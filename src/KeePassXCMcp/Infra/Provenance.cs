@@ -4,13 +4,15 @@ using System.Text.Json.Serialization;
 namespace KeePassXCMcp.Infra;
 
 /// <summary>How a value got into the vault (SPEC.md E3). This is the whole point of the
-/// sidecar: `generated`/`piped` values were never visible to any model; `seen-by-model`
-/// values must be surfaced for rotation at end of task (P1: security before automation).</summary>
+/// sidecar: `generated`/`piped`/`imported-from-file` values were never visible to any
+/// model; `seen-by-model` values must be surfaced for rotation at end of task
+/// (P1: security before automation).</summary>
 public static class Origin
 {
     public const string Generated = "generated"; // created by keepassxc-cli's generator (F1/F10)
     public const string Piped = "piped";         // flowed via stdin into `stage` (F2.1)
-    public const string SeenByModel = "seen-by-model"; // passed through agent context (F2.2/F3)
+    public const string Imported = "imported-from-file"; // server read a one-line file (F2.2) — never in a context
+    public const string SeenByModel = "seen-by-model"; // passed through agent context (F2.3/F3)
 }
 
 public sealed class ProvenanceRecord

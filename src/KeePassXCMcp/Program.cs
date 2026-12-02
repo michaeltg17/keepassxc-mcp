@@ -219,9 +219,11 @@ static async Task<int> RunGenerateAsync(string[] args)
     }
 }
 
-/// <summary>F2.1: pipe a service-generated value straight into staging WITHOUT any agent
-/// seeing it: `gh api … | keepassxc-mcp stage --label Services/github-token`. The value
-/// flows stdin → keepassxc-cli stdin; provenance is recorded as 'piped'.</summary>
+/// <summary>F2.1/F2.2: put a service-generated value into staging WITHOUT any agent
+/// seeing it: `gh api … | keepassxc-mcp stage --label Services/github-token` (value on
+/// stdin, provenance 'piped') or `keepassxc-mcp stage --label … --file <path>` (value
+/// read from a one-line file, provenance 'imported-from-file'). The value never appears
+/// in this command's output.</summary>
 static async Task<int> RunStageVerbAsync(string[] args)
 {
     VaultConfig cfg;
@@ -237,30 +239,51 @@ static async Task<int> RunStageVerbAsync(string[] args)
     }
 
     var label = Flag(args, "--label");
+    var file = Flag(args, "--file");
     if (string.IsNullOrWhiteSpace(label))
     {
-        ConsoleUi.ForStderrDefaultTheme().Line("usage: echo <value> | keepassxc-mcp stage --label <group/entry> [--notes text]   (value is read from stdin, one line)", Tone.Error);
+        ConsoleUi.ForStderrDefaultTheme().Line("usage: echo <value> | keepassxc-mcp stage --label <group/entry> [--notes text]   (value is read from stdin, one line) — or --file <path> to read the one-line value from a file", Tone.Error);
         return 2;
     }
-    if (!Console.IsInputRedirected)
+
+    // The value channel decides the provenance tag: stdin → 'piped', file path → 'imported-from-file'.
+    Secret value; string origin;
+    if (!string.IsNullOrWhiteSpace(file))
     {
-        ConsoleUi.ForStderrDefaultTheme().Line("stdin is not a pipe — this verb takes the value on stdin so it never enters a conversation.", Tone.Error);
-        return 2;
+        try { value = SecretOps.ReadValueFile(file); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            ConsoleUi.ForStderr(cfg).Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
+            return 1;
+        }
+        origin = Origin.Imported;
     }
-    var value = Console.ReadLine();
-    if (string.IsNullOrEmpty(value))
+    else
     {
-        ConsoleUi.ForStderrDefaultTheme().Line("Empty stdin — nothing staged. Pipe exactly one line with the value.", Tone.Error);
-        return 1;
+        if (!Console.IsInputRedirected)
+        {
+            ConsoleUi.ForStderrDefaultTheme().Line("stdin is not a pipe — this verb takes the value on stdin (or --file <path>) so it never enters a conversation.", Tone.Error);
+            return 2;
+        }
+        var line = Console.ReadLine();
+        if (string.IsNullOrEmpty(line))
+        {
+            ConsoleUi.ForStderrDefaultTheme().Line("Empty stdin — nothing staged. Pipe exactly one line with the value.", Tone.Error);
+            return 1;
+        }
+        value = new Secret(line.Trim());
+        origin = Origin.Piped;
     }
 
     try
     {
         var cli = new KeePassCli(cfg.KeepassxcCliPath);
         var receipt = await SecretOps.StageValueAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg),
-            label, new Secret(value.Trim()), Origin.Piped, Flag(args, "--notes"));
+            label, value, origin, Flag(args, "--notes"));
         var ui = ConsoleUi.ForStdout(cfg);
-        ui.Line("Value piped stdin → staging (no agent saw it). Provenance: piped.", Tone.Success);
+        ui.Line(origin == Origin.Imported
+            ? $"Value read from '{file}' → staging (no agent saw it). Provenance: imported-from-file. The file was left untouched."
+            : "Value piped stdin → staging (no agent saw it). Provenance: piped.", Tone.Success);
         ui.Line(SecretOps.ToJson(receipt)); // machine-readable receipt, raw
         ui.Line("Promote to move it into the vault.", Tone.Faint);
         return 0;
@@ -432,6 +455,7 @@ static void PrintUsage(ConsoleUi ui)
                                        (--label <path> [--length N]; the value is never printed).
           keepassxc-mcp stage          pipe a service-generated value into staging WITHOUT any agent
                                        seeing it: echo <value> | keepassxc-mcp stage --label <path>
+                                       (or --file <path> to read the one-line value from a file).
           keepassxc-mcp audit          list tracked secrets + which were ever visible to a model.
           keepassxc-mcp status         show config (password redacted), staging contents, pending
                                        request, reader session, provenance summary.

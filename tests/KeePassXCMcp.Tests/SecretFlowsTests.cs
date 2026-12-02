@@ -106,6 +106,64 @@ public class SecretFlowsTests
     }
 
     [RequiresCliFact]
+    public async Task StageVerb_FileFlag_EntersStaging_TaggedImported_OutputValueFree()
+    {
+        // given: a secret that exists as a one-line file on disk (the generated-WireGuard-key
+        // shape), with a trailing newline the reader must strip
+        using var h = await VaultHarness.CreateAsync();
+        const string value = "file-sourced-key-6b8e";
+        var file = Path.Combine(Path.GetTempPath(), $"mcp-stage-{Guid.NewGuid():N}.key");
+        try
+        {
+            await File.WriteAllTextAsync(file, value + "\n", TestContext.Current.CancellationToken);
+
+            // when: `stage --file` runs (no stdin), then: staging holds exactly the file's
+            // bytes — and the value appears in neither stdout nor stderr
+            var (exit, stdout, stderr) = await RunVerbAsync(h, null, "stage", "--label", "Svcs/fromfile", "--file", file);
+            exit.Should().Be(0);
+            var stored = await h.Cli.ReadAttributeAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/fromfile", "Password");
+            stored.Should().Be(value);
+            stdout.Should().NotContain(value);
+            stderr.Should().NotContain(value);
+
+            // and: provenance tags the honest channel with the true fingerprint — and the
+            // user's file is left exactly as it was
+            var prov = ProvenanceStore.Load(h.Paths);
+            var rec = Assert.Single(prov.Records);
+            rec.Origin.Should().Be(Origin.Imported);
+            rec.FingerprintSha256.Should().Be(Hashing.Sha256Hex(value));
+            (await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be(value + "\n");
+        }
+        finally { File.Delete(file); }
+    }
+
+    [RequiresCliFact]
+    public async Task StageVerb_FileFlag_MissingAndMultiline_FailClean()
+    {
+        // given: bad file inputs — missing, and multi-line (a whole PEM: never stage a
+        // silently truncated first line)
+        using var h = await VaultHarness.CreateAsync();
+        var multi = Path.Combine(Path.GetTempPath(), $"mcp-stage-{Guid.NewGuid():N}.pem");
+        await File.WriteAllTextAsync(multi, "header-line\nbody-line\n", TestContext.Current.CancellationToken);
+        try
+        {
+            var missing = await RunVerbAsync(h, null, "stage", "--label", "Svcs/gone",
+                "--file", Path.Combine(Path.GetTempPath(), $"nope-{Guid.NewGuid():N}"));
+            missing.Exit.Should().Be(1);
+            missing.StdErr.Should().Contain("No file at");
+
+            var (exit, _, stderr) = await RunVerbAsync(h, null, "stage", "--label", "Svcs/bad", "--file", multi);
+            exit.Should().Be(1);
+            stderr.Should().Contain("more than one line");
+
+            // then: no half-written state — nothing staged, no provenance record
+            (await h.StagedEntryPathsAsync()).Should().BeEmpty();
+            ProvenanceStore.Load(h.Paths).Records.Should().BeEmpty();
+        }
+        finally { File.Delete(multi); }
+    }
+
+    [RequiresCliFact]
     public async Task StageVerb_EmptyStdin_Refuses()
     {
         // when: `stage` is invoked but stdin carries nothing, then: exit 1 with a clear

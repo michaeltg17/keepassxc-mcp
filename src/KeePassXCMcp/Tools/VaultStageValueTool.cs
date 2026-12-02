@@ -9,27 +9,41 @@ public static class VaultStageValueTool
 {
     [McpServerTool(Name = "vault_stage_value")]
     [Description(
-        "Stage an EXISTING secret value you already hold (F2.2/F3) — e.g. a service printed " +
-        "its one-time key into a tool output. HONESTY REQUIREMENT: the value you pass here is " +
-        "recorded as provenance 'seen-by-model' and will be listed by vault_audit as exposed — " +
-        "prefer piping it straight in (`echo … | keepassxc-mcp stage --label …` keeps the value " +
-        "out of the conversation entirely). The value travels to the staging database and is " +
-        "never echoed back in the receipt. Staged only; promote to move it into the vault.")]
+        "Stage an EXISTING secret value (F2.2/F3) — e.g. a generated WireGuard key sitting in a " +
+        "file, or a service that printed its one-time key into a tool output. Two channels, exactly " +
+        "one required: valueFile = a file path on disk; the SERVER reads the file, the value never " +
+        "appears in this conversation and is tagged 'imported-from-file' (preferred). value = the " +
+        "literal string, for a value you already see — HONESTY REQUIREMENT: it is tagged " +
+        "'seen-by-model' and listed by vault_audit as exposed (or prefer piping: `echo … | " +
+        "keepassxc-mcp stage --label …` keeps it out of the conversation entirely). The value is " +
+        "never echoed back in the receipt; the file is left untouched. Staged only; promote to " +
+        "move it into the vault.")]
     public static async Task<string> RunAsync(
         [Description("Entry label path, e.g. 'Services/github-deploy-key'. Groups are created if missing.")] string label,
-        [Description("The secret value (single line). It will be tagged seen-by-model.")] string value,
+        [Description("The literal secret value (single line), for a value already in this conversation. Tagged seen-by-model. Use valueFile instead when the value lives in a file.")] string? value = null,
+        [Description("Absolute path of a file holding the single-line value. The server reads it; the value never enters this conversation. Tagged imported-from-file.")] string? valueFile = null,
         [Description("Optional notes body for the entry.")] string? notes = null,
         [Description("Optional username field for the entry.")] string? username = null,
         [Description("Optional URL field for the entry.")] string? url = null)
     {
         try
         {
+            if (value is null == valueFile is null)
+                throw new ArgumentException("exactly one of 'value' (literal, tagged seen-by-model) or 'valueFile' (path the server reads, tagged imported-from-file) is required.");
+
+            var (secret, origin) = valueFile is not null
+                ? (SecretOps.ReadValueFile(valueFile), Origin.Imported)
+                : (new Secret(value!), Origin.SeenByModel);
+
             var receipt = await SecretOps.StageValueAsync(
                 VaultContext.Config, VaultContext.Paths, VaultContext.Cli, VaultContext.Staging,
-                label, new Secret(value), Origin.SeenByModel, notes, username, url);
-            return "Staged into sandbox (main vault untouched). TAGGED seen-by-model: the value was visible " +
-                   "in this conversation, so it is on the vault_audit rotation list — recommend rotating it at the " +
-                   "service once promoted.\n" + StagingOps.ToJson(receipt);
+                label, secret, origin, notes, username, url);
+            var note = origin == Origin.Imported
+                ? "Staged into sandbox (main vault untouched). TAGGED imported-from-file: the server read the file — the value never appeared in this conversation, so vault_audit does not flag it. The file itself was left untouched; delete it when you are done.\n"
+                : "Staged into sandbox (main vault untouched). TAGGED seen-by-model: the value was visible " +
+                  "in this conversation, so it is on the vault_audit rotation list — recommend rotating it at the " +
+                  "service once promoted.\n";
+            return note + StagingOps.ToJson(receipt);
         }
         catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
         {

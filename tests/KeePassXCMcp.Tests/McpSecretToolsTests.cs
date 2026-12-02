@@ -131,6 +131,98 @@ public class McpSecretToolsTests
     }
 
     [RequiresCliFact]
+    public async Task StageValue_ValueFile_StagesUnseen_TagsImported_NotInExposureList()
+    {
+        // given: a single-line secret that exists only as a file on disk (the WG re-key
+        // shape), written with a trailing CRLF the reader must strip
+        using var harness = await VaultHarness.CreateAsync();
+        await using var client = await ConnectAsync(harness);
+        const string value = "wg-fs9Kd0mZq3xT7pLc2vB8nHs1";
+        var file = Path.Combine(Path.GetTempPath(), $"mcp-valuefile-{Guid.NewGuid():N}.key");
+        try
+        {
+            await File.WriteAllTextAsync(file, value + "\r\n", TestContext.Current.CancellationToken);
+
+            // when: vault_stage_value gets only the PATH, then: the receipt names the
+            // imported-from-file channel and echoes no value
+            var staged = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+            {
+                ["label"] = "Net/server-key",
+                ["valueFile"] = file,
+            }));
+            staged.Should().Contain("imported-from-file").And.NotContain(value);
+
+            // then: staging holds EXACTLY the file's bytes minus the line ending —
+            // the flow is faithful, not just clean
+            var stored = (await harness.Cli.ReadAttributeAsync(
+                harness.StagingPath, VaultHarness.StagingPassword, null, "Net/server-key", "Password")).TrimEnd('\r', '\n');
+            stored.Should().Be(value);
+
+            // and: provenance records the honest channel with the true fingerprint,
+            // and the audit reports nothing to rotate — no model ever saw the value
+            var prov = ProvenanceStore.Load(harness.Paths);
+            var rec = Assert.Single(prov.Records);
+            rec.Path.Should().Be("Net/server-key");
+            rec.Origin.Should().Be(Origin.Imported);
+            rec.FingerprintSha256.Should().Be(Hashing.Sha256Hex(value));
+
+            var audit = Text(await client.CallToolAsync("vault_audit", new Dictionary<string, object?>()));
+            audit.Should().Contain("Net/server-key").And.Contain("exposed to a model: 0")
+                 .And.NotContain("ROTATE or dismiss");
+
+            // and: the file on disk was left untouched (we never consume user files)
+            (await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be(value + "\r\n");
+        }
+        finally { File.Delete(file); }
+    }
+
+    [RequiresCliFact]
+    public async Task StageValue_ValueFile_Errors_NeverEchoContent_LeaveNothingStaged()
+    {
+        // given: the error shapes that must never turn into a half-staged entry or a
+        // receipt that leaks the value: multi-line file, missing file, both/neither channel
+        using var harness = await VaultHarness.CreateAsync();
+        await using var client = await ConnectAsync(harness);
+        var multi = Path.Combine(Path.GetTempPath(), $"mcp-valuefile-{Guid.NewGuid():N}.pem");
+        await File.WriteAllTextAsync(multi, "first-secret-line\nsecond-secret-line\n", TestContext.Current.CancellationToken);
+        try
+        {
+            // a multi-line file is rejected outright — staging its first line would
+            // silently store the wrong bytes
+            var multiline = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+            {
+                ["label"] = "Net/bad",
+                ["valueFile"] = multi,
+            }));
+            multiline.Should().Contain("more than one line").And.NotContain("first-secret-line");
+
+            var missing = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+            {
+                ["label"] = "Net/bad",
+                ["valueFile"] = Path.Combine(Path.GetTempPath(), $"nope-{Guid.NewGuid():N}"),
+            }));
+            missing.Should().Contain("No file at");
+
+            // exactly-one-channel guard: both parameters, and neither
+            var both = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+            {
+                ["label"] = "Net/bad", ["value"] = "inline", ["valueFile"] = multi,
+            }));
+            var neither = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+            {
+                ["label"] = "Net/bad",
+            }));
+            both.Should().Contain("exactly one of");
+            neither.Should().Contain("exactly one of");
+        }
+        finally { File.Delete(multi); }
+
+        // then: nothing was staged and no half-written provenance record exists
+        (await harness.StagedEntryPathsAsync()).Should().BeEmpty();
+        ProvenanceStore.Load(harness.Paths).Records.Should().BeEmpty();
+    }
+
+    [RequiresCliFact]
     public async Task AuditDismiss_SingleAndAll()
     {
         // given: two seeded seen-by-model records

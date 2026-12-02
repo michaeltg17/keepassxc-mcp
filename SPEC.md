@@ -54,9 +54,15 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   1. **Piped ingest (best):** `keepassxc-mcp stage --label X` in a shell pipeline (the
      value is read from stdin, exactly one line). Value flows service → child stdout →
      CLI stdin → staging; the model sees only the exit code. Provenance: `piped`.
-  2. **Direct ingest:** `vault_stage_value(label, value)` when the value is already in
+  2. **File ingest:** the value already exists as a one-line file on disk (a generated
+     WireGuard key, a service credential file): `vault_stage_value(label, valueFile)` or
+     `keepassxc-mcp stage --label X --file <path>`. The SERVER reads the file (one
+     trailing newline stripped; multi-line content is an error, never a silently
+     truncated first line); the value never enters any conversation. Provenance:
+     `imported-from-file`. The file itself is left untouched.
+  3. **Direct ingest:** `vault_stage_value(label, value)` when the value is already in
      the agent's context. Provenance: `seen-by-model`.
-- **F3 Store existing secret** — same as F2.2 for anything the agent already holds.
+- **F3 Store existing secret** — same as F2.3 for anything the agent already holds.
   Provenance: `seen-by-model`.
 
 ## B. Flows OUT of the vault
@@ -118,7 +124,7 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
 - **E2 Masking pipeline** — INV-E machinery: the reader/exec hosts remember injected values
   and rewrite them in captured output as `<secret redacted>`.
 - **E3 Provenance sidecar** — `provenance.json` beside `state.json`:
-  `{path, uuid, origin: generated|piped|seen-by-model, created, fingerprint}`.
+  `{path, uuid, origin: generated|piped|imported-from-file|seen-by-model, created, fingerprint}`.
   `vault_audit` answers: *which of my vault secrets have ever been visible to a model?*
 
   **Task-bound lifecycle (P1 in practice):** exposure tracking is scoped to one agent
@@ -135,7 +141,7 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
 | Flow | MCP tool | CLI verb |
 |---|---|---|
 | F1 | `vault_generate` | `keepassxc-mcp generate` |
-| F2/F3 | `vault_stage_value` | `keepassxc-mcp stage --label …` (value on stdin) |
+| F2/F3 | `vault_stage_value` | `keepassxc-mcp stage --label …` (value on stdin, or `--file <path>`) |
 | F12a | `vault_staged_remove` | — (discard a staged entry before promote) |
 | F4 | `vault_search`, `vault_get` | — (needs a reader session: `keepassxc-mcp reader`) |
 | F10 | `vault_rotate` | — (staged change → promote) |
