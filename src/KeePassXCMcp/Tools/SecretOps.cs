@@ -14,13 +14,9 @@ public sealed record SecretReceipt(string Entry, string Uuid, string Origin, int
 /// sidecar. They are never returned in any receipt.</summary>
 public static class SecretOps
 {
-    public static void ValidateValue(string value)
-    {
-        if (string.IsNullOrEmpty(value))
-            throw new ArgumentException("the secret value must not be empty.");
-        if (value.Contains('\r') || value.Contains('\n'))
-            throw new ArgumentException("the secret value must be a single line (no newlines) — it travels via stdin line protocol.");
-    }
+    /// <summary>Cap for the F2.2 value-file channel: the flow stages a single short line,
+    /// never file contents (a whole keyring or PEM file is a wrong-input signal).</summary>
+    public const int MaxValueFileBytes = 64 * 1024;
 
     public static (string? Group, string Title) SplitLabel(string label)
     {
@@ -48,26 +44,66 @@ public static class SecretOps
         if (!add.Success)
         {
             if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"An entry already exists at '{entryPath}'. Use vault_rotate to replace its password.");
-            throw new KeePassCliException("add -g failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
+            {
+                // a parked (removed) copy at this title must never block a fresh generate —
+                // "use vault_rotate" would be wrong: rotation targets a live entry
+                if (await StagingOps.PurgeParkedCollisionAsync(cfg, cli, staging, entryPath, ct))
+                {
+                    var retry = await cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, ct);
+                    if (!retry.Success)
+                        throw new KeePassCliException("add -g failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
+                }
+                else
+                    throw new InvalidOperationException($"An entry already exists at '{entryPath}'. Use vault_rotate to replace its password.");
+            }
+            else
+                throw new KeePassCliException("add -g failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
         }
 
+        await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
         var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, Origin.Generated, fingerprint, rotated: false);
         return new SecretReceipt(entryPath, uuid, Origin.Generated, profile.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"));
     }
 
+    /// <summary>The F2.2 file channel: read the single-line value from a file on disk
+    /// (`vault_stage_value valueFile:` / `stage --file`). Only the path is ever named in
+    /// any message; the bytes travel file → here (for the fingerprint) → keepassxc-cli
+    /// stdin and are never echoed. A trailing newline (LF or CRLF) is stripped; any
+    /// remaining line break rejects the file rather than silently staging a first line
+    /// (a whole PEM is the classic mistake — staging its header line would be worse
+    /// than an error).</summary>
+    public static Secret ReadValueFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("the value file path must not be empty.");
+        if (!File.Exists(path))
+            throw new InvalidOperationException($"No file at '{path}'.");
+        var size = new FileInfo(path).Length;
+        if (size > MaxValueFileBytes)
+            throw new InvalidOperationException($"'{path}' is {size} bytes — value files hold a single short line, not file contents (limit {MaxValueFileBytes} bytes).");
+
+        var text = File.ReadAllText(path); // UTF-8, BOM detected
+        if (text.EndsWith("\r\n")) text = text[..^2];
+        else if (text.Length > 0 && (text[^1] == '\n' || text[^1] == '\r')) text = text[..^1];
+        if (text.Length == 0)
+            throw new InvalidOperationException($"'{path}' holds no value — nothing to stage.");
+        if (text.Contains('\n') || text.Contains('\r'))
+            throw new InvalidOperationException($"'{path}' has more than one line — this flow stages a single-line value; check the file (a whole PEM/keyring is not a single secret).");
+        return new Secret(text);
+    }
+
     /// <summary>F2/F3: store a value supplied by the caller (origin says how it got here:
-    /// piped via CLI stdin, or seen-by-model via the MCP tool).</summary>
+    /// piped via CLI stdin, imported-from-file via a path argument, or seen-by-model via
+    /// the literal tool parameter).</summary>
     public static async Task<SecretReceipt> StageValueAsync(
         VaultConfig cfg, ConfigPaths paths, KeePassCli cli, StagingMaintenance staging,
-        string label, string value, string origin,
+        string label, Secret value, string origin,
         string? notes = null, string? username = null, string? url = null,
         CancellationToken ct = default)
     {
-        ValidateValue(value);
-        if (origin is not (Origin.Piped or Origin.SeenByModel))
-            throw new ArgumentException($"origin must be '{Origin.Piped}' or '{Origin.SeenByModel}'.");
+        if (origin is not (Origin.Piped or Origin.Imported or Origin.SeenByModel))
+            throw new ArgumentException($"origin must be '{Origin.Piped}', '{Origin.Imported}' or '{Origin.SeenByModel}'.");
 
         var (group, title) = SplitLabel(label);
         await PrepareStagingAsync(cfg, cli, staging, group, ct);
@@ -87,6 +123,11 @@ public static class SecretOps
         {
             throw new KeePassCliException("add -p failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
         }
+
+        // Verify-after-write (live listing) + supersede any copy an earlier
+        // vault_staged_remove parked at this title — same invariant as StageEntryAsync:
+        // a write the listing cannot see is an error, never a success receipt.
+        await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
 
         var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, origin, fingerprint, rotated: preexisted);
@@ -113,6 +154,8 @@ public static class SecretOps
         if (!edit.Success)
             throw new KeePassCliException("edit -g failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
 
+        await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+
         var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, Origin.Generated, fingerprint, rotated: true);
         return new SecretReceipt(entryPath, uuid, Origin.Generated, profile.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"));
@@ -130,8 +173,8 @@ public static class SecretOps
     private static async Task<(string Uuid, string Fingerprint)> FingerprintAsync(VaultConfig cfg, KeePassCli cli, string entryPath, CancellationToken ct)
     {
         var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, showAttachments: false, ct: ct)).StdOut);
-        var value = await cli.ReadAttributeAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, "Password", ct);
-        return (show.Uuid, Hashing.Sha256Hex(value));
+        var secret = new Secret(await cli.ReadAttributeAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, "Password", ct));
+        return (show.Uuid, secret.FingerprintSha256);
     }
 
     private static void RecordProvenance(ConfigPaths paths, string entryPath, string uuid, string origin, string fingerprint, bool rotated)
