@@ -57,6 +57,10 @@ proof of WHICH binary you are testing.
       it re-exports and compares hashes inside the flow)
 - [ ] `keepassxc-mcp status`: `staged entries: 0`, `pending request : none`,
       `last promote` updated to now
+- [ ] with removed staged entries present (e.g. Part B cleanups via `vault_staged_remove`):
+      promote prints the `Excluded removed (Recycle Bin) copies` line and the dry-run diff
+      shows ONLY manifest entries — no `Recycle Bin` lines; after promote the main vault
+      has no Recycle Bin group and no entries under one
 - [ ] the human sees the marker entry in the vault GUI (optional but convincing)
 - [ ] no vault paths, secrets, or machine-specific values were written to the repo
 

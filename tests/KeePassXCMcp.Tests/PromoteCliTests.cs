@@ -76,13 +76,13 @@ public class PromoteCliTests
     {
         // A human tidying staging uses `keepassxc-cli rm`, which parks entries in the
         // Recycle Bin. Parked entries are not staged content: they must not appear in
-        // listings or promotion requests, and must never reach the main vault
-        // (0.3.0 beta drill: they were listed, requested, and failed merge verification).
+        // listings or promotion requests, must never reach the main vault, and the
+        // dry-run diff the human reviews must not even show them — merge copies the
+        // source structure wholesale, and the 0.4.0 field run carried a dirty staging
+        // bin (group + copies) straight into the main vault. Promote clears the bin
+        // after the y and before the dry-run.
         // given: two staged entries, then one is removed straight from staging with
         // keepassxc-cli rm (a human tidying up) — which parks it in the Recycle Bin.
-        // Parked entries are not staged content: they must not appear in listings or
-        // promotion requests, and must never reach the main vault
-        // (0.3.0 beta drill: they were listed, requested, and failed merge verification).
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "Keeper", "survives");
         await h.StageAsync("Inbox", "Undone", "deleted before promote");
@@ -99,10 +99,19 @@ public class PromoteCliTests
         var request = await h.RecordPromotionRequestAsync();
         Assert.Single(request.Entries).Path.Should().Be("Inbox/Keeper");
 
-        var (exit, _, stderr) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        var (exit, stdout, stderr) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
         exit.Should().Be(Promoter.Exit.Ok);
         (await h.MainHasEntryAsync("Inbox/Keeper")).Should().BeTrue();
         (await h.MainHasEntryAsync("Inbox/Undone")).Should().BeFalse(); // parked entry never merges
+        (await h.MainHasEntryAsync("Recycle Bin/Undone")).Should().BeFalse(); // nor under its bin path
+
+        // the bin never crosses: the human's diff mentions no bin, and main's raw
+        // listing contains no bin group and no bin-segment entry path (0.4.0 field bug);
+        // real staging is only ever flushed on success — the merge ran from its copy
+        stderr.Should().Contain("Excluded removed (Recycle Bin) copies");
+        stdout.Should().NotContain("Recycle Bin");
+        (await h.Cli.ListEntryPathsAsync(h.MainPath, VaultHarness.MainPassword, null))
+            .Should().NotContain(p => p.Split('/').Contains("Recycle Bin"));
     }
 
     [RequiresCliFact]

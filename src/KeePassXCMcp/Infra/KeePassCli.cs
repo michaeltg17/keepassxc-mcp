@@ -146,6 +146,12 @@ public sealed class KeePassCli(string exePath)
     public Task<CliResult> RemoveEntryAsync(string dbPath, string password, string? keyfilePath, string entryPath, CancellationToken ct = default)
         => RunAsync(WithKeyfile(["rm", "-q"], keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct);
 
+    /// <summary>`rmdir -q` — removes a group. Verified against the real CLI: it removes the
+    /// group WITH its entries (recursive), and exits 1 "Group … not found" when absent —
+    /// callers decide whether that is tolerated. Password via stdin.</summary>
+    public Task<CliResult> RemoveGroupAsync(string dbPath, string password, string? keyfilePath, string group, CancellationToken ct = default)
+        => RunAsync(WithKeyfile(["rmdir", "-q"], keyfilePath).Concat([dbPath, group]).ToList(), [password], ct);
+
     public Task<CliResult> EditNotesAsync(string dbPath, string password, string? keyfilePath, string entryPath, string notes, CancellationToken ct = default)
         => RunCheckedAsync(WithKeyfile(["edit", "-q"], keyfilePath).Concat([dbPath, entryPath, "--notes", notes]).ToList(), [password], ct);
 

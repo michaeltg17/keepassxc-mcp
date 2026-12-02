@@ -99,7 +99,17 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   `keepassxc-cli rm` on main **directly** — merge is not relied on for deletion
   (verified: `rm` recycles; merge resolves recycles inconsistently). Recycle-bin
   semantics keep deletes restorable. *(Deferred.)*
-- **F12 Promote** — existing staging → main gate, unchanged.
+- **F12 Promote** — existing staging → main gate, unchanged. One hardening added in
+  0.4.0 (field anomaly: merge had carried the staging Recycle Bin — group + its removed
+  copies — into the main vault): promote copies the staging file to a throwaway
+  `staging.kdbx.merge-source`, clears the Recycle Bin group there (`rmdir` removes a
+  group WITH its entries — verified; an absent bin is a no-op), and runs both the
+  dry-run and the real merge from that copy. The human's diff therefore equals exactly
+  what merges; real staging is untouched on every failure path (the 0.3.0
+  verification-failure contract: request + parked copies all kept) and is flushed only
+  on success. Post-merge verification additionally fails on any NEW main-vault path
+  under a `Recycle Bin` segment (delta vs. pre-merge listing — a legitimate pre-existing
+  main bin is not a finding).
 - **F12a Staging delete** — `vault_staged_remove(entryPath, confirm)` discards a STAGED
   entry before promote. Pure label operation (no secret value in the flow):
   `keepassxc-cli rm -q` on the staging DB (password via stdin) parks it in the staging
