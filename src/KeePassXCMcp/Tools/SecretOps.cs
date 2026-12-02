@@ -44,10 +44,23 @@ public static class SecretOps
         if (!add.Success)
         {
             if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"An entry already exists at '{entryPath}'. Use vault_rotate to replace its password.");
-            throw new KeePassCliException("add -g failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
+            {
+                // a parked (removed) copy at this title must never block a fresh generate —
+                // "use vault_rotate" would be wrong: rotation targets a live entry
+                if (await StagingOps.PurgeParkedCollisionAsync(cfg, cli, staging, entryPath, ct))
+                {
+                    var retry = await cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, ct);
+                    if (!retry.Success)
+                        throw new KeePassCliException("add -g failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
+                }
+                else
+                    throw new InvalidOperationException($"An entry already exists at '{entryPath}'. Use vault_rotate to replace its password.");
+            }
+            else
+                throw new KeePassCliException("add -g failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
         }
 
+        await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
         var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, Origin.Generated, fingerprint, rotated: false);
         return new SecretReceipt(entryPath, uuid, Origin.Generated, profile.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"));
@@ -111,6 +124,11 @@ public static class SecretOps
             throw new KeePassCliException("add -p failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
         }
 
+        // Verify-after-write (live listing) + supersede any copy an earlier
+        // vault_staged_remove parked at this title — same invariant as StageEntryAsync:
+        // a write the listing cannot see is an error, never a success receipt.
+        await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+
         var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, origin, fingerprint, rotated: preexisted);
         return new SecretReceipt(entryPath, uuid, origin, value.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"));
@@ -135,6 +153,8 @@ public static class SecretOps
         var edit = await cli.EditGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, ct);
         if (!edit.Success)
             throw new KeePassCliException("edit -g failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
+
+        await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
 
         var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, Origin.Generated, fingerprint, rotated: true);

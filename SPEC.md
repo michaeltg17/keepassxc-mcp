@@ -103,12 +103,22 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
 - **F12a Staging delete** — `vault_staged_remove(entryPath, confirm)` discards a STAGED
   entry before promote. Pure label operation (no secret value in the flow):
   `keepassxc-cli rm -q` on the staging DB (password via stdin) parks it in the staging
-  database's Recycle Bin — CLI 2.8 has no purge, so recycle-only is the only implementable
-  disposition, and recovery via the KeePassXC GUI is safe by design (staging is not a
-  confidentiality boundary). `confirm` must equal `entryPath` exactly. Post-removal
-  verification: rm exit 0 AND gone from the active listing. Sidecars on success: the
-  promotion-manifest record is dropped and the provenance record removed. Never touches
-  the main vault (that is F11, still deferred).
+  database's Recycle Bin — CLI 2.8 has no purge *flag*, so the discard itself is
+  recycle-only and GUI recovery is safe by design (staging is not a confidentiality
+  boundary); `rm` on a bin path, however, deletes for good (verified) — the write
+  paths use that as the recovery primitive. `confirm` must equal `entryPath` exactly.
+  Post-removal verification: rm exit 0 AND gone from the active listing. Sidecars on
+  success: the promotion-manifest record is dropped and the provenance record removed.
+  Never touches the main vault (that is F11, still deferred).
+- **F12b Write-after-remove (verify-live)** — every staging write (`vault_stage_entry`,
+  `vault_stage_value` / `stage --file`, `vault_generate`, `vault_rotate`) ends by
+  verifying the entry appears in the LIVE listing — the same oracle F12a uses — and
+  supersedes any same-title copy parked in the Recycle Bin (bin paths hold titles only;
+  the group path is lost — verified). A write the listing cannot see is an error, never
+  a success receipt. Field anomaly this fixes: stage → remove → re-stage reported two
+  successes but the entry stayed parked, because every check used `show`, which resolved
+  the invisible copy. Re-staging a removed path now recreates it live and the receipt
+  says so (`ReplacedRecycledCopy: true`). *(Added in 0.4.0.)*
 
 ## E. Enablers (mechanisms, not flows)
 

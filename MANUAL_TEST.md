@@ -85,6 +85,10 @@ conversation or in any tool output** — you verify that with your own eyes in t
     `ManualTest-<version>-file` and ONLY `valueFile` → receipt tags `imported-from-file`,
     the value appears nowhere in the output, the file stays untouched on disk. Audit keeps
     exposed: 0. (CLI form: `keepassxc-mcp stage --label … --file …` — same tag, no stdin.)
+    Remove/re-stage follow-up (the 0.4.0 parked-copy fix): `vault_staged_remove` that entry
+    → receipt says RECYCLED and `vault_list_staged` no longer lists it; then re-stage the
+    same label with the same `--file`/`valueFile` → it must succeed AND the entry must
+    appear in the listing again — a live entry, no GUI restore, no ghost under Recycle Bin.
 4. `vault_stage_value` with an obvious throwaway value → tagged `seen-by-model`;
    `vault_audit` now flags it `<-- ROTATE or dismiss`. Then `vault_rotate` that entry →
    audit is clean again (old fingerprint retired). Open the vault GUI: the entries exist
@@ -113,6 +117,8 @@ Part B checklist:
 - [ ] `vault_generate` + rotate kept provenance straight (generated/piped/imported-from-file/
       seen-by-model, rotate clears exposure)
 - [ ] reader closes by request, by Ctrl+C, and disappears from `status`
+- [ ] remove → re-stage: the entry vanished from the listing, then came back live (the
+       re-stage receipt reports it superseded the discarded copy; nothing parked remains)
 - [ ] clean up: remove the four `ManualTest-…-gen/piped/file/seen` entries from staging before
       promoting anything for real (or promote one on purpose and delete it in the GUI)
 

@@ -5,11 +5,12 @@ namespace KeePassXCMcp.Tools;
 
 public sealed record AttachmentReceipt(string Name, long Bytes, string Sha256, bool SourceMatches);
 
-public sealed record StageReceipt(string Entry, bool EntryPreexisted, IReadOnlyList<AttachmentReceipt> Attachments, string StagedAtUtc);
+public sealed record StageReceipt(string Entry, bool EntryPreexisted, IReadOnlyList<AttachmentReceipt> Attachments, string StagedAtUtc, bool ReplacedRecycledCopy);
 
 /// <summary>Receipt for a discarded staged entry. The disposition is always "recycled":
 /// keepassxc-cli `rm` parks the entry in the staging database's Recycle Bin and there is
-/// no CLI purge — recovery is the KeePassXC GUI. That is safe by design: staging is not a
+/// no purge flag — though `rm` on the bin path itself deletes for good (used by re-stage
+/// recovery). Recovery is the KeePassXC GUI. That is safe by design: staging is not a
 /// confidentiality boundary (SECURITY.md), so a recycled staged entry leaks nothing a
 /// staged entry wasn't already exposed as.</summary>
 public sealed record StagedRemovalReceipt(string Entry, string Disposition, string RecoverVia, string RemovedAtUtc);
@@ -53,13 +54,28 @@ public static class StagingOps
 
         var entryPath = BuildEntryPath(safeGroup, safeTitle);
         var add = await cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
-        bool preexisted;
+        bool preexisted, replacedRecycled = false;
         if (add.Success) preexisted = false;
         else if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase)
               && add.StdOut.Length == 0)
         {
-            preexisted = true;
-            await cli.EditNotesAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
+            if (await PurgeParkedCollisionAsync(cfg, cli, staging, entryPath, ct))
+            {
+                // a previous vault_staged_remove parked a copy at this very path: it is
+                // superseded — create fresh, and the receipt says so
+                preexisted = false;
+                var retry = await cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
+                if (!retry.Success)
+                    throw new KeePassCliException("add failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
+                replacedRecycled = true;
+            }
+            else
+            {
+                preexisted = true;
+                var edit = await cli.EditNotesAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
+                if (!edit.Success)
+                    throw new KeePassCliException("edit failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
+            }
         }
         else
         {
@@ -80,13 +96,61 @@ public static class StagingOps
                 SourceMatches: storedSha == sourceSha && storedSize == sourceSize));
         }
 
-        // Final readback verification.
+        // Verify-after-write (the live listing) + supersede any recycled same-title copy,
+        // THEN the content readback. Both verifications or nothing was staged.
+        replacedRecycled |= await VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
         var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct)).StdOut);
         if (show.Title != safeTitle || receipts.Any(r => show.Attachments.All(a => a.Name != r.Name)))
             throw new KeePassCliException($"Staging verification failed for {entryPath}.");
 
-        return new StageReceipt(entryPath, preexisted, receipts, DateTimeOffset.UtcNow.ToString("O"));
+        return new StageReceipt(entryPath, preexisted, receipts, DateTimeOffset.UtcNow.ToString("O"), replacedRecycled);
     }
+
+    /// <summary>The live listing — the single oracle for "staged" (same one F12a's
+    /// post-removal check uses). Two guarantees per successful create:
+    /// (1) the entry appears in the live listing — a write the listing cannot see is an
+    ///     error, never a success receipt (this is how the "stage silently landed in the
+    ///     Recycle Bin copy" anomaly hid: everything was checked via show, nothing via
+    ///     the listing);
+    /// (2) a same-title copy parked in the staging Recycle Bin by an earlier
+    ///     vault_staged_remove is superseded — `rm` on a bin path deletes for good
+    ///     (verified against the real CLI). The bin keeps only titles, the group path is
+    ///     lost (verified), so a same-title copy from an unrelated group is superseded
+    ///     too: it was explicitly removed, and re-staging this name is the clear intent.
+    /// Returns whether any recycled copy was superseded.</summary>
+    public static async Task<bool> VerifyLiveAndSupersedeRecycledAsync(
+        VaultConfig cfg, KeePassCli cli, StagingMaintenance staging, string entryPath, CancellationToken ct = default)
+    {
+        var raw = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct);
+        if (!raw.Contains(entryPath))
+            throw new KeePassCliException($"Staging verification failed: '{entryPath}' is not visible in the live staging listing after writing.");
+
+        var binPath = RecycledPathFor(entryPath);
+        if (!raw.Contains(binPath)) return false;
+        var purge = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, binPath, ct);
+        if (!purge.Success)
+            throw new KeePassCliException($"Could not supersede the removed copy at '{binPath}': " + Redact.Apply(purge.FailureSummary, cfg.KnownSecrets));
+        return true;
+    }
+
+    /// <summary>Guard for the "Could not create entry" collision: a LIVE entry means the
+    /// normal update path; a copy parked at this very path in the staging Recycle Bin is
+    /// purged so the caller can create fresh (the current CLI does not collide creates
+    /// with bin contents — verified — so this is the guard for the variant that does).
+    /// Returns true when the caller should retry the create.</summary>
+    public static async Task<bool> PurgeParkedCollisionAsync(
+        VaultConfig cfg, KeePassCli cli, StagingMaintenance staging, string entryPath, CancellationToken ct = default)
+    {
+        if ((await staging.ListEntryPathsAsync(ct)).Contains(entryPath)) return false;
+        var raw = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct);
+        var binPath = RecycledPathFor(entryPath);
+        if (!raw.Contains(binPath)) return false;
+        var purge = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, binPath, ct);
+        return purge.Success;
+    }
+
+    private static string RecycledPathFor(string entryPath) =>
+        StagingMaintenance.RecycleBinGroupName + "/" + entryPath[(entryPath.LastIndexOf('/') + 1)..];
 
     /// <summary>Export an attachment from a database to a temp file and hash what is actually stored.</summary>
     public static async Task<(string Sha256, long Size)> HashStoredAttachmentAsync(
@@ -129,8 +193,9 @@ public static class StagingOps
 
     /// <summary>Discard one STAGED entry before promote (the F-flow's delete half). Pure
     /// label operation — no secret value is read anywhere in this flow. `rm -q` parks the
-    /// entry in the staging database's Recycle Bin (the CLI has no purge; recovery is the
-    /// KeePassXC GUI). Verify-after-write mirrors the promote flow: rm exit 0 AND the entry
+    /// entry in the staging database's Recycle Bin (there is no purge flag; recovery is
+    /// the KeePassXC GUI — though a later re-stage of the same path replaces the parked
+    /// copy automatically). Verify-after-write mirrors the promote flow: rm exit 0 AND the entry
     /// gone from the active listing. Sidecars on success only: the manifest record is
     /// dropped and the provenance record removed — so neither can go stale.</summary>
     public static async Task<StagedRemovalReceipt> RemoveStagedAsync(

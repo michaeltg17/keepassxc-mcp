@@ -148,5 +148,88 @@ public class StagedRemoveTests
         rec.RetiredFingerprints.Should().BeEmpty();
         rec.FingerprintSha256.Should().NotBe(Hashing.Sha256Hex("first-value-aaa"));
         rec.FingerprintSha256.Should().Be(Hashing.Sha256Hex("second-value-bbb"));
+
+        // and: the re-staged entry is LIVE — visible in the real listing, and the raw
+        // database shows exactly one copy, not parked under Recycle Bin (the field
+        // anomaly: a "successful" stage that wrote into the recycled copy and listed
+        // nothing, because success was checked only via show, never via the listing)
+        (await harness.StagedEntryPathsAsync()).Should().Contain("Inbox/ReStaged");
+        var search = await harness.Cli.SearchAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "ReStaged");
+        search.StdOut.Should().Contain("Inbox/ReStaged").And.NotContain("Recycle Bin");
+    }
+
+    [RequiresCliFact]
+    public async Task RestageEntry_After_StagedRemove_EntryIsLiveAgain()
+    {
+        // given: an entry with notes + an attachment (the WG-config shape that hit the field
+        // bug): staged, then discarded — the symptom was two successful calls and an entry
+        // that never listed again, because the re-stage wrote into the recycled copy
+        using var harness = await VaultHarness.CreateAsync();
+        await using var client = await ConnectAsync(harness);
+        var dir = Directory.CreateTempSubdirectory("kpxc-restage-").FullName;
+        var conf = Path.Combine(dir, "vpn-laptop.conf");
+        try
+        {
+            File.WriteAllText(conf, "v1 conf bytes");
+            Text(await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>
+            {
+                ["group"] = "WireGuard", ["title"] = "vpn-laptop", ["notes"] = "v1", ["files"] = new[] { conf },
+            })).Should().Contain("Staged into sandbox");
+            Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+            {
+                ["entryPath"] = "WireGuard/vpn-laptop", ["confirm"] = "WireGuard/vpn-laptop",
+            })).Should().Contain("RECYCLED");
+
+            // when: the same path is re-staged with fresh content — the attachment keeps its
+            // NAME so the live copy is provable by the NEW sha256 — then: the tool says
+            // plainly that a recycled copy was replaced
+            File.WriteAllText(conf, "v2 conf bytes with different content");
+            var expectedSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(conf)));
+            var restage = Text(await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>
+            {
+                ["group"] = "WireGuard", ["title"] = "vpn-laptop", ["notes"] = "v2", ["files"] = new[] { conf },
+            }));
+            restage.Should().Contain("Staged into sandbox").And.Contain(expectedSha)
+                .And.Contain("\"ReplacedRecycledCopy\": true");
+
+            // then: the entry is LIVE — in the real listing, with the new attachment, and
+            // the raw database shows exactly one copy, none under Recycle Bin
+            (await harness.StagedEntryPathsAsync()).Should().Contain("WireGuard/vpn-laptop");
+            var list = Text(await client.CallToolAsync("vault_list_staged", new Dictionary<string, object?>()));
+            list.Should().Contain("WireGuard/vpn-laptop");
+            var search = await harness.Cli.SearchAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "vpn-laptop");
+            search.StdOut.Should().Contain("WireGuard/vpn-laptop").And.NotContain("Recycle Bin");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [RequiresCliFact]
+    public async Task RecycleSemantics_BinPathPurgeFreesThePathForRecreate()
+    {
+        // pins the exact raw-CLI semantics the re-stage recovery is built on: a removed
+        // entry parks under 'Recycle Bin/<title>' (the group path is lost — the original
+        // path no longer resolves), `rm` on the BIN path deletes for good, and creating
+        // the original path then succeeds with a live, listed entry
+        using var harness = await VaultHarness.CreateAsync();
+        await harness.StageAsync("Inbox", "Pinned", "v1");
+        (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Pinned"))
+            .Success.Should().BeTrue();
+
+        var raw = await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
+        raw.Should().Contain("Recycle Bin/Pinned").And.NotContain("Inbox/Pinned");
+        (await harness.StagedEntryPathsAsync()).Should().NotContain("Inbox/Pinned"); // the live listing hides it
+
+        // the original path does NOT resolve the parked copy: show exits 1 (verified)
+        await Assert.ThrowsAsync<KeePassCliException>(
+            async () => await harness.Cli.ShowAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Pinned"));
+
+        (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Recycle Bin/Pinned"))
+            .Success.Should().BeTrue();
+        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+            .Should().NotContain("Pinned"); // purged for good
+
+        (await harness.Cli.AddEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Pinned", "v2"))
+            .Success.Should().BeTrue();
+        (await harness.StagedEntryPathsAsync()).Should().Contain("Inbox/Pinned");
     }
 }
