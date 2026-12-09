@@ -268,7 +268,7 @@ public sealed class ConsoleUi
             _ui._collecting = null;
             var panel = new Panel(new Rows(_children))
             {
-                Header = new PanelHeader(_ui.Tint(_title, Tone.Accent)),
+                Header = new PanelHeader(_ui.Tint(_title, Tone.AccentStructural)),
                 Border = BoxBorder.Square,
                 Expand = false,
             };
