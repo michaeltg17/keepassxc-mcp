@@ -53,51 +53,42 @@ public class ConsoleUiTests
         System.Text.RegularExpressions.Regex.Replace(s, @"\u001b\[[0-9;]*m", "");
 
     [RequiresCliFact]
-    public async Task RichStatus_DefaultTheme_SectionsAndRedaction_NoSecrets()
+    public async Task RichStatus_SectionsAsCards_AndRedaction_NoSecrets()
     {
-        // given: a harness with staged content and the DEFAULT theme (no consoleTheme key at all)
+        // given: a harness with staged content — there is one console theme now, no
+        // setting picks it and nothing selects anything else.
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "RichEntry", "themed status probe");
 
         // when: `status` runs forced-rich on piped stdio, then: the same truths arrive —
-        // section structure, entry paths, the redaction marker — with ANSI color in place.
+        // sections as square-cornered cards, entry paths, the redaction marker — with
+        // ANSI color in place.
         var (exit, stdout, _) = await RunAsync(h, rich: true, "status");
         exit.Should().Be(0);
         stdout.Should().Contain("\u001b[");                          // themed rendering is on
         var text = Content(stdout);                                 // then the content it carries
-        text.Should().Contain("Setup").And.Contain("Staging").And.Contain("Sessions")
+        text.Should().Contain("┌").And.Contain("Setup").And.Contain("Staging").And.Contain("Sessions")
             .And.Contain("Inbox/RichEntry").And.Contain("[REDACTED");
         text.Should().NotContain(VaultHarness.StagingPassword);     // redaction is content, not color
     }
 
     [RequiresCliFact]
-    public async Task RichStatus_StrataTheme_DrawsTitledCards()
+    public async Task StaleConsoleThemeKeyInConfig_IsParsedAway_SingleThemeStillRenders()
     {
-        // given: consoleTheme: "strata" in config
+        // given: a config.json from an older install that still carries the removed
+        // "consoleTheme" setting — an existing install must keep working: the key is
+        // ignored quietly (no error, no warning), and the one theme renders as always.
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "CardEntry", "card rendering probe");
+        var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(h.Paths.ConfigFile))!;
+        node["consoleTheme"] = "strata"; // the setting as an older install would have written it
+        File.WriteAllText(h.Paths.ConfigFile, node.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
 
-        // when: `status` runs forced-rich, then: the card layout appears (titled panels)
-        // while the SAME content — entry paths and [REDACTED] — is still in there.
-        var (exit, stdout, _) = await RunAsync(h, rich: true, "status",
-            configOverride: h.Config with { ConsoleTheme = "strata" });
+        var (exit, stdout, stderr) = await RunAsync(h, rich: true, "status");
         exit.Should().Be(0);
-        Content(stdout).Should().Contain("┌").And.Contain("Setup").And.Contain("Sessions")
+        stderr.Should().NotContain("consoleTheme");
+        Content(stdout).Should().Contain("┌").And.Contain("Setup").And.Contain("app version")
             .And.Contain("Inbox/CardEntry").And.Contain("[REDACTED");
-        Content(stdout).Should().NotContain(VaultHarness.StagingPassword);
-    }
-
-    [RequiresCliFact]
-    public async Task RichStatus_UnknownThemeName_FallsBackToDefault()
-    {
-        // given: a nonsense theme value — the setting picks one of two names, anything
-        // else means the default, quietly, no error no crash
-        using var h = await VaultHarness.CreateAsync();
-
-        var (exit, stdout, _) = await RunAsync(h, rich: true, "status",
-            configOverride: h.Config with { ConsoleTheme = "definitely-not-a-theme" });
-        exit.Should().Be(0);
-        Content(stdout).Should().Contain("Setup").And.Contain("app version").And.Contain("[REDACTED");
     }
 
     [RequiresCliFact]

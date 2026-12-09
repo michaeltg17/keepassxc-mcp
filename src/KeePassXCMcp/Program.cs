@@ -33,10 +33,10 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
         Console.WriteLine($"keepassxc-mcp {AppInfo.Version}");
         return 0;
     case "help" or "-h" or "--help":
-        PrintUsage(ConsoleUi.ForStderrDefaultTheme());
+        PrintUsage(ConsoleUi.ForStderr());
         return 0;
     default:
-        var unknown = ConsoleUi.ForStderrDefaultTheme();
+        var unknown = ConsoleUi.ForStderr();
         unknown.Line($"Unknown mode: {args[0]}", Tone.Error);
         PrintUsage(unknown);
         return 2;
@@ -113,12 +113,12 @@ static int RunPromoteWindow()
     var result = ApproverLauncher.TryOpenPromoteWindow();
     if (result.Launched)
     {
-        var ui = ConsoleUi.ForStdoutDefaultTheme();
+        var ui = ConsoleUi.ForStdout();
         ui.Line($"Approver window opened: {result.Detail}", Tone.Success);
         ui.Line("Review the manifest, confirm y, and type the master password in that window.", Tone.Faint);
         return 0;
     }
-    ConsoleUi.ForStderrDefaultTheme().Line("Could not open an approver window: " + result.Detail, Tone.Error);
+    ConsoleUi.ForStderr().Line("Could not open an approver window: " + result.Detail, Tone.Error);
     return 1;
 }
 
@@ -144,7 +144,7 @@ static async Task<int> RunReaderAsync(string[] args)
     {
         if (!int.TryParse(s, out serverPid))
         {
-            ConsoleUi.ForStderrDefaultTheme().Line("--server expects a numeric pid.", Tone.Error);
+            ConsoleUi.ForStderr().Line("--server expects a numeric pid.", Tone.Error);
             return 2;
         }
     }
@@ -165,12 +165,12 @@ static int RunReaderWindow()
     var result = ApproverLauncher.TryOpenReaderWindow(serverPid: 0); // CLI-launched: no orphan watch, idles out
     if (result.Launched)
     {
-        var ui = ConsoleUi.ForStdoutDefaultTheme();
+        var ui = ConsoleUi.ForStdout();
         ui.Line($"Reader window opened: {result.Detail}", Tone.Success);
         ui.Line("Type the master password once in that window; reads are served until it closes.", Tone.Faint);
         return 0;
     }
-    ConsoleUi.ForStderrDefaultTheme().Line("Could not open a reader window: " + result.Detail, Tone.Error);
+    ConsoleUi.ForStderr().Line("Could not open a reader window: " + result.Detail, Tone.Error);
     return 1;
 }
 
@@ -192,13 +192,13 @@ static async Task<int> RunGenerateAsync(string[] args)
     var label = Flag(args, "--label");
     if (string.IsNullOrWhiteSpace(label))
     {
-        ConsoleUi.ForStderrDefaultTheme().Line("usage: keepassxc-mcp generate --label <group/entry> [--length N]", Tone.Error);
+        ConsoleUi.ForStderr().Line("usage: keepassxc-mcp generate --label <group/entry> [--length N]", Tone.Error);
         return 2;
     }
     var length = 32;
     if (Flag(args, "--length") is { } l && !int.TryParse(l, out length))
     {
-        ConsoleUi.ForStderrDefaultTheme().Line("--length expects a number.", Tone.Error);
+        ConsoleUi.ForStderr().Line("--length expects a number.", Tone.Error);
         return 2;
     }
 
@@ -206,7 +206,7 @@ static async Task<int> RunGenerateAsync(string[] args)
     {
         var cli = new KeePassCli(cfg.KeepassxcCliPath);
         var receipt = await SecretOps.GenerateAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg), label, new GenProfile(length));
-        var ui = ConsoleUi.ForStdout(cfg);
+        var ui = ConsoleUi.ForStdout();
         ui.Line("Generated (inside keepassxc-cli) and staged — value never printed anywhere. Provenance: generated.", Tone.Success);
         ui.Line(SecretOps.ToJson(receipt)); // the machine-readable receipt stays raw JSON, theme or not
         ui.Line("Promote to move it into the vault.", Tone.Faint);
@@ -214,7 +214,7 @@ static async Task<int> RunGenerateAsync(string[] args)
     }
     catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
     {
-        ConsoleUi.ForStderr(cfg).Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
+        ConsoleUi.ForStderr().Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
         return 1;
     }
 }
@@ -242,7 +242,7 @@ static async Task<int> RunStageVerbAsync(string[] args)
     var file = Flag(args, "--file");
     if (string.IsNullOrWhiteSpace(label))
     {
-        ConsoleUi.ForStderrDefaultTheme().Line("usage: echo <value> | keepassxc-mcp stage --label <group/entry> [--notes text]   (value is read from stdin, one line) — or --file <path> to read the one-line value from a file", Tone.Error);
+        ConsoleUi.ForStderr().Line("usage: echo <value> | keepassxc-mcp stage --label <group/entry> [--notes text]   (value is read from stdin, one line) — or --file <path> to read the one-line value from a file", Tone.Error);
         return 2;
     }
 
@@ -253,7 +253,7 @@ static async Task<int> RunStageVerbAsync(string[] args)
         try { value = SecretOps.ReadValueFile(file); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
-            ConsoleUi.ForStderr(cfg).Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
+            ConsoleUi.ForStderr().Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
             return 1;
         }
         origin = Origin.Imported;
@@ -262,13 +262,13 @@ static async Task<int> RunStageVerbAsync(string[] args)
     {
         if (!Console.IsInputRedirected)
         {
-            ConsoleUi.ForStderrDefaultTheme().Line("stdin is not a pipe — this verb takes the value on stdin (or --file <path>) so it never enters a conversation.", Tone.Error);
+            ConsoleUi.ForStderr().Line("stdin is not a pipe — this verb takes the value on stdin (or --file <path>) so it never enters a conversation.", Tone.Error);
             return 2;
         }
         var line = Console.ReadLine();
         if (string.IsNullOrEmpty(line))
         {
-            ConsoleUi.ForStderrDefaultTheme().Line("Empty stdin — nothing staged. Pipe exactly one line with the value.", Tone.Error);
+            ConsoleUi.ForStderr().Line("Empty stdin — nothing staged. Pipe exactly one line with the value.", Tone.Error);
             return 1;
         }
         value = new Secret(line.Trim());
@@ -280,7 +280,7 @@ static async Task<int> RunStageVerbAsync(string[] args)
         var cli = new KeePassCli(cfg.KeepassxcCliPath);
         var receipt = await SecretOps.StageValueAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg),
             label, value, origin, Flag(args, "--notes"));
-        var ui = ConsoleUi.ForStdout(cfg);
+        var ui = ConsoleUi.ForStdout();
         ui.Line(origin == Origin.Imported
             ? $"Value read from '{file}' → staging (no agent saw it). Provenance: imported-from-file. The file was left untouched."
             : "Value piped stdin → staging (no agent saw it). Provenance: piped.", Tone.Success);
@@ -290,7 +290,7 @@ static async Task<int> RunStageVerbAsync(string[] args)
     }
     catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
     {
-        ConsoleUi.ForStderr(cfg).Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
+        ConsoleUi.ForStderr().Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
         return 1;
     }
 }
@@ -310,7 +310,7 @@ static int RunAuditVerb()
     }
 
     var store = ProvenanceStore.Load(paths);
-    var ui = ConsoleUi.ForStdout(cfg);
+    var ui = ConsoleUi.ForStdout();
     using (ui.Section("Exposure audit"))
     {
         ui.Line($"tracked secrets: {store.Records.Count} (exposed to a model: {store.Exposed.Count})",
@@ -356,8 +356,8 @@ static int RunStatus()
     }
 
     // Same content in the same order always; on a real terminal it arrives as themed
-    // sections (opencode hairline sections / strata titled cards) over the same rows.
-    var ui = ConsoleUi.ForStdout(cfg);
+    // cards over the same rows.
+    var ui = ConsoleUi.ForStdout();
     var cli = new KeePassCli(cfg.KeepassxcCliPath);
     var staging = new StagingMaintenance(cli, cfg);
 

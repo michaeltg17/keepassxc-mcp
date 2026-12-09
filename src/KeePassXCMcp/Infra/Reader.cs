@@ -106,7 +106,7 @@ public static class ReaderRunner
         int serverPid = 0, int idleMinutes = ReaderProtocol.DefaultIdleMinutes, CancellationToken ct = default)
     {
         // A reader window is a terminal-only experience; on a pipe this is today's exact text.
-        var ui = ConsoleUi.ForStderr(cfg);
+        var ui = ConsoleUi.ForStderr();
         // The one thing this window must make unmistakable: it READS, it never writes.
         ui.Line("keepassxc-mcp reader — main-vault read session (reads only; nothing is ever written)", Tone.AccentStructural);
         var self = Environment.ProcessPath ?? "";

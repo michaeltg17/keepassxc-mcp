@@ -31,8 +31,8 @@ public static class Promoter
         // stderr carries the review (stdout stays reserved for the dry-run diff itself);
         // on a real terminal both arrive themed. Prompts keep going through
         // ApproverConsole — its masked-echo / redirected-input contract is untouched.
-        var ui = ConsoleUi.ForStderr(cfg);
-        ui.Line("keepassxc-mcp promote — human approval for staged vault changes", Tone.AccentStructural);
+        var ui = ConsoleUi.ForStderr();
+        ui.Line("keepassxc-mcp promote - human approval for staged vault changes", Tone.AccentStructural);
         // Identity banner: whoever opened this window (human or vault_open_approver), the
         // human can verify WHICH binary is about to prompt for the master password.
         var self = Environment.ProcessPath ?? "";
@@ -161,7 +161,7 @@ public static class Promoter
             try
             {
                 // The dry-run diff itself: stdout, raw bytes when piped; +/- diff colors on a terminal.
-                ConsoleUi.ForStdout(cfg).Diff(dry.StdOut
+                ConsoleUi.ForStdout().Diff(dry.StdOut
                     .Replace("\r\n", "\n")
                     .Split('\n', StringSplitOptions.RemoveEmptyEntries)
                     .Where(line => !line.TrimStart().StartsWith("Enter password to unlock"))

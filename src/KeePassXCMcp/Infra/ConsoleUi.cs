@@ -10,48 +10,38 @@ namespace KeePassXCMcp.Infra;
 /// consumer (the e2e suite, shells, logs) sees no difference, and MCP stdio mode never
 /// touches this class at all (its stdout is JSON-RPC).
 ///
-/// Surfaces express content + a semantic <see cref="Tone"/>; the theme decides colors
-/// and whether sections become cards. Color, glyphs, boxes and hint lines are DECORATION:
+/// Surfaces express content + a semantic <see cref="Tone"/>; the one theme (<see cref="Theme"/>)
+/// decides colors, and every section and decision step is drawn as a square-cornered
+/// card. Color, glyphs, boxes and hint lines are DECORATION:
 /// they exist only on the rich path and never change the plain byte stream.</summary>
 public sealed class ConsoleUi
 {
     private readonly TextWriter _plain;
     private readonly IAnsiConsole? _ansi; // null == the plain fallback wins
-    private readonly ConsoleTheme _theme;
-    private List<IRenderable>? _collecting; // strata sections gather children, then draw one titled card
+    private List<IRenderable>? _collecting; // rich sections gather children, then draw one titled card
 
     public bool Rich => _ansi is not null;
-    public ConsoleTheme Theme => _theme;
 
-    private ConsoleUi(TextWriter plain, IAnsiConsole? ansi, ConsoleTheme theme)
+    private ConsoleUi(TextWriter plain, IAnsiConsole? ansi)
     {
         _plain = plain;
         _ansi = ansi;
-        _theme = theme;
     }
 
     // The live Console.Out/Error are fetched inside Create: if we decide to render richly
     // we first switch the process to UTF-8 output (box glyphs need real bytes), and .NET
     // hands out a NEW Console.Out after that switch — the plain path never takes it.
-    public static ConsoleUi ForStdout(VaultConfig cfg) => Create(cfg, static () => Console.Out, Console.IsOutputRedirected, StdOutputHandle);
-    public static ConsoleUi ForStderr(VaultConfig cfg) => Create(cfg, static () => Console.Error, Console.IsErrorRedirected, StdErrorHandle);
-
-    /// <summary>Entry points for when no VaultConfig exists (config errors, the window
-    /// launchers, usage): default theme on a real terminal, today's bytes on a pipe.</summary>
-    public static ConsoleUi ForStdoutDefaultTheme() => Create(NoConfig, static () => Console.Out, Console.IsOutputRedirected, StdOutputHandle);
-    public static ConsoleUi ForStderrDefaultTheme() => Create(NoConfig, static () => Console.Error, Console.IsErrorRedirected, StdErrorHandle);
+    public static ConsoleUi ForStdout() => Create(static () => Console.Out, Console.IsOutputRedirected, StdOutputHandle);
+    public static ConsoleUi ForStderr() => Create(static () => Console.Error, Console.IsErrorRedirected, StdErrorHandle);
 
     /// <summary>A config error happens before any config can be trusted — red text on a
     /// terminal, the exact message line elsewhere (never on MCP stdout).</summary>
-    public static void ConfigError(string message) => ForStderrDefaultTheme().Line(message, Tone.Error);
+    public static void ConfigError(string message) => ForStderr().Line(message, Tone.Error);
 
-    private static readonly VaultConfig NoConfig = new("", null, "", "", "");
-
-    private static ConsoleUi Create(VaultConfig cfg, Func<TextWriter> liveWriter, bool redirected, int stdHandle)
+    private static ConsoleUi Create(Func<TextWriter> liveWriter, bool redirected, int stdHandle)
     {
-        var theme = Themes.Resolve(cfg.ConsoleTheme);
         if (!TerminalWantsRich(redirected))
-            return new ConsoleUi(liveWriter(), null, theme);
+            return new ConsoleUi(liveWriter(), null);
 
         // Rich output draws box glyphs and rules; they must leave the process as real UTF-8
         // bytes (the default OEM/ANSI codepage writes '?' for them). This re-creates
@@ -84,7 +74,7 @@ public sealed class ConsoleUi
         };
         IAnsiConsole ansi = AnsiConsole.Create(settings);
         ansi.Profile.Width = TerminalWidth(redirected);
-        return new ConsoleUi(writer, ansi, theme);
+        return new ConsoleUi(writer, ansi);
     }
 
     /// <summary>Rich only on a real interactive terminal; NO_COLOR and CI always win.
@@ -247,9 +237,9 @@ public sealed class ConsoleUi
 
     // ---------- structure ----------
 
-    /// <summary>A titled group of content. opencode: title + hairline rule; strata: a
-    /// titled bordered card containing the section's rows; plain: writes nothing — the
-    /// rows alone are today's whole output. Disposing closes the card.</summary>
+    /// <summary>A titled group of content, drawn as one square-cornered card on the rich
+    /// path; plain: writes nothing — the rows alone are today's whole output. Disposing
+    /// closes the card.</summary>
     public SectionScope Section(string title) => new(this, title);
 
     public sealed class SectionScope : IDisposable
@@ -263,16 +253,8 @@ public sealed class ConsoleUi
             _ui = ui;
             _title = title;
             if (ui._ansi is null) return;
-            if (ui._theme.SectionsAsCards)
-            {
-                _children = [];
-                ui._collecting = _children;
-            }
-            else
-            {
-                ui.WriteLine(ui.Tint(title, Tone.AccentStructural));
-                ui.WriteLine(ui.Tint(new string('─', Math.Min(Math.Max(title.Length, 8), 72)), Tone.Border));
-            }
+            _children = [];
+            ui._collecting = _children;
         }
 
         public void Kv(string key, string value, int pad, Tone valueTone = Tone.Text) => _ui.Kv(key, value, pad, valueTone);
@@ -287,7 +269,7 @@ public sealed class ConsoleUi
             var panel = new Panel(new Rows(_children))
             {
                 Header = new PanelHeader(_ui.Tint(_title, Tone.Accent)),
-                Border = _ui._theme.CardBorder,
+                Border = BoxBorder.Square,
                 Expand = false,
             };
             _ui.Write(panel);
@@ -327,16 +309,16 @@ public sealed class ConsoleUi
         return ("  ", Tone.Muted);
     }
 
-    /// <summary>The ONE bordered box of the opencode style: a decision step (confirm /
-    /// password). Strata draws it as a card like everything else. Plain: a no-op — the
-    /// surface still passes its exact prompt text to <see cref="ApproverConsole"/>, so
-    /// the byte stream and the masked-read contract are untouched.</summary>
+    /// <summary>A bordered square-cornered box for a decision step (confirm / password) —
+    /// the same frame as the section cards. Plain: a no-op — the surface still passes its
+    /// exact prompt text to <see cref="ApproverConsole"/>, so the byte stream and the
+    /// masked-read contract are untouched.</summary>
     public void PromptBox(string question, string hint = "")
     {
         if (_ansi is null) return;
         var items = new List<IRenderable> { new SpectreMarkup(Tint(question, Tone.Accent)) };
         if (hint.Length > 0) items.Add(new SpectreMarkup(Tint(hint, Tone.Faint)));
-        var panel = new Panel(new Rows(items)) { Border = _theme.CardBorder, Expand = false };
+        var panel = new Panel(new Rows(items)) { Border = BoxBorder.Square, Expand = false };
         Write(panel);
     }
 
@@ -368,11 +350,11 @@ public sealed class ConsoleUi
 
     /// <summary>Theme color over escaped content — values are never markup.</summary>
     private string Tint(string plain, Tone tone)
-        => $"[{_theme.For(tone).ToMarkup()}]{SpectreMarkup.Escape(plain)}[/]";
+        => $"[{Theme.Current.For(tone).ToMarkup()}]{SpectreMarkup.Escape(plain)}[/]";
 
     /// <summary>Line-level rich output: markup text rendered WITH its line terminator.
     /// (Spectre's bare Write(renderable) never ends a line — mixing those up joins the
-    /// output.) Inside a strata card the markup line is collected instead, and the card
+    /// output.) Inside an open card the markup line is collected instead, and the card
     /// renders as one block when the section closes.</summary>
     private void WriteLine(string markup)
     {
