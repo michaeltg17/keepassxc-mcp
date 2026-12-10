@@ -78,7 +78,7 @@ Applies only when the user asks to start the automatic dev cycle.
   move it to `In review` instead, assign it to `michaeltg17`, and leave a
   comment on the task describing what was done and what to review.
 - Card operations (list / move / assign / comment) are provided by the
-  `github-project-board` skill — load it when starting the cycle.
+  `github-projects` skill — load it when starting the cycle.
 - Then pick the next eligible task from the `Ready` column and repeat;
   stop and report a summary when no eligible tasks remain.
 
