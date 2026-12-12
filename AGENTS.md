@@ -39,11 +39,6 @@ The publish job copies the `## Changes` section into the release notes verbatim
 in a release PR). Write bullets for users, not for the diff: "wrong vault password
 no longer flushes staging", not "fix Promoter.cs exit path".
 
-Write the body to a UTF-8 (no-BOM) file and send it with `gh pr create/edit
---body-file` or `gh api --method PATCH ... --input <file>` — never pass the body
-through a PowerShell string or pipe: the OEM console codepage mangles UTF-8, and a
-body saved that way shows up in the release notes as `╬ô├ç├╢` instead of `—`.
-
 ## Automatic dev cycle
 
 Applies only when the user asks to start the automatic dev cycle.
