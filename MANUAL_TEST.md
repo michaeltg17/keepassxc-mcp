@@ -7,7 +7,8 @@ real terminal window. This drill covers exactly that residue. Run it:
 - after each release (PR merged, release published) and after updating the installed binary;
 - whenever `promote`, the merge/verification flow, or the approver-window launcher changes;
 - whenever the `reader` mode, its file protocol, the provenance sidecar, or the
-  generate/stage/rotate flows change (Part B below).
+  generate/stage/rotate flows change (Part B below);
+- whenever the console rendering changes (Part C below).
 
 Rules that hold throughout: the main vault password is typed only by the human, only into
 the window — never shown here, never in any tool the agent uses. The window banner is the
@@ -56,6 +57,10 @@ proof of WHICH binary you are testing.
       it re-exports and compares hashes inside the flow)
 - [ ] `keepassxc-mcp status`: `staged entries: 0`, `pending request : none`,
       `last promote` updated to now
+- [ ] with removed staged entries present (e.g. Part B cleanups via `vault_staged_remove`):
+      promote prints the `Excluded removed (Recycle Bin) copies` line and the dry-run diff
+      shows ONLY manifest entries — no `Recycle Bin` lines; after promote the main vault
+      has no Recycle Bin group and no entries under one
 - [ ] the human sees the marker entry in the vault GUI (optional but convincing)
 - [ ] no vault paths, secrets, or machine-specific values were written to the repo
 
@@ -79,36 +84,80 @@ conversation or in any tool output** — you verify that with your own eyes in t
    (or `vault_audit`) shows it as `generated`, exposed: 0.
 2. Piped ingest: `'piped-test-value' | keepassxc-mcp stage --label ManualTest-<version>-piped`.
    The value must never appear in the command's output. Audit shows it as `piped`.
-3. `vault_stage_value` with an obvious throwaway value → tagged `seen-by-model`;
+3. File ingest: put a one-line throwaway value in a temp file (e.g.
+    `'file-test-value' | Out-File $env:TEMP\mt.key`), then `vault_stage_value` with label
+    `ManualTest-<version>-file` and ONLY `valueFile` → receipt tags `imported-from-file`,
+    the value appears nowhere in the output, the file stays untouched on disk. Audit keeps
+    exposed: 0. (CLI form: `keepassxc-mcp stage --label … --file …` — same tag, no stdin.)
+    Remove/re-stage follow-up (the 0.4.0 parked-copy fix): `vault_staged_remove` that entry
+    → receipt says RECYCLED and `vault_list_staged` no longer lists it; then re-stage the
+    same label with the same `--file`/`valueFile` → it must succeed AND the entry must
+    appear in the listing again — a live entry, no GUI restore, no ghost under Recycle Bin.
+4. `vault_stage_value` with an obvious throwaway value → tagged `seen-by-model`;
    `vault_audit` now flags it `<-- ROTATE or dismiss`. Then `vault_rotate` that entry →
    audit is clean again (old fingerprint retired). Open the vault GUI: the entries exist
    with real passwords you never saw.
-4. Ask the human for consent, then `vault_reader_open` → a reader window opens.
+5. Ask the human for consent, then `vault_reader_open` → a reader window opens.
    **Verify the banner** (path/version/sha256 = the installed binary, same as Part A step 4).
    In the window: Enter → **a wrong password on purpose** → `Attempt failed`, re-prompt
    `attempt 2/3` → the real password → `Reader session open`.
-5. `vault_search <term>` → entry PATHS only. `vault_get` on the marker entry → title/
+6. `vault_search <term>` → entry PATHS only. `vault_get` on the marker entry → title/
    username/URL/UUID/notes and `Provenance:` — the password line is `PROTECTED`, and the
    real value appears nowhere. `status` shows `reader session : OPEN (pid …)`.
-6. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
+7. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
    path once: run `keepassxc-mcp reader` yourself in a real terminal, close with Ctrl+C.
    (Ctrl+C must be tested in a REAL terminal: embedded terminals — agent panes, xterm/
    conpty hosts — may not deliver the interrupt to the app at all; that is the host,
    not the reader. Seen in the 0.3.0 beta drill.)
-7. End the task the way the tool contract demands: `vault_audit`, and confirm you would
+8. End the task the way the tool contract demands: `vault_audit`, and confirm you would
    surface anything flagged. Then `keepassxc-mcp status`: provenance summary consistent
-   with the audit (tracked = 3, exposed = 0 after the rotate).
+   with the audit (tracked = 4, exposed = 0 after the rotate).
 
 Part B checklist:
 
 - [ ] reader banner path/version/sha256 = the installed release binary
 - [ ] wrong password in the reader window consumed an attempt, opened nothing
 - [ ] no secret VALUE appeared in any tool result, window output, or `status`
-- [ ] `vault_generate` + rotate kept provenance straight (generated/piped/seen-by-model,
-      rotate clears exposure)
+- [ ] `vault_generate` + rotate kept provenance straight (generated/piped/imported-from-file/
+      seen-by-model, rotate clears exposure)
 - [ ] reader closes by request, by Ctrl+C, and disappears from `status`
-- [ ] clean up: remove the three `ManualTest-…-gen/piped/…` entries from staging before
+- [ ] remove → re-stage: the entry vanished from the listing, then came back live (the
+       re-stage receipt reports it superseded the discarded copy; nothing parked remains)
+- [ ] clean up: remove the four `ManualTest-…-gen/piped/file/seen` entries from staging before
       promoting anything for real (or promote one on purpose and delete it in the GUI)
+
+## Part C — the console-rendering drill (issue #24)
+
+Run this when the console rendering changed. The automated suite proves the CONTENT of the
+rich path; this part is the part no test can do — how a real terminal LOOKS, and that a
+pipe still gets today's exact plain bytes. There is exactly one console theme: every
+section and every decision prompt is a titled square-corner card. There is no theme
+setting — an old config that still carries a `"consoleTheme"` key simply has it ignored.
+
+1. Plain path first (the machine contract): `keepassxc-mcp status | Out-File check.txt`,
+   and with `$env:NO_COLOR="1"` / `$env:CI="1"` set. All of these must show the same
+   aligned plain text as before — no ANSI junk, no boxes, no glyphs. (MCP stdio mode is
+   untouched either way: its stdout is JSON-RPC.)
+2. Real terminal: run `keepassxc-mcp status`, `audit`, `help` directly (no pipe) in
+   Windows Terminal / conhost. Expect: each section in its own titled card (┌─ corners),
+   purple card titles, grey borders, dim keys, values readable, `[REDACTED` orange-red,
+   warnings orange-red, errors red. Nothing may look garbled (box glyphs = the terminal
+   is fine; literal `[38;2;` text = it is not).
+3. The decision windows, in a real window: `keepassxc-mcp promote-window` (with a staged
+   request) and `keepassxc-mcp reader-window`. Prompts must sit in visible boxes with key
+   hints (`y merge · n keep staging · ctrl+c abort`), the identity banner must emphasize
+   `verify before typing any password`, and the dry-run diff must read as `+`/`-` lines.
+   The reader window's close must show the honest session summary (duration, reads served,
+   writes: 0). Type `y` + a password exactly as in Part A — the boxes must NOT change how
+   input is read (masked password, Ctrl+C still aborts cleanly).
+
+Part C checklist:
+
+- [ ] piped / NO_COLOR / CI output is byte-identical plain text (no escapes at all)
+- [ ] one rendering in a real terminal: sections and prompts as square-corner cards,
+      correctly colored, no literal escape sequences or garbling
+- [ ] prompts, diff colors and hints are decoration: the flow works exactly as in Part A/B
+- [ ] no secret value appears in any themed surface
 
 ## Leave-behinds
 

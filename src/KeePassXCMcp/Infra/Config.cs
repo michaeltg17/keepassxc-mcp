@@ -12,6 +12,8 @@ public sealed record VaultConfig(
     string StagingPassword,
     string KeepassxcCliPath,
     bool? AllowAgentApproverWindow = null)
+    // (No console-theme setting: there is exactly one console theme. A config that still
+    // carries an old "consoleTheme" key has it parsed-and-ignored, no error.)
 {
     /// <summary>Main vault may be password-only (null keyfile) or password+keyfile.</summary>
     public bool MainHasKeyfile => !string.IsNullOrWhiteSpace(MainKeyfilePath);

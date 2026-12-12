@@ -7,5 +7,8 @@
         "command": ["keepassxc-mcp"]
       }
     }
-  }
+  },
+  "skills": [
+    "https://raw.githubusercontent.com/michaeltg17/opencode-skills/main/skills/github-projects/"
+  ]
 }

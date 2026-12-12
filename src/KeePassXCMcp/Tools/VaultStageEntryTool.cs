@@ -12,8 +12,11 @@ public static class VaultStageEntryTool
         "Stage one entry (title + notes + optional file attachments) into the sandbox STAGING database. " +
         "The real KeePassXC vault is NEVER touched — a human runs `keepassxc-mcp promote` in a terminal " +
         "to merge staged content after reviewing it. Re-staging the same group+title updates notes and " +
-        "overwrites attachments of the same attachment file names. Returns a JSON receipt with sha256/size " +
-        "per attachment, computed from the attachment AS STORED in the staging database.")]
+        "overwrites attachments of the same attachment file names; if the path was discarded earlier by " +
+        "vault_staged_remove, the Recycle-Bin copy is superseded and the entry is created live again. " +
+        "Returns a JSON receipt with sha256/size " +
+        "per attachment, computed from the attachment AS STORED in the staging database; " +
+        "ReplacedRecycledCopy: true says a discarded copy was superseded.")]
     public static async Task<string> RunAsync(
         [Description("Entry title (required). Must not contain '/'.")] string title,
         [Description("Group path inside the staging database, e.g. 'Inbox' or 'Work/Reports' (created if missing). Omit for root.")] string? group = null,

@@ -21,9 +21,11 @@ public sealed class StagingMaintenance(KeePassCli cli, VaultConfig cfg)
 
     /// <summary>Staged content = every entry EXCEPT the Recycle Bin's. keepassxc-cli's `rm`
     /// parks deleted entries there (a human tidying staging does exactly that), and a parked
-    /// entry is by definition NOT staged: listing it would put it in the promotion request,
-    /// where the merge never brings it across and post-merge verification fails on it
-    /// (0.3.0 beta drill).</summary>
+    /// entry is by definition NOT staged: listing it would put it in the promotion request
+    /// under its old path, where the merge never delivers it (0.3.0 beta drill — failed
+    /// post-merge verification). And merge DOES carry a dirty bin across (0.4.0 field: the
+    /// staging bin group + its copies appeared in the main vault) — which is why Promoter
+    /// merges from a bin-cleared copy of the staging file.</summary>
     public async Task<IReadOnlyList<string>> ListEntryPathsAsync(CancellationToken ct = default)
     {
         var all = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct);

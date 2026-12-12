@@ -53,11 +53,13 @@ from that.
     printable through this path: keepassxc-cli `show` masks it as `PROTECTED`, and no
     read tool asks for it — see "Field visibility" below for the full contract. A vault
     secret value enters model context only through a flow
-    that marks it as such (`vault_stage_value` tags `seen-by-model`; F5-style reveal is
-    not built yet). Generation (`vault_generate`, `keepassxc-mcp generate`) and piped
-    ingest (`keepassxc-mcp stage`) put values into staging without ever printing them.
+    that marks it as such (`vault_stage_value value:` tags `seen-by-model`; F5-style
+    reveal is not built yet). Generation (`vault_generate`, `keepassxc-mcp generate`),
+    piped ingest (`keepassxc-mcp stage`) and file ingest (`vault_stage_value valueFile:`,
+    `keepassxc-mcp stage --file`) put values into staging without ever printing them.
 11. **Exposure tracking holds no secrets.** `provenance.json` records paths/UUIDs, origin
-    tags (`generated`/`piped`/`seen-by-model`), timestamps and sha256 fingerprints — never
+    tags (`generated`/`piped`/`imported-from-file`/`seen-by-model`), timestamps and sha256
+    fingerprints — never
     values (the fingerprint is a rotation-tracking hint, not a MAC). The file is
     disposable by design: `keepassxc-mcp audit`/`vault_audit` list what was exposed, and
     if the file is gone the fallback is simply "rotate manually". Tool descriptions make
@@ -120,8 +122,10 @@ the only value that stays invisible is the one in the password field.**
   reader's terminal window (`vault_reader_open`) — in both cases it can open the window but
   can never complete it: `y` and the password are keyboard input to another process's console.
 - Put secrets into staging *without printing them*: `vault_generate` (value generated inside
-  keepassxc-cli), the piped CLI verb `keepassxc-mcp stage`, or `vault_stage_value` (value
-  already in model context → honestly tagged `seen-by-model`). Rotate a staged secret with
+  keepassxc-cli), the piped CLI verb `keepassxc-mcp stage`, or `keepassxc-mcp stage --file`
+  / `vault_stage_value valueFile:` (server reads a one-line file — tagged `imported-from-file`,
+  never in a conversation). `vault_stage_value value:` stages a value already in model context
+  → honestly tagged `seen-by-model`. Rotate a staged secret with
   `vault_rotate` (regenerated inside keepassxc-cli). Receipts carry paths, UUIDs,
   fingerprints and lengths — never values.
 - Read main-vault entry **paths and metadata only** (`vault_search`, `vault_get`), and only
