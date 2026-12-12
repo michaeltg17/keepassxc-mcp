@@ -1,8 +1,6 @@
 # MCP Server for KeePassXC
 
-[![CI](https://github.com/michaeltg17/keepassxc-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/michaeltg17/keepassxc-mcp/actions/workflows/ci.yml)
-
-Gives an AI agent a request → approve → merge path into a KeePassXC vault.
+Gives an AI agent a request → approve → merge path into a KeePassXC vault. All without seeing any password.
 
 It uses keepassxc-cli — the official KeePassXC binary — for every kdbx operation, so this tool implements no crypto and never writes the vault itself.
 
