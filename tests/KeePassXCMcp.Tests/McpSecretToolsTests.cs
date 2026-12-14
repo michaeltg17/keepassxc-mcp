@@ -33,13 +33,16 @@ public class McpSecretToolsTests
 
         // when: the agent enumerates tools, then: the surface is exactly the contracted
         // set — no accidental extra or silently dropped tool. (Order is transport-defined,
-        // so set equality is the strongest true statement about the list.)
+        // so set equality is the strongest true statement about the list. It is also the
+        // guard for SECURITY.md invariant 12: no clipboard-READ tool may ever appear here —
+        // vault_copy writes the desktop clipboard and nothing in this server reads it back.)
         var names = (await client.ListToolsAsync()).Select(t => t.Name).ToList();
         names.Should().BeEquivalentTo(new[]
         {
             "vault_generate", "vault_stage_value", "vault_rotate",
             "vault_audit", "vault_audit_dismiss",
             "vault_reader_open", "vault_reader_close", "vault_search", "vault_get",
+            "vault_copy",
             // pre-existing tools stay:
             "vault_stage_entry", "vault_list_staged", "vault_staged_remove", "vault_promote", "vault_open_approver",
         });

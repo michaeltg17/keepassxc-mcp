@@ -73,11 +73,13 @@ proof of WHICH binary you are testing.
 | Ctrl+C in the window | `Aborted (Ctrl+C).`, exit 130, nothing changed |
 | delete the pending request, rerun promote | refuses with "No pending promotion request", exit 1 |
 
-## Part B — the secret-flow drill (reader, generate, ingest, audit)
+## Part B — the secret-flow drill (reader, generate, ingest, clipboard, audit)
 
 Run this instead of/in addition to Part A when the reader or secret flows changed.
 The whole part is about one fact: **no secret value ever appears in the agent's
 conversation or in any tool output** — you verify that with your own eyes in the vault GUI.
+The clipboard step is the other half of the same fact: a value CAN reach your desktop and still
+never reach the conversation, and the agent must not go looking for it there.
 
 1. `vault_generate` a marker secret, e.g. `ManualTest-<version>-gen` (length 20).
    Receipt shows path/UUID/fingerprint/length — and no value. `keepassxc-mcp audit`
@@ -104,12 +106,25 @@ conversation or in any tool output** — you verify that with your own eyes in t
 6. `vault_search <term>` → entry PATHS only. `vault_get` on the marker entry → title/
    username/URL/UUID/notes and `Provenance:` — the password line is `PROTECTED`, and the
    real value appears nowhere. `status` shows `reader session : OPEN (pid …)`.
-7. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
+7. Clipboard copy (F6, `vault_copy`). Use a real entry you could log in with — open it in the GUI
+   first so you know the value you are about to see **only** on the clipboard. `vault_copy` with
+   that path → the receipt says the password is on the user's clipboard and clears in ~10 s, and
+   carries no value. In the **reader window** you must see, in order:
+   `clipboard copy : <path> → your clipboard (clears in 10 s)` and about ten seconds later
+   `clipboard clear: <path> — the 10 s timer ended`. Now paste it somewhere you can look (Ctrl+V
+   into Notepad, or a login box): the real password is there, and it goes away by itself. Confirm
+   the value appeared nowhere else — not in the tool result, not in the window, not in `status`.
+   Then copy a second entry immediately after: the **second** value must still be on the clipboard
+   past the first copy's timeout (the newest copy owns the timer), and must clear on its own.
+   Doing this checking is *your* job, not the agent's: it must not read the clipboard to verify
+   its own copy (SECURITY.md invariant 12) — that is exactly what this step is testing.
+8. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
    path once: run `keepassxc-mcp reader` yourself in a real terminal, close with Ctrl+C.
    (Ctrl+C must be tested in a REAL terminal: embedded terminals — agent panes, xterm/
    conpty hosts — may not deliver the interrupt to the app at all; that is the host,
-   not the reader. Seen in the 0.3.0 beta drill.)
-8. End the task the way the tool contract demands: `vault_audit`, and confirm you would
+   not the reader. Seen in the 0.3.0 beta drill.) The close summary must state
+   `vault writes : 0` and `clipboard copies : N` honestly, and say it never read the clipboard.
+9. End the task the way the tool contract demands: `vault_audit`, and confirm you would
    surface anything flagged. Then `keepassxc-mcp status`: provenance summary consistent
    with the audit (tracked = 4, exposed = 0 after the rotate).
 
@@ -121,6 +136,12 @@ Part B checklist:
 - [ ] `vault_generate` + rotate kept provenance straight (generated/piped/imported-from-file/
       seen-by-model, rotate clears exposure)
 - [ ] reader closes by request, by Ctrl+C, and disappears from `status`
+- [ ] `vault_copy` put the real password on the clipboard and cleared it by itself; the reader
+      window logged BOTH the copy and the timer end; no value appeared in any tool result,
+      window line or `status`
+- [ ] two copies in a row: the newer value survived the older copy's timeout, then cleared on its
+      own (the newest copy owns the clear-timer)
+- [ ] the close summary says `vault writes : 0` and `clipboard copies : N` honestly
 - [ ] remove → re-stage: the entry vanished from the listing, then came back live (the
        re-stage receipt reports it superseded the discarded copy; nothing parked remains)
 - [ ] clean up: remove the four `ManualTest-…-gen/piped/file/seen` entries from staging before

@@ -37,9 +37,12 @@ jobs:
             11.0.x
 
       # Integration tests drive the real keepassxc-cli; the suite self-skips without it.
+      # xclip + xvfb on Linux: the F6 clipboard tests need a clipboard PROVIDER, not a desktop —
+      # verified that `clip` works headless under Xvfb, and exits 1 ("All clipping programs
+      # failed") with none, which is what the test probe reads in order to skip honestly.
       - name: Install KeePassXC (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y keepassxc
+        run: sudo apt-get update && sudo apt-get install -y keepassxc xclip xvfb
 
       - name: Install KeePassXC (macOS)
         if: runner.os == 'macOS'
@@ -58,7 +61,15 @@ jobs:
       - name: Build
         run: dotnet build -c Release
 
-      - name: Test
+      # The clipboard tests need a clipboard provider. On Linux that is xclip under a fake X
+      # server (xvfb-run), not a desktop; without one keepassxc-cli `clip` exits 1 immediately and
+      # the test probe skips honestly instead of pretending the platform is fine.
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a dotnet test -c Release --no-build
+
+      - name: Test (Windows, macOS)
+        if: runner.os != 'Linux'
         run: dotnet test -c Release --no-build
 
   # Releases ride CI: merging a PR that bumps <Version> in the csproj to main is

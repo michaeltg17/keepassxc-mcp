@@ -44,8 +44,9 @@ public class ReaderProtocolFilesTests
     /// <summary>The raw-bytes assertion: no file in the config dir contains the secret value
     /// in any plausible encoding. Scanning the whole dir (not just the three protocol files)
     /// is deliberate: any stray copy — a .tmp leftover, an error echo written by a future
-    /// refactor — lands in the same net.</summary>
-    private static void AssertNoSecretBytes(ConfigPaths paths, string secret)
+    /// refactor — lands in the same net. Shared with ClipboardCopyTests: the clipboard flow must
+    /// leave these files as empty of the value as every other reader flow does.</summary>
+    internal static void AssertNoSecretBytes(ConfigPaths paths, string secret)
     {
         var utf8 = Encoding.UTF8.GetBytes(secret);
         var utf16 = Encoding.Unicode.GetBytes(secret);

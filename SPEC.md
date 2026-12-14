@@ -1,6 +1,7 @@
 # SPEC.md — secret flows and tool contract
 
-Status: **implemented in 0.3.0** (F5–F11 deferred to 0.4.x). This file is the complete
+Status: **0.3.0 flows are implemented; F6 (clipboard copy) is implemented in 0.5.0.** F5, F7,
+F8, F9 and F11 remain deferred. This file is the complete
 inventory of flows and tools the program handles. The threat model (who may touch what,
 and why) lives in [SECURITY.md](SECURITY.md); the invariants named INV-x below are
 amendments to that file's list. The reader session (main-vault reads) is reflected in
@@ -42,6 +43,14 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   design (E3): nothing else depends on it.
 - **INV-E** Output of any child process spawned by a value-injecting flow is masked
   against the values it injected before the harness sees it (extends `Redact`).
+- **INV-F (new in 0.5.0)** The clipboard is **write-only**. No flow in this program reads the
+  clipboard, and the agent must not read it after a copy — not with a vault tool, not with a
+  shell command, not at the user's request. Its only permitted use is to place a value where a
+  human hand or a paste keystroke can pick it up. If a flow genuinely needs a value *in model
+  context*, that is F5 `vault_get(reveal:)` — which records it as `seen-by-model` and surfaces
+  it in `vault_audit`. The reason this is a ban and not a preference: a clipboard read would
+  leak a value into model context with **no provenance record and no rotation prompt**, which is
+  exactly the guarantee E3 exists to keep.
 
 ## A. Flows INTO the vault
 
@@ -74,9 +83,27 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   the reader window; any gate or confirmation around it is decided when it is built —
   no config keys are added before they are needed. Any revealed value becomes
   `seen-by-model`. *(Deferred past 0.3.0.)*
-- **F6 Copy to clipboard** — `vault_copy(path, ttl)` via `keepassxc-cli clip` from the
-  reader process; auto-clear after TTL. Niche: GUI/browser logins and human handoff, not
-  coding flows (the agent can always read the clipboard). *(Deferred.)*
+- **F6 Copy to clipboard** ✅ *(implemented in 0.5.0)* — `vault_copy(entryPath)`: the reader
+  process runs `keepassxc-cli clip`, which puts the entry's **password** on the desktop clipboard
+  inside its own process and clears it after the TTL. The value never enters this program's
+  channels: not the reader's file protocol, not the tool receipt, not the window log.
+  For GUI/browser logins, desktop dialogs and human handoff — any task where a value has to be
+  *typed by a paste* rather than read. The agent's part is the keystroke, never the read:
+  **paste-only channel, INV-F** (the old "the agent can always read the clipboard" is withdrawn).
+  Design facts established against the real CLI (see "Verified CLI capabilities" below), and
+  encoded in `KeePassCli.StartClipboardCopy` / `ReaderRunner`:
+  - `clip <db> <entry> <ttl>` **blocks for the whole TTL** and has already cleared the clipboard
+    when it exits — so the reader starts it detached. Confirmation is by liveness: the CLI fails
+    within ~100 ms when the path is missing or no clipboard provider exists; being alive past the
+    confirm window means the value is written.
+  - The newest copy owns the clear-timer: a new copy stops the previous child, otherwise an older
+    timer would wipe the newer value early.
+  - The TTL is a product constant (`ReaderProtocol.DefaultClipboardTtlSeconds` = 10 s, passed
+    explicitly so a KeePassXC upgrade cannot change our contract), not a tool parameter — the
+    agent does not get to choose how long its own secret stays on the desktop.
+  - Every copy and every timer expiry is **logged in the reader window**, with timestamps, and the
+    close summary counts them: the human can see whether a paste landed in time. No per-copy
+    prompt — the human's authority is the session (they type the key, they close the window).
 
 ## C. Flows that USE a value without the model seeing it
 
@@ -164,6 +191,7 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
 | F2/F3 | `vault_stage_value` | `keepassxc-mcp stage --label …` (value on stdin, or `--file <path>`) |
 | F12a | `vault_staged_remove` | — (discard a staged entry before promote) |
 | F4 | `vault_search`, `vault_get` | — (needs a reader session: `keepassxc-mcp reader`) |
+| F6 | `vault_copy` | — (needs the same reader session; `keepassxc-cli clip` does the work) |
 | F10 | `vault_rotate` | — (staged change → promote) |
 | E3 | `vault_audit` (+ dismiss verbs) | `keepassxc-mcp audit` |
 | E1 | `vault_reader_open` / `vault_reader_close` | `keepassxc-mcp reader` |
@@ -173,10 +201,26 @@ users to protect, so config stays minimal. The reader window is agent-openable
 unconditionally, the idle timeout is fixed (10 min); any gate a future flow needs (F5)
 arrives with that flow, not before it.
 
-## Verified CLI capabilities (2026-11-22, real keepassxc-cli)
+Config changes in 0.5.0: **none** — same rule. `vault_copy` has no parameters beyond the entry
+path; the clipboard TTL is a code constant, and there is no option that turns the
+write-only-clipboard rule off (INV-F is not configurable, by design).
+
+## Verified CLI capabilities (2026-12-14, real keepassxc-cli; earlier: 2026-11-22)
 
 - Present and used by this spec: `generate`, `diceware`, `analyze`, `estimate`,
   `edit -g` (in-place regeneration), `clip`, `search`, `show`, `ls`, `rm`, `merge`.
+- `clip` — verified on **2.8.0 (Windows)** and **2.7.6 (Ubuntu 24.04)**, the version CI installs:
+  - `clip -q <db> <entry> <ttl>` writes the entry's password to the OS clipboard and clears it
+    when the TTL expires; the process **blocks for the whole TTL** and the clipboard is already
+    empty when it exits (measured 5.2 s for a 5 s TTL). `ttl 0` returns immediately (~55 ms) and
+    leaves the value.
+  - A **display is not required — a clipboard provider is.** Headless Linux with no provider
+    exits 1 at once: `All clipping programs failed`. Under `xvfb-run` with `xclip` present it
+    works and the value is readable with `xclip -selection clipboard -o`. So the test capability
+    is probed at runtime (never branched on OS), and CI's Linux job runs the suite under
+    `xvfb-run -a` with `xclip` + `xvfb` installed.
+  - `-a <attribute>` exists (defaults to `password`) and `-t` copies the TOTP; F6 deliberately
+    exposes neither yet — one job per tool, until a second one is actually needed.
 - `edit` supports only title/username/url/notes/password — **no kdbx custom attributes**,
   hence provenance lives in the sidecar (INV-D).
 - `rm` = recycle-bin move, and merge propagates recycle moves dependably enough to never
@@ -205,8 +249,12 @@ stays and is this project's core.
   F2/F3 ingest (piped stdin + `vault_stage_value`); E3 provenance + `vault_audit` + the
   end-of-task duty; F10 rotate; no new config keys. Docs: SECURITY.md invariants amended,
   reader/audit drills added to MANUAL_TEST.md (wiki update published separately).
-- **0.4.x** — F7 exec, F8 file substitution, F9 verify, F6 clipboard, F5 reveal,
-  F11 delete.
+- **0.4.x** — F7 exec, F8 file substitution, F9 verify, F5 reveal, F11 delete.
+- **0.5.0** — ✅ F6 clipboard copy: `vault_copy` (reader-side `keepassxc-cli clip`, detached
+  timer, newest-copy-wins), INV-F (the clipboard is write-only — no read verb exists in this
+  server, and the tool says so), reader-window logging of every copy and expiry, e2e tests gated
+  by a runtime clipboard probe, CI Linux runs under `xvfb-run`. No config keys, no new CLI verb
+  (a human types `keepassxc-cli clip` themselves if they want it without the agent).
 
 ## Open questions
 

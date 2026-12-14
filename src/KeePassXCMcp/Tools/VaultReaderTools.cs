@@ -14,7 +14,9 @@ public static class VaultReaderTools
         "server can never see it). The reader process services main-vault reads (vault_search, " +
         "vault_get) until it is closed, hits its idle timeout, or this server exits (orphan " +
         "guard). READS ONLY — it never writes the main vault; writes still go through " +
-        "staging + vault_promote. Ask the user in chat before opening a password prompt.")]
+        "staging + vault_promote. (vault_copy is the one outbound flow: it places a value on " +
+        "the user's clipboard for a paste and never reads the clipboard back.) Ask the user in " +
+        "chat before opening a password prompt.")]
     public static string Open()
     {
         if (ReaderProtocol.TryGetLiveSession(VaultContext.Paths, out var existing))
@@ -102,7 +104,8 @@ public static class VaultReaderTools
         };
         if (show.Attachments.Count > 0)
             lines.Add("Attachments: " + string.Join(", ", show.Attachments.Select(a => $"{a.Name} ({a.SizeBytes} B)")));
-        lines.Add("The password value is intentionally absent — this tool cannot expose it.");
+        lines.Add("The password value is intentionally absent — this tool cannot expose it. " +
+                  "To place it on the user's clipboard for a paste, use vault_copy.");
         return string.Join("\n", lines);
     }
 }
