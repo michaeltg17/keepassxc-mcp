@@ -1,0 +1,86 @@
+name: Verify the board token (temporary)
+
+# Throwaway, deleted as soon as it reports: proves the PROJECTS_TOKEN secret can do what
+# macos-report.yml needs. The real reporter can only be dispatched from main, and a real
+# red macOS run might be weeks away, so the credential is checked here instead of then.
+# Same GraphQL as the reporter uses — read the board, add a card, move it, delete it.
+# The card it adds is for an already-closed drill issue and is deleted in the same job,
+# so the board ends exactly as it started.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: none
+
+jobs:
+  verify-board-token:
+    name: verify-board-token
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PROJECTS_TOKEN: ${{ secrets.PROJECTS_TOKEN }}
+      PROJECT_OWNER: michaeltg17
+      PROJECT_NUMBER: '10'
+      # A closed issue from the earlier drills: safe to add and remove as a card.
+      DRILL_ISSUE: '71'
+
+    steps:
+      # What GitHub thinks the secret is. The value is never printed — only its length and
+      # the scope header, which is the whole question being asked here.
+      - name: Scope of PROJECTS_TOKEN
+        run: |
+          set -uo pipefail
+          if [ -z "${PROJECTS_TOKEN:-}" ]; then echo '::error::PROJECTS_TOKEN is not set on this repository.'; exit 1; fi
+          echo "token length: ${#PROJECTS_TOKEN}"
+          gh api -i user -H "Authorization: bearer $PROJECTS_TOKEN" 2>&1 \
+            | grep -iE '^(HTTP/|X-OAuth-Scopes:)' || true
+
+      - name: Read the board with it
+        id: board
+        run: |
+          set -uo pipefail
+          # exactly the reporter's board read
+          BOARD=$(gh api graphql -H "Authorization: bearer $PROJECTS_TOKEN" \
+            -f query='query($owner:String!,$number:Int!){ user(login:$owner){ projectV2(number:$number){ id fields(first:50){ nodes{ ... on ProjectV2SingleSelectField { name id options { name id } } } } } } }' \
+            -f owner="$PROJECT_OWNER" -F number="$PROJECT_NUMBER" \
+            --jq '[.data.user.projectV2.id?, (.data.user.projectV2.fields.nodes[]? | select(.name?=="Status") | .id), (.data.user.projectV2.fields.nodes[]? | select(.name?=="Status") | .options[]? | select(.name?=="Ready") | .id)] | @tsv')
+          rc=$?
+          IFS=$'\t' read -r PROJ FIELD READY <<< "$BOARD"
+          if [ -z "$PROJ" ] || [ -z "$FIELD" ] || [ -z "$READY" ]; then
+            echo "::error::the token cannot read project $PROJECT_OWNER/$PROJECT_NUMBER (gh exit $rc)."
+            exit 1
+          fi
+          echo "read ok: project=$PROJ statusField=$FIELD readyOption=$READY"
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          echo "FIELD=$FIELD" >> "$GITHUB_ENV"
+          echo "READY=$READY" >> "$GITHUB_ENV"
+
+      # A write, then its undo. Same two mutations the reporter makes.
+      - name: Prove it can write, and undo it
+        run: |
+          set -uo pipefail
+          CONTENT=$(gh issue view "$DRILL_ISSUE" --json id --jq .id)
+          ITEM=$(gh api graphql -H "Authorization: bearer $PROJECTS_TOKEN" \
+            -f query='mutation($projectId:ID!,$contentId:ID!){ addProjectV2ItemById(input:{projectId:$projectId,contentId:$contentId}){ item { id } } }' \
+            -f projectId="$PROJ" -f contentId="$CONTENT" \
+            --jq '.data.addProjectV2ItemById?.item?.id? // empty')
+          if [ -z "$ITEM" ]; then echo '::error::the token cannot add a card to the board.'; exit 1; fi
+          echo "added a temporary card $ITEM for closed issue #$DRILL_ISSUE"
+          AT=$(gh api graphql -H "Authorization: bearer $PROJECTS_TOKEN" \
+            -f query='mutation($projectId:ID!,$itemId:ID!,$fieldId:ID!,$optionId:String!){ updateProjectV2ItemFieldValue(input:{projectId:$projectId,itemId:$itemId,fieldId:$fieldId,value:{singleSelectOptionId:$optionId}}){ projectV2Item { id fieldValues(first:50){ nodes{ ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } } } } } } }' \
+            -f projectId="$PROJ" -f itemId="$ITEM" -f fieldId="$FIELD" -f optionId="$READY" \
+            --jq '[.data.updateProjectV2ItemFieldValue?.projectV2Item?.fieldValues?.nodes[]? | select(.field?.name?=="Status") | .name] | .[0]? // empty')
+          echo "moved it to: ${AT:-<none>}"
+          if [ "$AT" != "Ready" ]; then
+            gh api graphql -H "Authorization: bearer $PROJECTS_TOKEN" \
+              -f query='mutation($projectId:ID!,$itemId:ID!){ deleteProjectV2Item(input:{projectId:$projectId,itemId:$itemId}){ deletedItemId } }' \
+              -f projectId="$PROJ" -f itemId="$ITEM" >/dev/null || true
+            echo '::error::the token can add a card but could not set Status to Ready.'
+            exit 1
+          fi
+          gh api graphql -H "Authorization: bearer $PROJECTS_TOKEN" \
+            -f query='mutation($projectId:ID!,$itemId:ID!){ deleteProjectV2Item(input:{projectId:$projectId,itemId:$itemId}){ deletedItemId } }' \
+            -f projectId="$PROJ" -f itemId="$ITEM" --jq '.data.deleteProjectV2Item?.deletedItemId? // empty' \
+            | grep -q . && echo "removed it again — PROJECTS_TOKEN can read and write the board"
