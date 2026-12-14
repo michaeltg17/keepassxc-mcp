@@ -20,6 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
+      # gh needs GH_TOKEN in a workflow; it will not use the ambient GITHUB_TOKEN.
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PROJECTS_TOKEN: ${{ secrets.PROJECTS_TOKEN }}
       PROJECT_OWNER: michaeltg17
       PROJECT_NUMBER: '10'
@@ -33,9 +35,11 @@ jobs:
         run: |
           set -uo pipefail
           if [ -z "${PROJECTS_TOKEN:-}" ]; then echo '::error::PROJECTS_TOKEN is not set on this repository.'; exit 1; fi
-          echo "token length: ${#PROJECTS_TOKEN}"
+          echo "token length: ${#PROJECTS_TOKEN}, prefix: ${PROJECTS_TOKEN:0:8}… (ghp_ = classic, github_pat_ = fine-grained)"
+          # Scope header when the token is allowed to ask for it; the functional proof
+          # below is what actually decides, this is only context for the log.
           gh api -i user -H "Authorization: bearer $PROJECTS_TOKEN" 2>&1 \
-            | grep -iE '^(HTTP/|X-OAuth-Scopes:)' || true
+            | grep -iE '^(HTTP/|X-OAuth-Scopes:|gh:)' | head -5 || true
 
       - name: Read the board with it
         id: board

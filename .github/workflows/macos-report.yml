@@ -48,6 +48,10 @@ jobs:
       contents: none
       issues: write
     env:
+      # gh refuses to run in a workflow unless GH_TOKEN is set — it ignores the ambient
+      # GITHUB_TOKEN on purpose (found the hard way: every gh call exits 4 with that hint).
+      # The board calls below override this with an explicit bearer header.
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PROJECTS_TOKEN: ${{ secrets.PROJECTS_TOKEN }}
       PROJECT_OWNER: michaeltg17
       PROJECT_NUMBER: '10'
