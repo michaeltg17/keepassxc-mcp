@@ -43,8 +43,8 @@ public class ClipboardCopyTests
 
         // then: the value really landed on the desktop — and the reader protocol files, which
         // carry the whole exchange, still hold none of its bytes.
-        (await ClipboardHarness.WaitClipboardAsync(t => t == secret, 5)).Should()
-            .BeTrue("the password never reached the clipboard (probe says: " + ClipboardProbe.Why + ")");
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
+            "the copied password (probe says: " + ClipboardProbe.Why + ")", 5);
         ReaderProtocolFilesTests.AssertNoSecretBytes(h.Paths, secret);
 
         // then: the timer really ends it — the hygiene guarantee, asserted, not documented.
@@ -80,19 +80,19 @@ public class ClipboardCopyTests
         var first = await ClipboardHarness.CopyAsync(h, "Inbox/CopyA", ttlSeconds: 3);
         Assert.True(first.Ok, first.Error);
         first.Output.Should().Be("3"); // the applied TTL is reported truthfully, not assumed
-        (await ClipboardHarness.WaitClipboardAsync(t => t == firstValue, 5)).Should().BeTrue("first copy never landed");
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == firstValue, "the first copy", 5);
 
         var second = await ClipboardHarness.CopyAsync(h, "Inbox/CopyB", ttlSeconds: 10);
         Assert.True(second.Ok, second.Error);
-        (await ClipboardHarness.WaitClipboardAsync(t => t == secondValue, 5)).Should().BeTrue("second copy never landed");
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secondValue, "the second copy", 5);
 
         // then: well past the first copy's 3 s deadline, the second value is still there…
         await Task.Delay(TimeSpan.FromSeconds(4.5), TestContext.Current.CancellationToken);
         ClipboardProbe.ReadTextOrNull().Should().Be(secondValue);
 
         // …and the second copy's own timer does still end it.
-        (await ClipboardHarness.WaitClipboardAsync(t => t != secondValue, 15)).Should()
-            .BeTrue("the newest copy's timer never cleared the clipboard");
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t != secondValue,
+            "the clipboard to go empty on its own", 15);
 
         await ClipboardHarness.CloseAndKillAsync(h, reader.Proc);
     }

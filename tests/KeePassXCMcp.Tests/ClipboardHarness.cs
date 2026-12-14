@@ -48,14 +48,22 @@ internal static class ClipboardHarness
         psi.ArgumentList.Add("reader");
         psi.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
         var proc = Process.Start(psi)!;
-        var window = proc.StandardError.ReadToEndAsync();
+        // The window is accumulated line by line rather than ReadToEnd: a clipboard assertion that
+        // fails mid-test needs the reader's words at that moment (keepassxc-cli's late complaint
+        // only ever appears there — the product may not read the clipboard, INV-F), not only after
+        // the process is gone.
+        var tail = new List<string>();
+        string Snapshot() { lock (tail) return string.Join("\n", tail); }
+        proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (tail) tail.Add(e.Data); };
+        proc.BeginErrorReadLine();
         _ = proc.StandardOutput.ReadToEndAsync();
+        var window = proc.WaitForExitAsync().ContinueWith(_ => Snapshot());
         proc.StandardInput.WriteLine(VaultHarness.MainPassword);
         foreach (var a in answers ?? [])
             proc.StandardInput.WriteLine(a);
         if (closeStdin) proc.StandardInput.Close();
         // `Window` is the reader's own log — the human-facing half of every clipboard assertion.
-        return new ReaderHandle { Proc = proc, Window = window };
+        return new ReaderHandle { Proc = proc, Window = window, Tail = Snapshot };
     }
 
     /// <summary>A test's reader process. Disposable on purpose: a reader left behind by a failing
@@ -69,6 +77,10 @@ internal static class ClipboardHarness
 
         /// <summary>The reader window's stderr — what the human would see.</summary>
         public required Task<string> Window { get; init; }
+
+        /// <summary>The same window's text as it stands right now, for an assertion that fails while
+        /// the reader is still running (the exit log arrives too late to explain a stuck copy).</summary>
+        public required Func<string> Tail { get; init; }
 
         public void Dispose()
         {
@@ -129,6 +141,25 @@ internal static class ClipboardHarness
             await Task.Delay(200, TestContext.Current.CancellationToken);
         }
         return false;
+    }
+
+    /// <summary>Asserts the desktop shows what the reader agreed to copy. When it does not, the
+    /// failure carries the reader's own window: the copy request was already accepted at that point,
+    /// so the one honest witness of what went wrong afterwards is the log a human would be reading
+    /// (the product may never read the clipboard back, INV-F).</summary>
+    public static async Task AssertClipboardShowsAsync(
+        ReaderHandle reader, Func<string?, bool> matches, string what, double seconds)
+    {
+        if (await WaitClipboardAsync(matches, seconds)) return;
+        // Both halves of the picture: what the desktop held at that moment (empty vs. someone
+        // else's value is a different bug), and the reader's own lines about the copy. The values
+        // in these tests are throwaway tokens from a harness vault, so naming one here is safe.
+        var held = ClipboardProbe.ReadTextOrNull();
+        var shown = string.IsNullOrEmpty(held)
+            ? "nothing"
+            : "'" + (held.Length > 80 ? held[..80] + "…" : held) + "'";
+        Assert.Fail($"the desktop clipboard never showed {what} within {seconds:0} s — it held " +
+                    $"{shown}.\nthe reader window said:\n{reader.Tail()}");
     }
 
     /// <summary>Closes the reader cleanly so no child holds the harness directory.</summary>

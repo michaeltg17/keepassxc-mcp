@@ -30,7 +30,7 @@ public class CopyConsentTests
         // the grant is real — the value reaches the desktop…
         var first = await ClipboardHarness.CopyAsync(h, "Inbox/OneEntry");
         Assert.True(first.Ok, first.Error);
-        (await ClipboardHarness.WaitClipboardAsync(t => t == secret, 5)).Should().BeTrue("the copy never landed");
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret, "the one allowed copy", 5);
 
         // …and it is exactly one: the second copy is refused, with the reason the agent can act on.
         var second = await ClipboardHarness.CopyAsync(h, "Inbox/OneEntry");
@@ -53,8 +53,10 @@ public class CopyConsentTests
         await ClipboardHarness.WaitSessionOpenAsync(h);
 
         (await ClipboardHarness.AskAsync(h, "Inbox/ManyEntries")).Output.Should().Be("session");
-        Assert.True((await ClipboardHarness.CopyAsync(h, "Inbox/ManyEntries")).Ok);
-        (await ClipboardHarness.WaitClipboardAsync(t => t == secret, 5)).Should().BeTrue();
+        var copy = await ClipboardHarness.CopyAsync(h, "Inbox/ManyEntries");
+        Assert.True(copy.Ok, copy.Error);
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
+            "the session-allowed copy", 5);
 
         // Checking is not asking: the agent may verify what it is allowed, and the human is not
         // interrupted twice for the same entry.
@@ -138,8 +140,10 @@ public class CopyConsentTests
         await ClipboardHarness.WaitSessionOpenAsync(h);
 
         (await ClipboardHarness.AskAsync(h, "Inbox/SpentOnce")).Output.Should().Be("once");
-        Assert.True((await ClipboardHarness.CopyAsync(h, "Inbox/SpentOnce")).Ok);
-        (await ClipboardHarness.WaitClipboardAsync(t => t == secret, 5)).Should().BeTrue();
+        var copy = await ClipboardHarness.CopyAsync(h, "Inbox/SpentOnce");
+        Assert.True(copy.Ok, copy.Error);
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
+            "the copy that spends the one-time permission", 5);
 
         (await ClipboardHarness.AskAsync(h, "Inbox/SpentOnce", reask: true)).Output.Should().Be("once");
 

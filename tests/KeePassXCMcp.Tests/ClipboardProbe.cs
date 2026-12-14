@@ -85,9 +85,16 @@ public static class ClipboardProbe
 
             using var proc = Process.Start(psi);
             if (proc is null) return null;
-            var stdout = proc.StandardOutput.ReadToEnd();
-            proc.WaitForExit(5_000);
-            return proc.ExitCode == 0 ? stdout.Trim('\r', '\n') : null;
+            // A stalled read must cost one poll, not the caller's whole wait window: ReadToEnd has
+            // no deadline of its own, and ExitCode throws while the process is still alive (that
+            // exception was swallowed below, after burning 5 s of a 5 s assertion window).
+            var stdout = proc.StandardOutput.ReadToEndAsync();
+            if (!stdout.Wait(2_000) || !proc.WaitForExit(500))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch (Exception) { }
+                return null;
+            }
+            return proc.ExitCode == 0 ? stdout.Result.Trim('\r', '\n') : null;
         }
         catch (Exception)
         {
