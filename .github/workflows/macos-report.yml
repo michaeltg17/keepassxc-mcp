@@ -52,6 +52,9 @@ jobs:
       # GITHUB_TOKEN on purpose (found the hard way: every gh call exits 4 with that hint).
       # The board calls below override this with an explicit bearer header.
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # This job checks out no source, so gh has no git remote to infer the repository
+      # from — name it, or `gh issue …` fails with "not a git repository".
+      GH_REPO: ${{ github.repository }}
       PROJECTS_TOKEN: ${{ secrets.PROJECTS_TOKEN }}
       PROJECT_OWNER: michaeltg17
       PROJECT_NUMBER: '10'
