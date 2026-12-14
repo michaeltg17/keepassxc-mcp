@@ -17,6 +17,10 @@ namespace KeePassXCMcp.Infra;
 // The one thing that may LEAVE the reader is F6's clipboard copy — and it leaves
 // through keepassxc-cli's own process writing to the desktop, never through this
 // protocol. The clipboard is write-only: nothing here ever reads it back (INV-F).
+// And no entry may be copied until the human has allowed THAT entry in THIS session
+// (INV-G): the session is what makes a copy possible at all, the per-entry grant is
+// what makes it allowed. Grants live in this process only — never on disk, never in
+// the session file — so they cannot outlive the session or leak into another one.
 // ---------------------------------------------------------------------------
 
 public sealed class ReaderSession
@@ -32,11 +36,14 @@ public sealed class ReaderSession
 public sealed class ReaderCommand
 {
     public string Id { get; set; } = "";
-    /// <summary>"search" | "get" | "copy" | "close".</summary>
+    /// <summary>"search" | "get" | "copy" | "copy-allow" | "close".</summary>
     public string Op { get; set; } = "";
     public string Arg { get; set; } = "";
     /// <summary>F6 only: clipboard TTL in seconds; 0 = the product default below. Not a secret.</summary>
     public int TtlSeconds { get; set; }
+    /// <summary>"copy-allow" only: ask again even if this entry was already decided — the human's
+    /// answer then REPLACES the earlier one (that is how a grant is revoked). Never a secret.</summary>
+    public bool Reask { get; set; }
 }
 
 public sealed class ReaderResult
@@ -44,14 +51,43 @@ public sealed class ReaderResult
     public string Id { get; set; } = "";
     public bool Ok { get; set; }
     /// <summary>Metadata for read ops — never a secret. For "copy" it is the TTL actually
-    /// applied, as a number, so the tool can tell the truth about when the clipboard clears.</summary>
+    /// applied, as a number, so the tool can tell the truth about when the clipboard clears.
+    /// For "copy-allow" it is the grant the human gave: see CopyGrantState.</summary>
     public string Output { get; set; } = "";
     public string? Error { get; set; }
+}
+
+/// <summary>What one entry may be copied to the clipboard, for this reader session only
+/// (SPEC.md INV-G). Names are what the protocol and the tools use, so the wording of a
+/// receipt comes from here rather than from three places.</summary>
+public enum CopyGrant
+{
+    /// <summary>Never asked, or a one-time grant already used.</summary>
+    None,
+    /// <summary>One copy of this entry, and nothing further.</summary>
+    Once,
+    /// <summary>This entry, as often as the agent needs it, until the session ends.</summary>
+    Session,
+    /// <summary>The human refused: further copies of this entry are refused without asking again.</summary>
+    Denied,
+    /// <summary>A one-time grant that has been spent. Only a deliberate re-ask (again:true) opens
+    /// the question again — an agent may not quietly reuse a permission that was for one copy.</summary>
+    Used,
 }
 
 public static class ReaderProtocol
 {
     public const int DefaultIdleMinutes = 10;
+
+    /// <summary>Protocol names for <see cref="CopyGrant"/> (also the tool-facing wording).</summary>
+    public static string GrantName(CopyGrant g) => g switch
+    {
+        CopyGrant.Once => "once",
+        CopyGrant.Session => "session",
+        CopyGrant.Denied => "denied",
+        CopyGrant.Used => "used",
+        _ => "none",
+    };
 
     /// <summary>F6 clipboard hygiene (SPEC.md F6 / SECURITY.md inv. 12): the value is for ONE
     /// paste, so it is on the clipboard only briefly. This mirrors keepassxc-cli's own default;
@@ -64,6 +100,11 @@ public static class ReaderProtocol
     /// exists, and stays alive silently once the value is written — so "still alive" IS the
     /// confirmation, and this window only has to outrun the timer, not outlast it.</summary>
     public static readonly TimeSpan ClipboardConfirmWindow = TimeSpan.FromMilliseconds(1_200);
+
+    /// <summary>How long a copy request waits in the window for a human who may be nowhere near
+    /// it. No answer is an honest answer: nothing is granted, the session keeps working, and the
+    /// agent is told to ask in chat. Only `vault_copy_allow` waits — `vault_copy` never blocks.</summary>
+    public static readonly TimeSpan ConsentPromptTimeout = TimeSpan.FromSeconds(120);
 
     internal static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -137,11 +178,12 @@ public static class ReaderRunner
                 ($"  its sha256    : {selfSha} ({selfSize} B) — ", Tone.Muted),
                 ("verify before typing any password", Tone.Accent));
         }
-        // Honest capability list — the clipboard line is new with F6, so it is stated up front
-        // rather than discovered by surprise at the first copy.
-        ui.Line("what this session CAN do : read entry metadata · put one entry's password on your clipboard so it can be pasted", Tone.Muted);
-        ui.Line($"                       (the clipboard clears itself after {ReaderProtocol.DefaultClipboardTtlSeconds} s; every copy is logged in this window)", Tone.Muted);
-        ui.Line("what it can NEVER do    : write the vault · read your clipboard back", Tone.Muted);
+        // Honest capability list — the clipboard lines are new with F6/INV-G, so they are stated
+        // up front rather than discovered by surprise at the first copy.
+        ui.Line("what this session CAN do : read entry metadata · put ONE entry's password on your clipboard for a paste", Tone.Muted);
+        ui.Line($"                       (only an entry you have allowed, one entry at a time; each copy clears itself after {ReaderProtocol.DefaultClipboardTtlSeconds} s;", Tone.Muted);
+        ui.Line("                         every allow, every copy and every clear is logged in this window)", Tone.Muted);
+        ui.Line("what it can NEVER do    : write the vault · read your clipboard back · copy any entry you did not allow", Tone.Muted);
         ui.Line();
         var enterPrompt = "Press Enter in this window to begin (nothing has been read yet): ";
         ui.PromptBox(enterPrompt, "READ session · reads only · no vault write can happen here");
@@ -151,6 +193,17 @@ public static class ReaderRunner
         if (!File.Exists(cfg.MainVaultPath))
         {
             ui.Line($"Main vault not found at {cfg.MainVaultPath}. Nothing to read.", Tone.Error);
+            return 1;
+        }
+
+        // One reader per config, always. Two windows would share one request queue and each hold
+        // its OWN copy permissions, so an entry allowed in one could be refused by the other —
+        // confusing in a way the human cannot see. Checked before the password prompt, so nobody
+        // types a master key into a window that was never going to work.
+        if (ReaderProtocol.TryGetLiveSession(paths, out var other))
+        {
+            ui.Line($"Another reader session is already open (pid {other.Pid}, since {other.OpenedAtUtc.ToLocalTime():HH:mm:ss}) — this window will not open.", Tone.Error);
+            ui.Line("Two windows cannot share one request queue, and each holds its own copy permissions; close the other first (Ctrl+C in its window, or vault_reader_close).", Tone.Muted);
             return 1;
         }
 
@@ -196,6 +249,7 @@ public static class ReaderRunner
             var openedUtc = DateTimeOffset.UtcNow;
             var readsServed = 0;
             var copies = new ClipboardCopies();
+            var consent = new CopyConsent();
             void SessionSummary()
             {
                 // Honest close summary — content the plain output never carried, so it
@@ -206,14 +260,22 @@ public static class ReaderRunner
                 s.Kv("duration", $"{(DateTimeOffset.UtcNow - openedUtc):hh\\:mm\\:ss}", 16, Tone.Muted);
                 s.Kv("reads served", readsServed.ToString(), 16, readsServed > 0 ? Tone.Success : Tone.Muted);
                 s.Kv("vault writes", "0 — this session could not write", 16, Tone.Muted);
+                s.Kv("copy asks", consent.Prompted.ToString(), 16, Tone.Muted);
                 s.Kv("clipboard copies", copies.Total.ToString(), 16, copies.Total > 0 ? Tone.Accent : Tone.Muted);
+                // Per entry, and what the human had allowed for it: "2 copies" is only honest
+                // next to "you had allowed that entry for the session".
+                foreach (var c in consent.Entries())
+                    s.Line($"  - {c.Path} ×{c.Copies} · your permission: {consent.Describe(c.Grant)}" +
+                        (c.Copies == 0 ? " · never copied" : ""), Tone.Muted);
+                if (consent.Entries().Count == 0)
+                    s.Line(copies.Total > 0 ? "  - (no per-entry record)" : "  - nothing was allowed, so nothing could be copied", Tone.Muted);
                 if (copies.Total > 0)
                     s.Line("the clipboard is write-only: this session never read it back", Tone.Muted);
             }
 
             ui.Line($"Reader session open (idle timeout {idleMinutes} min" +
                 (serverPid > 0 ? $", closes if server pid {serverPid} exits" : "") + "). Ctrl+C closes it.", Tone.Success);
-            ui.Line("A clipboard copy is a real thing that happens to your desktop — every copy and every timer clear is logged here.", Tone.Muted);
+            ui.Line("No entry can be copied to your clipboard until you allow THAT entry — the agent asks, you answer in this window.", Tone.Muted);
 
             var lastActivity = DateTimeOffset.UtcNow;
             while (!ct.IsCancellationRequested)
@@ -236,7 +298,7 @@ public static class ReaderRunner
                         return 0;
                     }
 
-                    var result = await ServiceAsync(cfg, cli, password, cmd, copies, ui, ct);
+                    var result = await ServiceAsync(cfg, cli, password, cmd, copies, consent, ui, ct);
                     if (cmd.Op != "copy") readsServed++;
                     ReaderProtocol.WriteAtomic(paths.ReaderResultFile, result);
                     continue;
@@ -273,7 +335,7 @@ public static class ReaderRunner
     }
 
     private static async Task<ReaderResult> ServiceAsync(VaultConfig cfg, KeePassCli cli, string password, ReaderCommand cmd,
-        ClipboardCopies copies, ConsoleUi ui, CancellationToken ct)
+        ClipboardCopies copies, CopyConsent consent, ConsoleUi ui, CancellationToken ct)
     {
         try
         {
@@ -292,10 +354,88 @@ public static class ReaderRunner
                     var show = await cli.ShowAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ct: ct);
                     return Done(cmd, show.StdOut, password);
                 }
+                case "copy-allow":
+                {
+                    // INV-G — the human's decision about ONE entry. Asking is the only flow that
+                    // waits for a keystroke, and the agent chooses when to ask, so it can ask
+                    // before it plans the paste instead of blocking in the middle of a task.
+                    var path = CopyConsent.Key(cmd.Arg);
+                    if (path.Length == 0)
+                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no entry path given" };
+
+                    if (!cmd.Reask && consent.Of(path) != CopyGrant.None)
+                    {
+                        // The agent is checking, not asking: never bother the human twice. Still
+                        // shown here, so the window remains the full record of what happened.
+                        ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard check: '{path}' — {consent.Describe(consent.Of(path))} (not asked again)", Tone.Muted);
+                        return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(consent.Of(path)) };
+                    }
+
+                    // Do not ask about something that does not exist — a human should never be
+                    // prompted to approve a typo, and the path they approve should be the real one.
+                    // Validated with `search` (the same way the agent got the path from
+                    // vault_search), NOT with `show`: `clip` resolves paths the way search prints
+                    // them, so a stricter check here would reject entries that copy fine.
+                    var leaf = path.Contains('/') ? path[(path.LastIndexOf('/') + 1)..] : path;
+                    var probe = await cli.TrySearchAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, leaf, ct);
+                    var candidates = probe.StdOut
+                        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(p => p.TrimStart('/')).ToList();
+                    // Verified against the real CLI: "no results" is exit 1 with
+                    // "No results for that search term." — an ordinary answer, not a failure. Any
+                    // other non-zero exit IS one (wrong key, unreadable file), and must never be
+                    // reported as "no such entry", or the agent goes chasing a path that was fine.
+                    if (!probe.Success && candidates.Count == 0
+                        && !probe.StdErr.Contains("No results for that search term", StringComparison.OrdinalIgnoreCase))
+                        return new ReaderResult
+                        {
+                            Id = cmd.Id, Ok = false,
+                            Error = Redact.Apply("keepassxc-cli search: " + probe.FailureSummary, [password, .. cfg.KnownSecrets]),
+                        };
+                    if (!candidates.Contains(path, StringComparer.Ordinal))
+                        return new ReaderResult
+                        {
+                            Id = cmd.Id, Ok = false,
+                            Error = Redact.Apply($"no entry at that path — {(candidates.Count == 0 ? $"nothing named '{leaf}' was found" : "close names: " + string.Join(", ", candidates.Take(3)))}",
+                                [password, .. cfg.KnownSecrets]),
+                        };
+
+                    var ttl = ReaderProtocol.DefaultClipboardTtlSeconds;
+                    var plain = $"\nCopy the password for '{path}'?\n" +
+                                $"   this replaces what is on your clipboard now, and it clears itself in {ttl} s\n" +
+                                "   [Enter = just this one · y = this entry, whole session · any other key = no]: ";
+                    ui.PromptBox($"copy to clipboard: '{path}'",
+                        $"replaces your clipboard for {ttl} s · Enter = this one only · y = this entry for this session · any other key = no");
+                    consent.NotePrompt();
+                    ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard ask  : '{path}' — waiting for your key in this window (up to {(int)ReaderProtocol.ConsentPromptTimeout.TotalSeconds} s)", Tone.Muted);
+                    var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, ReaderProtocol.ConsentPromptTimeout);
+                    consent.Set(path, answer switch
+                    {
+                        ApproverConsole.Consent.Once => CopyGrant.Once,
+                        ApproverConsole.Consent.Session => CopyGrant.Session,
+                        ApproverConsole.Consent.Denied => CopyGrant.Denied,
+                        _ => CopyGrant.None,
+                    });
+                    var grant = consent.Of(path);
+                    consent.Record(ui, path, grant);
+                    // "Nobody answered" is an answer to the question, not a failed request: the
+                    // tool has to be able to say which of the two the agent got.
+                    return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(grant) };
+                }
                 case "copy":
                 {
                     // F6 — the value goes to the desktop inside keepassxc-cli's own process. It
                     // never enters this protocol, and the result carries only the TTL applied.
+                    var path = CopyConsent.Key(cmd.Arg);
+                    if (!consent.Allowed(path))
+                    {
+                        // Refused here, in the window too: the human should be able to see that a
+                        // copy was attempted and not allowed. No prompt — no answer was asked for.
+                        var why = consent.Reason(path);
+                        ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard NO   : '{path}' — {why}", Tone.Warning);
+                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = "not allowed: " + why };
+                    }
+
                     var ttl = cmd.TtlSeconds > 0 ? cmd.TtlSeconds : ReaderProtocol.DefaultClipboardTtlSeconds;
                     copies.StopLive(ui); // one timer at a time: an older one would wipe this value early
                     var child = cli.StartClipboardCopy(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ttl);
@@ -315,7 +455,9 @@ public static class ReaderRunner
                         child.DisposeQuietly();
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = Redact.Apply("keepassxc-cli clip: " + why, [password, .. cfg.KnownSecrets]) };
                     }
-                    copies.Track(child, cmd.Arg, ttl, ui);
+                    copies.Track(child, path, ttl, ui);
+                    // Only a copy that really happened spends a permission.
+                    consent.Commit(path, ui);
                     return new ReaderResult { Id = cmd.Id, Ok = true, Output = ttl.ToString() };
                 }
                 default:
@@ -380,6 +522,85 @@ public static class ReaderRunner
                 _live.RemoveAt(i);
             }
         }
+    }
+
+    /// <summary>Which entries this session's human has allowed onto the clipboard (SPEC.md INV-G).
+    ///
+    /// Per entry, always: there is no "any entry" permission anywhere in this program. A grant is
+    /// either for ONE copy or for that entry for the rest of the session; a refusal sticks (so an
+    /// agent cannot wear a human down); re-asking on purpose can take a grant back.
+    ///
+    /// In memory only. Nothing here is written to disk or to the session file, so a permission
+    /// cannot outlive the window it was given in — not the idle timeout, not a restart.</summary>
+    private sealed class CopyConsent
+    {
+        private sealed record Entry(string Path)
+        {
+            public CopyGrant Grant { get; set; } = CopyGrant.None;
+            public int Copies { get; set; }
+        }
+
+        private readonly List<Entry> _rows = [];
+
+        /// <summary>How many times this window asked the human — counted in the close summary next
+        /// to the copies, because being asked is a cost too.</summary>
+        public int Prompted { get; private set; }
+
+        public void NotePrompt() => Prompted++;
+
+        /// <summary>The path as the reader names it (no leading slash), so a grant given through
+        /// `vault_search` output matches a copy asked for the same entry.</summary>
+        public static string Key(string path) => (path ?? "").Trim().TrimStart('/');
+
+        private Entry RowFor(string path)
+        {
+            var row = _rows.Find(r => r.Path == path);
+            if (row is null) _rows.Add(row = new Entry(path));
+            return row;
+        }
+
+        public CopyGrant Of(string path) => _rows.Find(r => r.Path == path)?.Grant ?? CopyGrant.None;
+
+        public void Set(string path, CopyGrant grant) => RowFor(path).Grant = grant;
+
+        public bool Allowed(string path) => Of(path) is CopyGrant.Once or CopyGrant.Session;
+
+        /// <summary>Why a copy is refused, in words the agent can act on. The three cases need
+        /// different answers, so they must not share one message.</summary>
+        public string Reason(string path) => Of(path) switch
+        {
+            CopyGrant.Denied => $"the human said no to '{path}' in this session — ask them in chat, or call vault_copy_allow with again:true only if you genuinely mean to re-ask",
+            CopyGrant.Used => $"the one-time permission for '{path}' was already used — ask again (vault_copy_allow with again:true) if you need another copy",
+            _ => $"no permission for '{path}' — ask the human first with vault_copy_allow",
+        };
+
+        /// <summary>The copy happened: spend a one-time grant, keep the session grant, and count it.</summary>
+        public void Commit(string path, ConsoleUi ui)
+        {
+            var row = RowFor(path);
+            row.Copies++;
+            if (row.Grant == CopyGrant.Once)
+            {
+                row.Grant = CopyGrant.Used;
+                ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard used : permission for '{path}' was for one copy — it is spent", Tone.Muted);
+            }
+        }
+
+        public void Record(ConsoleUi ui, string path, CopyGrant grant) =>
+            ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard allow: '{path}' — {Describe(grant)}",
+                grant is CopyGrant.Once or CopyGrant.Session ? Tone.Success : Tone.Warning);
+
+        public string Describe(CopyGrant grant) => grant switch
+        {
+            CopyGrant.Once => "allowed: this entry, one copy",
+            CopyGrant.Session => "allowed: this entry, for the whole session",
+            CopyGrant.Denied => "you refused this entry for this session",
+            CopyGrant.Used => "its one copy was used",
+            _ => "no answer — nothing granted",
+        };
+
+        public List<(string Path, int Copies, CopyGrant Grant)> Entries() =>
+            _rows.ConvertAll(r => (r.Path, r.Copies, r.Grant));
     }
 
     private static ReaderResult Done(ReaderCommand cmd, string output, string password) => new()

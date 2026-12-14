@@ -106,18 +106,35 @@ never reach the conversation, and the agent must not go looking for it there.
 6. `vault_search <term>` → entry PATHS only. `vault_get` on the marker entry → title/
    username/URL/UUID/notes and `Provenance:` — the password line is `PROTECTED`, and the
    real value appears nowhere. `status` shows `reader session : OPEN (pid …)`.
-7. Clipboard copy (F6, `vault_copy`). Use a real entry you could log in with — open it in the GUI
-   first so you know the value you are about to see **only** on the clipboard. `vault_copy` with
-   that path → the receipt says the password is on the user's clipboard and clears in ~10 s, and
-   carries no value. In the **reader window** you must see, in order:
-   `clipboard copy : <path> → your clipboard (clears in 10 s)` and about ten seconds later
-   `clipboard clear: <path> — the 10 s timer ended`. Now paste it somewhere you can look (Ctrl+V
-   into Notepad, or a login box): the real password is there, and it goes away by itself. Confirm
-   the value appeared nowhere else — not in the tool result, not in the window, not in `status`.
-   Then copy a second entry immediately after: the **second** value must still be on the clipboard
-   past the first copy's timeout (the newest copy owns the timer), and must clear on its own.
-   Doing this checking is *your* job, not the agent's: it must not read the clipboard to verify
-   its own copy (SECURITY.md invariant 12) — that is exactly what this step is testing.
+7. Clipboard copy (F6, `vault_copy_allow` + `vault_copy`, INV-G). Use a real entry you could log in
+   with — open it in the GUI first so you know the value you are about to see **only** on the
+   clipboard. Ask the agent to copy it, and check the four rules in the **reader window**:
+   - **No ask, no copy.** Before you are asked, a `vault_copy` must be refused: the receipt says
+     there is no permission and names `vault_copy_allow`; the window logs
+     `clipboard NO   : <path> — no permission …`. Nothing lands on the clipboard.
+   - **Enter = once.** The prompt names the entry, says it replaces your clipboard and clears in
+     ~10 s. Press Enter → `clipboard allow: '<path>' — allowed: this entry, one copy`. The copy
+     works once; a second copy of the same path is refused and the window says the permission is
+     spent.
+   - **y = this entry, for the session.** Re-ask with `again:true` (or ask about another entry) and
+     press `y` → `allowed: this entry, for the whole session`. Now several copies in a row work with
+     **no further prompt** — and `vault_copy_allow` on a decided entry answers without interrupting
+     you (`clipboard check:` in the window).
+   - **Any other key = no.** The refusal sticks: a copy is refused with "the human said no", and
+     asking again does not prompt you. Only a deliberate `again:true` re-opens it.
+   Then the F6 mechanics, as before: the receipt names the path and the ~10 s deadline and carries
+   no value; in the window you see `clipboard copy : <path> → your clipboard (clears in 10 s)` and
+   about ten seconds later `clipboard clear: <path> — the 10 s timer ended`. Paste somewhere you can
+   look (Ctrl+V into Notepad, or a login box): the real password is there, and it goes away by
+   itself. Confirm the value appeared nowhere else — not in the tool result, not in the window, not
+   in `status`. Then copy a second entry immediately after: the **second** value must still be on
+   the clipboard past the first copy's timeout (the newest copy owns the timer), then clear on its
+   own. Doing this checking is *your* job, not the agent's: it must not read the clipboard to
+   verify its own copy (SECURITY.md invariant 12) — that is exactly what this step is testing.
+7b. One reader at a time (new since the 0.5.0-beta.1 drill, where two open windows made an allowed
+   entry look un-permitted): with a reader session already open, run `keepassxc-mcp reader` in a
+   real terminal. It must refuse *before* asking for a password, name the other pid, and tell you
+   how to close it.
 8. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
    path once: run `keepassxc-mcp reader` yourself in a real terminal, close with Ctrl+C.
    (Ctrl+C must be tested in a REAL terminal: embedded terminals — agent panes, xterm/
@@ -136,12 +153,19 @@ Part B checklist:
 - [ ] `vault_generate` + rotate kept provenance straight (generated/piped/imported-from-file/
       seen-by-model, rotate clears exposure)
 - [ ] reader closes by request, by Ctrl+C, and disappears from `status`
+- [ ] no copy happened without a permission you gave in the window: refusal before asking; Enter =
+      exactly one copy; `y` = that entry for the session with no further prompts; any other key =
+      refused without a new prompt; `again:true` re-opens a decision
+- [ ] the prompt named the entry and warned it replaces your clipboard; a wrong path never produced
+      a prompt
 - [ ] `vault_copy` put the real password on the clipboard and cleared it by itself; the reader
-      window logged BOTH the copy and the timer end; no value appeared in any tool result,
-      window line or `status`
+      window logged the ask, the grant, the copy AND the timer end; no value appeared in any tool
+      result, window line or `status`
 - [ ] two copies in a row: the newer value survived the older copy's timeout, then cleared on its
       own (the newest copy owns the clear-timer)
-- [ ] the close summary says `vault writes : 0` and `clipboard copies : N` honestly
+- [ ] a second `reader` window refuses to open while one is live, naming the pid
+- [ ] the close summary says `vault writes : 0`, `copy asks : N` and `clipboard copies : N` with the
+      per-entry lines, and says it never read the clipboard
 - [ ] remove → re-stage: the entry vanished from the listing, then came back live (the
        re-stage receipt reports it superseded the discarded copy; nothing parked remains)
 - [ ] clean up: remove the four `ManualTest-…-gen/piped/file/seen` entries from staging before

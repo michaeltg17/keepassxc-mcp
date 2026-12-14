@@ -42,7 +42,7 @@ public class McpSecretToolsTests
             "vault_generate", "vault_stage_value", "vault_rotate",
             "vault_audit", "vault_audit_dismiss",
             "vault_reader_open", "vault_reader_close", "vault_search", "vault_get",
-            "vault_copy",
+            "vault_copy_allow", "vault_copy",
             // pre-existing tools stay:
             "vault_stage_entry", "vault_list_staged", "vault_staged_remove", "vault_promote", "vault_open_approver",
         });

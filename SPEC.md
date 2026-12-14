@@ -51,6 +51,15 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   it in `vault_audit`. The reason this is a ban and not a preference: a clipboard read would
   leak a value into model context with **no provenance record and no rotation prompt**, which is
   exactly the guarantee E3 exists to keep.
+- **INV-G (new in 0.5.0)** A clipboard copy needs the human's permission **for that entry, in
+  that session** — `vault_copy_allow(entryPath)` asks, `vault_copy` only ever checks. There is no
+  "any entry" permission, and no way to copy something that was not allowed. The grant lives in
+  the reader process, never on disk, and dies with the session; a refusal sticks until a
+  deliberate re-ask (`again: true`), which is also how a grant is revoked. Why a *gate* on top of
+  the logging: a copy destroys whatever the human already had on their clipboard, and INV-F means
+  we can never put it back. The ask happens once per entry, at a moment the agent chooses, so it
+  costs one interruption and never blocks a plan mid-flight — `vault_copy` itself never prompts and
+  never waits. An entry the human has not been asked about cannot be copied, full stop.
 
 ## A. Flows INTO the vault
 
@@ -83,13 +92,16 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   the reader window; any gate or confirmation around it is decided when it is built —
   no config keys are added before they are needed. Any revealed value becomes
   `seen-by-model`. *(Deferred past 0.3.0.)*
-- **F6 Copy to clipboard** ✅ *(implemented in 0.5.0)* — `vault_copy(entryPath)`: the reader
+- **F6 Copy to clipboard** ✅ *(implemented in 0.5.0)* — `vault_copy_allow(entryPath)` then
+  `vault_copy(entryPath)`: the reader
   process runs `keepassxc-cli clip`, which puts the entry's **password** on the desktop clipboard
   inside its own process and clears it after the TTL. The value never enters this program's
   channels: not the reader's file protocol, not the tool receipt, not the window log.
   For GUI/browser logins, desktop dialogs and human handoff — any task where a value has to be
   *typed by a paste* rather than read. The agent's part is the keystroke, never the read:
-  **paste-only channel, INV-F** (the old "the agent can always read the clipboard" is withdrawn).
+  **paste-only channel, INV-F**, and the entry must be one the human allowed: **INV-G** (the old
+  "the agent can always read the clipboard" is withdrawn, and so is "the session authorises every
+  copy" — see the last bullet below).
   Design facts established against the real CLI (see "Verified CLI capabilities" below), and
   encoded in `KeePassCli.StartClipboardCopy` / `ReaderRunner`:
   - `clip <db> <entry> <ttl>` **blocks for the whole TTL** and has already cleared the clipboard
@@ -101,9 +113,20 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   - The TTL is a product constant (`ReaderProtocol.DefaultClipboardTtlSeconds` = 10 s, passed
     explicitly so a KeePassXC upgrade cannot change our contract), not a tool parameter — the
     agent does not get to choose how long its own secret stays on the desktop.
-  - Every copy and every timer expiry is **logged in the reader window**, with timestamps, and the
-    close summary counts them: the human can see whether a paste landed in time. No per-copy
-    prompt — the human's authority is the session (they type the key, they close the window).
+  - Every ask, every grant, every copy and every timer expiry is **logged in the reader window**,
+    with timestamps, and the close summary counts copies per entry: the human can see whether a
+    paste landed in time.
+  - **Permission is per entry, not per session (INV-G).** `beta.1` of 0.5.0 let the session
+    authorise every copy and relied on the log alone; the first human drill showed what that
+    misses — a copy *destroys the clipboard the human was using*, and INV-F forbids restoring it.
+    So the session is only what makes a copy possible at all; the per-entry grant is what makes it
+    allowed. The prompt offers Enter (this entry, once) / `y` (this entry, for the session) /
+    any other key (no), validates the path first so no human is asked to approve a typo, times out
+    honestly, and never repeats for a decided entry unless `again: true`.
+  - **One reader session per config.** Two live windows would share one request queue while each
+    held its own permissions — an entry allowed in one reads as "no permission" from the other
+    (seen in the 0.5.0-beta.1 drill). `reader` mode now refuses to open while a live session
+    exists.
 
 ## C. Flows that USE a value without the model seeing it
 
@@ -191,7 +214,7 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
 | F2/F3 | `vault_stage_value` | `keepassxc-mcp stage --label …` (value on stdin, or `--file <path>`) |
 | F12a | `vault_staged_remove` | — (discard a staged entry before promote) |
 | F4 | `vault_search`, `vault_get` | — (needs a reader session: `keepassxc-mcp reader`) |
-| F6 | `vault_copy` | — (needs the same reader session; `keepassxc-cli clip` does the work) |
+| F6 | `vault_copy_allow`, `vault_copy` | — (needs the same reader session; `keepassxc-cli clip` does the work; per-entry permission required, INV-G) |
 | F10 | `vault_rotate` | — (staged change → promote) |
 | E3 | `vault_audit` (+ dismiss verbs) | `keepassxc-mcp audit` |
 | E1 | `vault_reader_open` / `vault_reader_close` | `keepassxc-mcp reader` |
@@ -202,8 +225,11 @@ unconditionally, the idle timeout is fixed (10 min); any gate a future flow need
 arrives with that flow, not before it.
 
 Config changes in 0.5.0: **none** — same rule. `vault_copy` has no parameters beyond the entry
-path; the clipboard TTL is a code constant, and there is no option that turns the
-write-only-clipboard rule off (INV-F is not configurable, by design).
+path, and `vault_copy_allow` only the path plus `again` (re-ask on purpose); the clipboard TTL is
+a code constant, and there is no option that turns the write-only-clipboard rule off (INV-F is not
+configurable, by design). Neither is the permission gate: **INV-G is not a setting**, because a
+switch an agent could reach for would be a switch an agent could get. It is per-session state in
+the reader process, not config — no key, no file, nothing that outlives the window.
 
 ## Verified CLI capabilities (2026-12-14, real keepassxc-cli; earlier: 2026-11-22)
 
@@ -250,11 +276,13 @@ stays and is this project's core.
   end-of-task duty; F10 rotate; no new config keys. Docs: SECURITY.md invariants amended,
   reader/audit drills added to MANUAL_TEST.md (wiki update published separately).
 - **0.4.x** — F7 exec, F8 file substitution, F9 verify, F5 reveal, F11 delete.
-- **0.5.0** — ✅ F6 clipboard copy: `vault_copy` (reader-side `keepassxc-cli clip`, detached
-  timer, newest-copy-wins), INV-F (the clipboard is write-only — no read verb exists in this
-  server, and the tool says so), reader-window logging of every copy and expiry, e2e tests gated
-  by a runtime clipboard probe, CI Linux runs under `xvfb-run`. No config keys, no new CLI verb
-  (a human types `keepassxc-cli clip` themselves if they want it without the agent).
+- **0.5.0** — ✅ F6 clipboard copy: `vault_copy_allow` + `vault_copy` (reader-side
+  `keepassxc-cli clip`, detached timer, newest-copy-wins), INV-F (the clipboard is write-only — no
+  read verb exists in this server, and the tool says so) and INV-G (no copy without the human's
+  permission for that exact entry, in that session), reader-window logging of every ask, grant,
+  copy and expiry, one reader session per config, e2e tests gated by a runtime clipboard probe, CI
+  Linux runs under `xvfb-run`. No config keys, no new CLI verb (a human types `keepassxc-cli clip`
+  themselves if they want it without the agent).
 
 ## Open questions
 

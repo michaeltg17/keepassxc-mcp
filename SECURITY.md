@@ -76,6 +76,18 @@ from that.
     (not built yet), which tags it `seen-by-model`; the clipboard is never a shortcut for it.
     The value clears itself after a fixed short TTL (10 s today), and the reader window logs every
     copy and every expiry so a human can see whether the paste landed in time.
+13. **A copy needs your permission for that entry (SPEC.md INV-G).** The reader session makes a
+    copy *possible*; only you make it *allowed*. `vault_copy_allow(entryPath)` asks once per entry,
+    in your reader window — Enter for that entry once, `y` for that entry for the rest of the
+    session, any other key for no — and `vault_copy` checks that answer instead of asking: it never
+    prompts, never waits, and refuses with the reason. There is **no** permission for "any entry",
+    and never will be: one entry, one decision. A refusal sticks until you deliberately re-consider
+    it, and every grant is held in the reader's memory only — never written to disk, never valid in
+    another session. Why this exists alongside the logging: putting a password on the clipboard
+    **replaces what you had there**, and invariant 12 means nothing in this program can put it back.
+    The log tells you afterwards; this asks you first. The window still records every ask, grant,
+    refusal, copy and expiry, and the close summary counts copies per entry — the gate is not a
+    replacement for being told, it is the step before it.
 
 ## The approver window: who launches vs who types
 
@@ -145,7 +157,8 @@ the only value that stays invisible is the one in the password field.**
 - Put one entry's password on the user's **clipboard** for ~10 s (`vault_copy`) so that it can be
   *pasted* into a login box, a web form or a human's hands. keepassxc-cli writes it; the agent
   never receives it and may not read the clipboard afterwards (invariant 12). Needs the same
-  reader session as the reads, and every copy is logged in that window.
+  reader session as the reads, **and your permission for that exact entry** (`vault_copy_allow`,
+  invariant 13) — no permission, no copy. Every ask, grant, copy and clear is logged in that window.
 - Read/write `provenance.json` (and `pending-request.json`, `state.json`) — non-secret
   metadata files, agent-visible by design.
 

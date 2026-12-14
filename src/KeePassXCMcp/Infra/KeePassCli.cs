@@ -263,6 +263,13 @@ public sealed class KeePassCli(string exePath)
     public Task<CliResult> SearchAsync(string dbPath, string password, string? keyfilePath, string term, CancellationToken ct = default)
         => RunCheckedAsync(WithKeyfile(["search", "-q"], keyfilePath).Concat([dbPath, term]).ToList(), [password], ct);
 
+    /// <summary>`search` without the throw: "no results" is exit 1, and some callers ask on purpose
+    /// (a probe for "does this entry exist?"). Verified against the real CLI: the no-results case
+    /// prints "No results for that search term." and nothing on stdout; any other non-zero exit is a
+    /// real failure (wrong key, unreadable database) and its stderr says so.</summary>
+    public Task<CliResult> TrySearchAsync(string dbPath, string password, string? keyfilePath, string term, CancellationToken ct = default)
+        => RunAsync(WithKeyfile(["search", "-q"], keyfilePath).Concat([dbPath, term]).ToList(), [password], ct);
+
     /// <summary>`add -g` — creates the entry with a password generated INSIDE keepassxc-cli;
     /// the value never enters this process. Entry stays unlocked for readback (db password only).</summary>
     public Task<CliResult> AddGeneratedAsync(string dbPath, string password, string? keyfilePath, string entryPath, GenProfile profile, string? notes, CancellationToken ct = default)

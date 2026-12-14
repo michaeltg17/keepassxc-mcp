@@ -400,7 +400,7 @@ static int RunStatus()
             pending is null ? Tone.Muted : Tone.Accent);
 
         if (ReaderProtocol.TryGetLiveSession(paths, out var reader))
-            ui.Kv("reader session", $"OPEN (pid {reader.Pid} since {reader.OpenedAtUtc:O}, idle {reader.IdleMinutes} min) — reads only", 16, Tone.Success);
+            ui.Kv("reader session", $"OPEN (pid {reader.Pid} since {reader.OpenedAtUtc:O}, idle {reader.IdleMinutes} min) — reads only; a clipboard copy needs your OK for that entry", 16, Tone.Success);
         else
             ui.Kv("reader session", "none (start with `keepassxc-mcp reader` — a main-vault READ session)", 16, Tone.Muted);
     }
@@ -441,10 +441,12 @@ static void PrintUsage(ConsoleUi ui)
                                        vault_list_staged, vault_promote, vault_open_approver,
                                        vault_reader_open/close, vault_search, vault_get,
                                        vault_generate, vault_stage_value, vault_rotate,
-                                       vault_copy (put one entry's password on the user's
-                                       clipboard for a paste), vault_audit, vault_audit_dismiss
-                                       (see SPEC.md for the flows). NEVER touches the main vault
-                                       password; the clipboard is WRITE-ONLY — no tool reads it.
+                                       vault_copy_allow + vault_copy (put one entry's password on
+                                       the user's clipboard for a paste — only an entry the human
+                                       allowed, one entry at a time), vault_audit,
+                                       vault_audit_dismiss (see SPEC.md for the flows). NEVER
+                                       touches the main vault password; the clipboard is
+                                       WRITE-ONLY — no tool reads it back.
           keepassxc-mcp promote        HUMAN approver: review the staged request + live merge dry-run,
                                        confirm, type the master password. Run this in a real terminal.
           keepassxc-mcp promote-window opens `promote` in a new visible terminal window (the launcher
