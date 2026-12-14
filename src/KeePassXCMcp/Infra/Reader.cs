@@ -401,13 +401,34 @@ public static class ReaderRunner
                         };
 
                     var ttl = ReaderProtocol.DefaultClipboardTtlSeconds;
+                    // A re-ask must say what it CHANGES. Without the current answer on screen, a
+                    // second prompt looks exactly like the first, and a human who presses a plain
+                    // key to take back a permission they had given thinks they only said no to one
+                    // copy. The window is the human's record, so it says it in three places: the
+                    // prompt, the prompt box, and the ask line. (Found by hand-testing the gate.)
+                    var current = consent.Of(path);
+                    var now = consent.CurrentAnswer(current);
+                    var keys = current switch
+                    {
+                        CopyGrant.Session => "Enter = just this one · y = keep it for the whole session · any other key = take that back",
+                        CopyGrant.Denied => "Enter = just this one · y = this entry, whole session · any other key = still no",
+                        _ => "Enter = just this one · y = this entry, whole session · any other key = no",
+                    };
                     var plain = $"\nCopy the password for '{path}'?\n" +
+                                (now.Length == 0 ? "" : $"   {now} — your answer now replaces that\n") +
                                 $"   this replaces what is on your clipboard now, and it clears itself in {ttl} s\n" +
-                                "   [Enter = just this one · y = this entry, whole session · any other key = no]: ";
+                                $"   [{keys}]: ";
                     ui.PromptBox($"copy to clipboard: '{path}'",
-                        $"replaces your clipboard for {ttl} s · Enter = this one only · y = this entry for this session · any other key = no");
+                        (now.Length == 0 ? "" : now + " — this answer replaces it · ") +
+                        $"replaces your clipboard for {ttl} s · {keys}");
                     consent.NotePrompt();
-                    ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard ask  : '{path}' — waiting for your key in this window (up to {(int)ReaderProtocol.ConsentPromptTimeout.TotalSeconds} s)", Tone.Muted);
+                    // The log line names a re-ask and says what it replaces: an answer that changes
+                    // an earlier one has to read as such in the window, not just in the prompt.
+                    var secs = (int)ReaderProtocol.ConsentPromptTimeout.TotalSeconds;
+                    var askNote = now.Length == 0
+                        ? $"waiting for your key in this window (up to {secs} s)"
+                        : $"re-ask: {now}; your key now replaces that (up to {secs} s)";
+                    ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard ask  : '{path}' — {askNote}", Tone.Muted);
                     var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, ReaderProtocol.ConsentPromptTimeout);
                     consent.Set(path, answer switch
                     {
@@ -597,6 +618,18 @@ public static class ReaderRunner
             CopyGrant.Denied => "you refused this entry for this session",
             CopyGrant.Used => "its one copy was used",
             _ => "no answer — nothing granted",
+        };
+
+        /// <summary>What the human has ALREADY answered about this entry, phrased for them to read
+        /// in a prompt — used only when re-asking, so they know a plain keypress takes a
+        /// permission back instead of merely refusing a new one. Empty for an entry never asked.</summary>
+        public string CurrentAnswer(CopyGrant grant) => grant switch
+        {
+            CopyGrant.Session => "you already allow this entry for the whole session",
+            CopyGrant.Once => "you already allowed one copy of this entry, not used yet",
+            CopyGrant.Used => "the one copy you allowed for this entry has been used",
+            CopyGrant.Denied => "you said no to this entry earlier in this session",
+            _ => "",
         };
 
         public List<(string Path, int Copies, CopyGrant Grant)> Entries() =>

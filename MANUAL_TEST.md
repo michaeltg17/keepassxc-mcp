@@ -122,6 +122,11 @@ never reach the conversation, and the agent must not go looking for it there.
      you (`clipboard check:` in the window).
    - **Any other key = no.** The refusal sticks: a copy is refused with "the human said no", and
      asking again does not prompt you. Only a deliberate `again:true` re-opens it.
+   - **A re-ask says what it changes.** When the entry already has an answer, the prompt opens with
+     it (`you already allow this entry for the whole session — this answer replaces it`) and the
+     window logs `clipboard ask  : <path> — re-ask: you already allow …; your key now replaces
+     that`. Press a plain key there and the session permission is **gone** — so you must have been
+     able to see that before pressing it. A first ask never says "re-ask".
    Then the F6 mechanics, as before: the receipt names the path and the ~10 s deadline and carries
    no value; in the window you see `clipboard copy : <path> → your clipboard (clears in 10 s)` and
    about ten seconds later `clipboard clear: <path> — the 10 s timer ended`. Paste somewhere you can
@@ -156,6 +161,8 @@ Part B checklist:
 - [ ] no copy happened without a permission you gave in the window: refusal before asking; Enter =
       exactly one copy; `y` = that entry for the session with no further prompts; any other key =
       refused without a new prompt; `again:true` re-opens a decision
+- [ ] a re-ask named the answer it was replacing (`re-ask:` in the window), so taking a session
+      grant back was visible BEFORE the key was pressed; a first ask never said `re-ask`
 - [ ] the prompt named the entry and warned it replaces your clipboard; a wrong path never produced
       a prompt
 - [ ] `vault_copy` put the real password on the clipboard and cleared it by itself; the reader

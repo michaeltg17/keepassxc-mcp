@@ -55,7 +55,10 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   that session** — `vault_copy_allow(entryPath)` asks, `vault_copy` only ever checks. There is no
   "any entry" permission, and no way to copy something that was not allowed. The grant lives in
   the reader process, never on disk, and dies with the session; a refusal sticks until a
-  deliberate re-ask (`again: true`), which is also how a grant is revoked. Why a *gate* on top of
+  deliberate re-ask (`again: true`), which is also how a grant is revoked. **A re-ask names the
+  answer it is replacing, in the window** — a second prompt identical to the first hides that a
+  plain keypress takes back a permission the human already gave (found by hand-testing the gate).
+  Why a *gate* on top of
   the logging: a copy destroys whatever the human already had on their clipboard, and INV-F means
   we can never put it back. The ask happens once per entry, at a moment the agent chooses, so it
   costs one interruption and never blocks a plan mid-flight — `vault_copy` itself never prompts and

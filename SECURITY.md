@@ -82,8 +82,10 @@ from that.
     session, any other key for no — and `vault_copy` checks that answer instead of asking: it never
     prompts, never waits, and refuses with the reason. There is **no** permission for "any entry",
     and never will be: one entry, one decision. A refusal sticks until you deliberately re-consider
-    it, and every grant is held in the reader's memory only — never written to disk, never valid in
-    another session. Why this exists alongside the logging: putting a password on the clipboard
+    it — and a re-ask always names the answer it replaces, so the window makes it clear that a plain
+    key takes a permission back rather than only declining a new one. Every grant is held in the
+    reader's memory only — never written to disk, never valid in another session. Why this exists
+    alongside the logging: putting a password on the clipboard
     **replaces what you had there**, and invariant 12 means nothing in this program can put it back.
     The log tells you afterwards; this asks you first. The window still records every ask, grant,
     refusal, copy and expiry, and the close summary counts copies per entry — the gate is not a

@@ -97,6 +97,32 @@ public class CopyConsentTests
     }
 
     [RequiresCliFact]
+    public async Task AReAsk_NamesTheAnswerItIsChanging_AFirstAskDoesNot()
+    {
+        // What the human sees is the point: a second prompt that looks exactly like the first
+        // hides that a plain keypress takes back a permission they already gave. Asserted on the
+        // window's ask line, which is the part of the prompt the window also records.
+        using var h = await VaultHarness.CreateAsync();
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/ReAsked", "consent-reask-" + Guid.NewGuid().ToString("n"));
+
+        using var reader = ClipboardHarness.StartReader(h, ["y", "n"]); // session grant, then take it back
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+
+        (await ClipboardHarness.AskAsync(h, "Inbox/ReAsked")).Output.Should().Be("session");
+        (await ClipboardHarness.AskAsync(h, "Inbox/ReAsked", reask: true)).Output.Should().Be("denied");
+
+        await ClipboardHarness.CloseAndKillAsync(h, reader.Proc);
+        var asks = (await reader.Window)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(l => l.Contains("clipboard ask"))
+            .ToList();
+        asks.Should().HaveCount(2);
+        asks[0].Should().NotContain("re-ask", "a first ask has no earlier answer to change");
+        asks[1].Should().Contain("re-ask").And.Contain("whole session",
+            "the window must tell the human this answer replaces the session grant they gave");
+    }
+
+    [RequiresCliFact]
     public async Task AHumanIsNeverAskedAboutAnEntryThatDoesNotExist()
     {
         using var h = await VaultHarness.CreateAsync();
