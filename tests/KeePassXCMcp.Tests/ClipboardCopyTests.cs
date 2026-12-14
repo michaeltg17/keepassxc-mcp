@@ -22,7 +22,7 @@ public class ClipboardCopyTests
         var secret = "clipboard-flow-" + Guid.NewGuid().ToString("n");
         await ClipboardHarness.AddMainEntryAsync(h, "Inbox/LoginEntry", secret);
 
-        using var reader = ClipboardHarness.StartReader(h, ["y"]); // the human allows this entry
+        using var reader = ClipboardHarness.StartReader(h, ["a"]); // the human allows this entry, for the session
         await ClipboardHarness.WaitSessionOpenAsync(h);
 
         // and: permission for that entry, asked the way the agent asks
@@ -69,7 +69,7 @@ public class ClipboardCopyTests
         await ClipboardHarness.AddMainEntryAsync(h, "Inbox/CopyA", firstValue);
         await ClipboardHarness.AddMainEntryAsync(h, "Inbox/CopyB", secondValue);
 
-        using var reader = ClipboardHarness.StartReader(h, ["y", "y"]);
+        using var reader = ClipboardHarness.StartReader(h, ["a", "a"]); // both entries allowed for the session
         await ClipboardHarness.WaitSessionOpenAsync(h);
         Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CopyA")).Output == "session");
         Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CopyB")).Output == "session");

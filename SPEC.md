@@ -54,15 +54,20 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
 - **INV-G (new in 0.5.0)** A clipboard copy needs the human's permission **for that entry, in
   that session** — `vault_copy_allow(entryPath)` asks, `vault_copy` only ever checks. There is no
   "any entry" permission, and no way to copy something that was not allowed. The grant lives in
-  the reader process, never on disk, and dies with the session; a refusal sticks until a
-  deliberate re-ask (`again: true`), which is also how a grant is revoked. **A re-ask names the
-  answer it is replacing, in the window** — a second prompt identical to the first hides that a
-  plain keypress takes back a permission the human already gave (found by hand-testing the gate).
-  Why a *gate* on top of
-  the logging: a copy destroys whatever the human already had on their clipboard, and INV-F means
-  we can never put it back. The ask happens once per entry, at a moment the agent chooses, so it
-  costs one interruption and never blocks a plan mid-flight — `vault_copy` itself never prompts and
-  never waits. An entry the human has not been asked about cannot be copied, full stop.
+  the reader process, never on disk, and dies with the session. **A yes is final for what it
+  covers.** A refusal sticks: asking again does not prompt the human; only a deliberate
+  `again: true` re-opens it. A one-time permission can be re-asked once its copy is spent —
+  another copy is another decision. A yes that still stands (a pending one-copy grant, or a session
+  grant) is never asked about again at all: `again: true` on it is answered from the earlier
+  decision and only logged in the window, because a second prompt could not change the answer
+  without asking the human to re-decide what they decided. So a session permission ends when the
+  session ends, never by re-asking. When a re-ask DOES appear, it names the answer it replaces — a
+  prompt identical to the first hides what the key does (found by hand-testing the gate). Why a
+  *gate* on top of the logging: a copy destroys whatever the human already had on their clipboard,
+  and INV-F means we can never put it back. The ask happens once per entry, at a moment the agent
+  chooses, so it costs one interruption and never blocks a plan mid-flight — `vault_copy` itself
+  never prompts and never waits. An entry the human has not been asked about cannot be copied, full
+  stop.
 
 ## A. Flows INTO the vault
 
@@ -123,9 +128,12 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
     authorise every copy and relied on the log alone; the first human drill showed what that
     misses — a copy *destroys the clipboard the human was using*, and INV-F forbids restoring it.
     So the session is only what makes a copy possible at all; the per-entry grant is what makes it
-    allowed. The prompt offers Enter (this entry, once) / `y` (this entry, for the session) /
-    any other key (no), validates the path first so no human is asked to approve a typo, times out
-    honestly, and never repeats for a decided entry unless `again: true`.
+    allowed. The prompt takes one key — `y` (this entry, once) / `a` (this entry, for the session) /
+    `n` (no) — and **no other key answers anything**: a stray Enter or Esc is named as not-an-answer
+    and the question stays open, because a refusal is sticky and must never be typed by accident. It
+    validates the path first so no human is asked to approve a typo, and times out honestly. A prompt
+    is never repeated for an entry whose yes still stands — `again: true` only re-opens a no, or a
+    one-time permission whose copy has been spent (INV-G above).
   - **One reader session per config.** Two live windows would share one request queue while each
     held its own permissions — an entry allowed in one reads as "no permission" from the other
     (seen in the 0.5.0-beta.1 drill). `reader` mode now refuses to open while a live session

@@ -32,36 +32,58 @@ public static class ApproverConsole
         }
     }
 
-    /// <summary>A one-keystroke decision for a clipboard copy (SPEC.md INV-G). The wording of the
-    /// prompt decides what Enter and 'y' mean; the caller maps them.</summary>
+    /// <summary>A one-keystroke decision for a clipboard copy (SPEC.md INV-G). The keys are fixed:
+    /// <c>y</c> = yes, this one copy · <c>a</c> = yes for the whole session · <c>n</c> = no.
+    /// Anything else does NOTHING — it is not an answer, the question stays open, and the human is
+    /// told so. A key that refused by accident (Enter, Esc, a stray letter) would otherwise record a
+    /// decision nobody meant to make, and a refusal is sticky by design.</summary>
     public enum Consent { Once, Session, Denied, NoAnswer }
 
     /// <summary>Asks the human once, in this window, and waits at most <paramref name="timeout"/>.
     ///
-    /// A real terminal: ONE key, no line editing and nothing left to type — Enter for the first
-    /// option, 'y' for the second, any other key to refuse. A timed wait, because a copy request
-    /// arrives while the human may be somewhere else entirely, and a reader session that waits
-    /// forever answers nothing at all (not even the reads).
-    /// Redirected stdin (tests/automation only): one line instead — empty = the first option,
-    /// "y" = the second, any other text = refuse, closed input = no answer.</summary>
-    public static Consent ReadConsent(string prompt, TimeSpan timeout)
+    /// A real terminal: ONE key, no line editing and nothing left to type — <c>y</c>, <c>a</c> or
+    /// <c>n</c>; any other key is ignored and the question stays open. A timed wait, because a copy
+    /// request arrives while the human may be somewhere else entirely, and a reader session that
+    /// waits forever answers nothing at all (not even the reads).
+    /// Redirected stdin (tests/automation only): one line per attempt, same three answers; any other
+    /// line is ignored the same way, and closed input = nobody answered.
+    /// <paramref name="repeatHint"/> is the one-line key reminder re-shown after a key that was not
+    /// an answer — silence there would read as if the key had been accepted.</summary>
+    public static Consent ReadConsent(string prompt, string repeatHint, TimeSpan timeout)
     {
+        var deadline = DateTime.UtcNow + timeout;
+
         if (Console.IsInputRedirected)
         {
-            // ReadLine is blocking, so the timeout is a race, not a cancel: a late answer from a
-            // test would land in the buffer and be read by whatever prompt comes next.
-            var read = Task.Run(Console.In.ReadLine);
-            if (!read.Wait(timeout)) return Consent.NoAnswer;
-            var line = read.IsCompletedSuccessfully ? read.Result : null;
-            Console.Error.WriteLine();
-            if (line is null) return Consent.NoAnswer;
-            var answer = line.Trim();
-            if (answer.Length == 0) return Consent.Once;
-            return answer.Equals("y", StringComparison.OrdinalIgnoreCase) ? Consent.Session : Consent.Denied;
+            while (true)
+            {
+                // ReadLine is blocking, so the timeout is a race, not a cancel: a late answer from a
+                // test would land in the buffer and be read by whatever prompt comes next.
+                var left = deadline - DateTime.UtcNow;
+                if (left.TotalMilliseconds <= 0) return Consent.NoAnswer;
+                var read = Task.Run(Console.In.ReadLine);
+                if (!read.Wait(left)) return Consent.NoAnswer;
+                var line = read.IsCompletedSuccessfully ? read.Result : null;
+                if (line is null)
+                {
+                    Console.Error.WriteLine();
+                    return Consent.NoAnswer;
+                }
+                var answer = line.Trim().ToLowerInvariant();
+                switch (answer)
+                {
+                    case "y": return Consent.Once;
+                    case "a": return Consent.Session;
+                    case "n": return Consent.Denied;
+                    default:
+                        Console.Error.WriteLine($"  '{answer}' is not an answer — nothing was recorded.");
+                        Console.Error.WriteLine(repeatHint);
+                        break;
+                }
+            }
         }
 
         Console.Error.Write(prompt);
-        var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {
             try
@@ -70,8 +92,19 @@ public static class ApproverConsole
                 {
                     var key = Console.ReadKey(intercept: true);
                     Console.Error.WriteLine();
-                    if (key.Key == ConsoleKey.Enter) return Consent.Once;
-                    return key.KeyChar is 'y' or 'Y' ? Consent.Session : Consent.Denied;
+                    switch (char.ToLowerInvariant(key.KeyChar))
+                    {
+                        case 'y': return Consent.Once;
+                        case 'a': return Consent.Session;
+                        case 'n': return Consent.Denied;
+                        default:
+                            // Named, not shown as a control character: an unnoticed Enter or Esc is
+                            // exactly the accident this branch exists for.
+                            var pressed = char.IsControl(key.KeyChar) ? key.Key.ToString() : $"'{key.KeyChar}'";
+                            Console.Error.WriteLine($"  {pressed} is not an answer — nothing was recorded, the question is still open.");
+                            Console.Error.Write(repeatHint);
+                            break;
+                    }
                 }
             }
             catch (InvalidOperationException)

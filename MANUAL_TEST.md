@@ -112,21 +112,29 @@ never reach the conversation, and the agent must not go looking for it there.
    - **No ask, no copy.** Before you are asked, a `vault_copy` must be refused: the receipt says
      there is no permission and names `vault_copy_allow`; the window logs
      `clipboard NO   : <path> — no permission …`. Nothing lands on the clipboard.
-   - **Enter = once.** The prompt names the entry, says it replaces your clipboard and clears in
-     ~10 s. Press Enter → `clipboard allow: '<path>' — allowed: this entry, one copy`. The copy
-     works once; a second copy of the same path is refused and the window says the permission is
-     spent.
-   - **y = this entry, for the session.** Re-ask with `again:true` (or ask about another entry) and
-     press `y` → `allowed: this entry, for the whole session`. Now several copies in a row work with
-     **no further prompt** — and `vault_copy_allow` on a decided entry answers without interrupting
-     you (`clipboard check:` in the window).
-   - **Any other key = no.** The refusal sticks: a copy is refused with "the human said no", and
-     asking again does not prompt you. Only a deliberate `again:true` re-opens it.
-   - **A re-ask says what it changes.** When the entry already has an answer, the prompt opens with
-     it (`you already allow this entry for the whole session — this answer replaces it`) and the
-     window logs `clipboard ask  : <path> — re-ask: you already allow …; your key now replaces
-     that`. Press a plain key there and the session permission is **gone** — so you must have been
-     able to see that before pressing it. A first ask never says "re-ask".
+   - **The keys are y / a / n.** The prompt names the entry, says it replaces your clipboard and
+     clears in ~10 s, and lists them. Press `y` → `clipboard allow: '<path>' — allowed: this entry,
+     one copy`. The copy works once; a second copy of the same path is refused and the window says
+     the permission is spent.
+   - **a = this entry, for the session.** Ask about another entry and press `a` → `allowed: this
+     entry, for the whole session`. Now several copies in a row work with **no further prompt** — and
+     `vault_copy_allow` on a decided entry answers without interrupting you (`clipboard check:` in the
+     window).
+   - **n = no — and no other key answers anything.** The refusal sticks: a copy is refused with "the
+     human said no", and asking again does not prompt you; only a deliberate `again:true` re-opens
+     it. Try a stray key at a prompt (Enter, Esc, any other letter): it must say
+     `'<key>' is not an answer — nothing was recorded`, re-show the key line, and leave the question
+     open. Nothing may be granted or refused by accident.
+   - **A yes that still stands is never asked again.** After `a`, ask about that entry again with
+     `again:true`, and do the same for an entry whose one-copy grant has not been used: **no prompt
+     may appear at all**. The answer comes back unchanged and the window records the attempt:
+     `clipboard check: <path> — allowed: … (asked again — your earlier answer stands)`. A session
+     permission ends when the window ends, never by re-asking.
+   - **A re-ask that IS asked names what it replaces.** Only two cases come back to you: a no you
+     are reconsidering, and a one-time permission whose copy is spent. That prompt opens with
+     `you said no to this entry earlier in this session — this answer replaces it` (or `the one copy
+     you allowed … has been used`), and the window logs `clipboard ask  : <path> — re-ask: …`. A
+     first ask never says "re-ask".
    Then the F6 mechanics, as before: the receipt names the path and the ~10 s deadline and carries
    no value; in the window you see `clipboard copy : <path> → your clipboard (clears in 10 s)` and
    about ten seconds later `clipboard clear: <path> — the 10 s timer ended`. Paste somewhere you can
@@ -158,11 +166,14 @@ Part B checklist:
 - [ ] `vault_generate` + rotate kept provenance straight (generated/piped/imported-from-file/
       seen-by-model, rotate clears exposure)
 - [ ] reader closes by request, by Ctrl+C, and disappears from `status`
-- [ ] no copy happened without a permission you gave in the window: refusal before asking; Enter =
-      exactly one copy; `y` = that entry for the session with no further prompts; any other key =
-      refused without a new prompt; `again:true` re-opens a decision
-- [ ] a re-ask named the answer it was replacing (`re-ask:` in the window), so taking a session
-      grant back was visible BEFORE the key was pressed; a first ask never said `re-ask`
+- [ ] no copy happened without a permission you gave in the window: refusal before asking; `y` =
+      exactly one copy; `a` = that entry for the session with no further prompts; `n` = refused
+      without a new prompt; `again:true` re-opens a no
+- [ ] a key that is not y/a/n decided nothing: the window said "is not an answer", re-showed the key
+      line, and the same question stayed open (no second `clipboard ask` for it)
+- [ ] a standing yes was never re-asked: `again:true` on it produced no prompt and the window logged
+      "your earlier answer stands"; the only re-asks that appeared were a no being reconsidered and a
+      spent one-time permission, and each named the answer it replaced
 - [ ] the prompt named the entry and warned it replaces your clipboard; a wrong path never produced
       a prompt
 - [ ] `vault_copy` put the real password on the clipboard and cleared it by itself; the reader

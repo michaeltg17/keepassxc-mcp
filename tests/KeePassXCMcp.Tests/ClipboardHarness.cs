@@ -29,9 +29,10 @@ internal static class ClipboardHarness
         return await McpClient.CreateAsync(transport);
     }
 
-    /// <summary>A real reader window. `answers` are the keystrokes the human would press at copy
-    /// prompts, in order ("" = Enter = one copy, "y" = this entry for the session, anything else
-    /// = refuse). Pass closeAnswerless: false to keep stdin open (a no-answer case wants it
+    /// <summary>A real reader window. `answers` are the keys the human would press at copy
+    /// prompts, in order ("y" = that entry once, "a" = that entry for the session, "n" = refuse);
+    /// any other line is not an answer and the prompt keeps waiting, exactly as in a real terminal.
+    /// Pass closeStdin: false to keep stdin open (a no-answer case wants it
     /// closed: closed input is what "nobody answered" means for a redirected test process).</summary>
     public static ReaderHandle StartReader(VaultHarness h, IReadOnlyList<string>? answers = null, bool closeStdin = false)
     {

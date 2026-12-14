@@ -14,18 +14,23 @@ public static class VaultCopyAllowTool
     [Description(
         "Ask the HUMAN for permission to put ONE named entry's password on their clipboard. Every " +
         "copy needs this first, and there is NO 'any entry' permission — one entry, one ask. The " +
-        "human answers in the reader window: Enter = that entry once, y = that entry for the rest of " +
-        "the session, any other key = no. This is the only flow that interrupts a human, so ask at " +
+        "human answers in the reader window with one key: y = that entry once, a = that entry for " +
+        "the rest of the session, n = no; any other key is not an answer at all, so the question " +
+        "stays open and nothing is decided by accident. This is the only flow that interrupts a " +
+        "human, so ask at " +
         "the START of the task, once per entry you intend to paste, and then execute your plan with " +
         "vault_copy knowing the copies are allowed — vault_copy itself never prompts or waits. " +
         "Asking about an entry that is already decided does NOT bother the human again: it returns " +
-        "the existing answer, which is also how you CHECK. Use again:true only to re-ask on purpose " +
-        "(the new answer replaces the old one — that is how a grant is revoked or a refusal is " +
-        "reconsidered). A denial is not a failure to retry: it means this entry is not permitted in " +
+        "the existing answer, which is also how you CHECK. A YES is final: once the human has " +
+        "allowed an entry (once, or for the whole session), no further prompt ever appears for it, " +
+        "with or without again:true — a session permission ends when the reader window ends, not by " +
+        "re-asking. Use again:true only where a decision can genuinely change: to reconsider a " +
+        "refusal, or to ask for another copy after a one-time permission was spent. A denial is not " +
+        "a failure to retry: it means this entry is not permitted in " +
         "this session, so ask the user in chat instead.")]
     public static async Task<string> AllowAsync(
         [Description("Exact entry path you want permission for, e.g. 'Network/router-admin'. The human sees this path before deciding.")] string entryPath,
-        [Description("true = deliberately re-ask an entry that already has an answer (the new answer replaces it; this is also how a grant is revoked). Default false: an existing answer is returned without asking the human again.")] bool again = false)
+        [Description("true = deliberately revisit a decision that CAN change: a refusal, or a one-time permission whose copy has been used. A yes that still stands is never re-asked — the existing answer is returned and the human is not interrupted. Default false: an existing answer is returned without asking again.")] bool again = false)
     {
         if (string.IsNullOrWhiteSpace(entryPath) || entryPath.Any(char.IsControl))
             return "Error: entryPath must be a non-empty single line — the human is asked about a specific entry.";
@@ -44,9 +49,15 @@ public static class VaultCopyAllowTool
                    "\nNothing was allowed, and no entry was copied.";
         }
 
-        // Both branches below are true as written: an already-decided entry gets the same answer
-        // without the human being asked twice (the reader logs the check in its window instead).
-        return result.Output switch
+        // The reader answers an already-decided entry without prompting the human again (it logs the
+        // check in its window instead). A standing yes is named as such here on purpose: re-asking
+        // can never change it, and an agent that does not know that keeps trying.
+        var stands = again && result.Output is "session" or "once"
+            ? "You were not asked again, and the human was not interrupted — that permission already " +
+              "stands, and re-asking cannot change it (it ends when the reader session ends).\n"
+            : "";
+
+        return stands + (result.Output switch
         {
             "session" => $"Allowed for this session: the password of '{path}' may go on the user's clipboard as often as you need, " +
                          "no further asking. Each copy still clears itself and is logged in the reader window. Copy it with vault_copy.",
@@ -59,7 +70,7 @@ public static class VaultCopyAllowTool
             "used" => $"'{path}' was allowed for one copy and that copy has already happened. Ask with again:true if you need another.",
             // An already-decided entry answered without asking the human again.
             _ => $"Already decided (the user was not asked again): {result.Output} for '{path}'.",
-        };
+        });
     }
 
     private static CopyGrant GrantOf(string path) =>

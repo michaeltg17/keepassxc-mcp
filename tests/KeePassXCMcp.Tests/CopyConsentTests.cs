@@ -6,19 +6,21 @@ namespace KeePassXCMcp.Tests;
 /// with the human's keystrokes pre-fed on stdin (SPEC.md INV-G, SECURITY.md invariant 12).
 ///
 /// The rules are the point of the feature, so each one gets its own test: an allow is for ONE
-/// entry, never for "any entry"; Enter spends itself; `y` lasts for the session; a refusal sticks;
-/// a deliberate re-ask can take a grant back; nobody answering grants nothing; and a human is
-/// never asked about something that does not exist.</summary>
+/// entry, never for "any entry"; `y` spends itself; `a` lasts for the session; `n` sticks until a
+/// deliberate re-ask; a key that is none of those three decides nothing; a yes that still stands is
+/// never asked about again; a spent permission can be re-asked, and the prompt says what it
+/// replaces; nobody answering grants nothing; and a human is never asked about something that does
+/// not exist.</summary>
 public class CopyConsentTests
 {
     [RequiresClipboardFact]
-    public async Task Enter_AtThePromptAllowsExactlyOneCopy()
+    public async Task y_AtThePromptAllowsExactlyOneCopy()
     {
         using var h = await VaultHarness.CreateAsync();
         var secret = "consent-once-" + Guid.NewGuid().ToString("n");
         await ClipboardHarness.AddMainEntryAsync(h, "Inbox/OneEntry", secret);
 
-        using var reader = ClipboardHarness.StartReader(h, [""]); // "" = the human pressed Enter
+        using var reader = ClipboardHarness.StartReader(h, ["y"]); // y = yes, this one copy
         await ClipboardHarness.WaitSessionOpenAsync(h);
 
         var ask = await ClipboardHarness.AskAsync(h, "Inbox/OneEntry");
@@ -41,13 +43,13 @@ public class CopyConsentTests
     }
 
     [RequiresClipboardFact]
-    public async Task y_AtThePromptAllowsThatEntryForTheWholeSession()
+    public async Task a_AtThePromptAllowsThatEntryForTheWholeSession()
     {
         using var h = await VaultHarness.CreateAsync();
         var secret = "consent-session-" + Guid.NewGuid().ToString("n");
         await ClipboardHarness.AddMainEntryAsync(h, "Inbox/ManyEntries", secret);
 
-        using var reader = ClipboardHarness.StartReader(h, ["y"]);
+        using var reader = ClipboardHarness.StartReader(h, ["a"]); // a = this entry, whole session
         await ClipboardHarness.WaitSessionOpenAsync(h);
 
         (await ClipboardHarness.AskAsync(h, "Inbox/ManyEntries")).Output.Should().Be("session");
@@ -77,7 +79,7 @@ public class CopyConsentTests
         var secret = "consent-denied-" + Guid.NewGuid().ToString("n");
         await ClipboardHarness.AddMainEntryAsync(h, "Inbox/RefusedEntry", secret);
 
-        using var reader = ClipboardHarness.StartReader(h, ["n", "y"]); // refuse, then reconsider: yes
+        using var reader = ClipboardHarness.StartReader(h, ["n", "a"]); // n = refuse, then reconsider: a
         await ClipboardHarness.WaitSessionOpenAsync(h);
 
         (await ClipboardHarness.AskAsync(h, "Inbox/RefusedEntry")).Output.Should().Be("denied");
@@ -89,7 +91,7 @@ public class CopyConsentTests
         // Wearing the human down is not allowed: asking again without meaning it does not prompt.
         (await ClipboardHarness.AskAsync(h, "Inbox/RefusedEntry")).Output.Should().Be("denied");
 
-        // A deliberate re-ask is how a decision is revisited — and how a grant is taken back.
+        // A deliberate re-ask is how a NO is revisited. (A yes that still stands is never re-asked.)
         (await ClipboardHarness.AskAsync(h, "Inbox/RefusedEntry", reask: true)).Output.Should().Be("session");
         Assert.True((await ClipboardHarness.CopyAsync(h, "Inbox/RefusedEntry")).Ok);
 
@@ -97,19 +99,74 @@ public class CopyConsentTests
     }
 
     [RequiresCliFact]
-    public async Task AReAsk_NamesTheAnswerItIsChanging_AFirstAskDoesNot()
+    public async Task AStandingYes_IsNeverAskedAgain_notEvenOnPurpose()
     {
-        // What the human sees is the point: a second prompt that looks exactly like the first
-        // hides that a plain keypress takes back a permission they already gave. Asserted on the
-        // window's ask line, which is the part of the prompt the window also records.
+        // INV-G: a yes that still stands is not a question. Re-asking it — with again:true, which
+        // is the flag meant for reconsidering — would interrupt the human over a decision they
+        // already made, so the earlier answer is returned and only the window records the ask.
+        using var h = await VaultHarness.CreateAsync();
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/AlreadyYes", "consent-yes-" + Guid.NewGuid().ToString("n"));
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/AlreadyOnce", "consent-onceset-" + Guid.NewGuid().ToString("n"));
+
+        // Two lines = exactly two prompts in this whole test. A third prompt would answer from a
+        // wrong line and change a state below.
+        using var reader = ClipboardHarness.StartReader(h, ["a", "y"]); // session yes, then one-copy yes
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+
+        (await ClipboardHarness.AskAsync(h, "Inbox/AlreadyYes")).Output.Should().Be("session");
+        (await ClipboardHarness.AskAsync(h, "Inbox/AlreadyYes", reask: true)).Output.Should().Be("session");
+
+        (await ClipboardHarness.AskAsync(h, "Inbox/AlreadyOnce")).Output.Should().Be("once");
+        (await ClipboardHarness.AskAsync(h, "Inbox/AlreadyOnce", reask: true)).Output.Should().Be("once");
+
+        await ClipboardHarness.CloseAndKillAsync(h, reader.Proc);
+        var log = await reader.Window;
+        Count(log, "clipboard ask").Should().Be(2, "one ask per entry: a standing yes is never asked again");
+        log.Should().Contain("your earlier answer stands", "the window still records that the agent asked twice");
+    }
+
+    [RequiresClipboardFact]
+    public async Task ASpentPermission_CanBeReAsked_AndSaysWhatItReplaces()
+    {
+        // The one thing a yes DOES leave open: a one-time permission spent itself, so the next copy
+        // needs a new decision — and the prompt says which answer it is replacing.
+        using var h = await VaultHarness.CreateAsync();
+        var secret = "consent-spent-" + Guid.NewGuid().ToString("n");
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/SpentOnce", secret);
+
+        using var reader = ClipboardHarness.StartReader(h, ["y", "y"]); // yes, then yes again
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+
+        (await ClipboardHarness.AskAsync(h, "Inbox/SpentOnce")).Output.Should().Be("once");
+        Assert.True((await ClipboardHarness.CopyAsync(h, "Inbox/SpentOnce")).Ok);
+        (await ClipboardHarness.WaitClipboardAsync(t => t == secret, 5)).Should().BeTrue();
+
+        (await ClipboardHarness.AskAsync(h, "Inbox/SpentOnce", reask: true)).Output.Should().Be("once");
+
+        await ClipboardHarness.CloseAndKillAsync(h, reader.Proc);
+        var asks = (await reader.Window)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(l => l.Contains("clipboard ask"))
+            .ToList();
+        asks.Should().HaveCount(2);
+        asks[0].Should().NotContain("re-ask", "a first ask has no earlier answer to replace");
+        asks[1].Should().Contain("re-ask").And.Contain("has been used");
+    }
+
+    [RequiresCliFact]
+    public async Task AReAskOfARefusal_NamesTheAnswerItReplaces_AFirstAskDoesNot()
+    {
+        // What the human sees is the point: a re-ask that looks exactly like the first prompt hides
+        // that they are being asked to change their own earlier no. Asserted on the window's ask
+        // line, which is the part of the prompt the window also records.
         using var h = await VaultHarness.CreateAsync();
         await ClipboardHarness.AddMainEntryAsync(h, "Inbox/ReAsked", "consent-reask-" + Guid.NewGuid().ToString("n"));
 
-        using var reader = ClipboardHarness.StartReader(h, ["y", "n"]); // session grant, then take it back
+        using var reader = ClipboardHarness.StartReader(h, ["n", "a"]); // n = refuse, then reconsider: a
         await ClipboardHarness.WaitSessionOpenAsync(h);
 
-        (await ClipboardHarness.AskAsync(h, "Inbox/ReAsked")).Output.Should().Be("session");
-        (await ClipboardHarness.AskAsync(h, "Inbox/ReAsked", reask: true)).Output.Should().Be("denied");
+        (await ClipboardHarness.AskAsync(h, "Inbox/ReAsked")).Output.Should().Be("denied");
+        (await ClipboardHarness.AskAsync(h, "Inbox/ReAsked", reask: true)).Output.Should().Be("session");
 
         await ClipboardHarness.CloseAndKillAsync(h, reader.Proc);
         var asks = (await reader.Window)
@@ -118,8 +175,30 @@ public class CopyConsentTests
             .ToList();
         asks.Should().HaveCount(2);
         asks[0].Should().NotContain("re-ask", "a first ask has no earlier answer to change");
-        asks[1].Should().Contain("re-ask").And.Contain("whole session",
-            "the window must tell the human this answer replaces the session grant they gave");
+        asks[1].Should().Contain("re-ask").And.Contain("you said no to this entry earlier in this session",
+            "the window must tell the human this answer replaces the no they gave");
+    }
+
+    [RequiresCliFact]
+    public async Task AnyOtherKey_IsNotAnAnswer_TheQuestionStaysOpen()
+    {
+        // Only y / a / n decide anything. A stray Enter, Esc or wrong letter must not be read as a
+        // refusal: a refusal is sticky for the session, so a key nobody meant would lock an entry
+        // out by accident. The prompt says so and keeps waiting instead.
+        using var h = await VaultHarness.CreateAsync();
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/StrayKey", "consent-stray-" + Guid.NewGuid().ToString("n"));
+
+        using var reader = ClipboardHarness.StartReader(h, ["", "x", "y"]); // two keys that mean nothing, then yes
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+
+        var ask = await ClipboardHarness.AskAsync(h, "Inbox/StrayKey");
+        ask.Ok.Should().BeTrue(ask.Error);
+        ask.Output.Should().Be("once", "the question waited for a real key instead of answering itself");
+
+        await ClipboardHarness.CloseAndKillAsync(h, reader.Proc);
+        var log = await reader.Window;
+        Count(log, "clipboard ask").Should().Be(1, "an ignored key does not re-ask — the same question stays open");
+        log.Should().Contain("is not an answer").And.Contain("nothing was recorded");
     }
 
     [RequiresCliFact]

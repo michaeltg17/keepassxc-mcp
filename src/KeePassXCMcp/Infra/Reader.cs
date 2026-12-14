@@ -276,6 +276,7 @@ public static class ReaderRunner
             ui.Line($"Reader session open (idle timeout {idleMinutes} min" +
                 (serverPid > 0 ? $", closes if server pid {serverPid} exits" : "") + "). Ctrl+C closes it.", Tone.Success);
             ui.Line("No entry can be copied to your clipboard until you allow THAT entry — the agent asks, you answer in this window.", Tone.Muted);
+            ui.Line("Keys at that prompt: y = this one copy · a = this entry, whole session · n = no · any other key does nothing.", Tone.Muted);
 
             var lastActivity = DateTimeOffset.UtcNow;
             while (!ct.IsCancellationRequested)
@@ -363,12 +364,20 @@ public static class ReaderRunner
                     if (path.Length == 0)
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no entry path given" };
 
-                    if (!cmd.Reask && consent.Of(path) != CopyGrant.None)
+                    var existing = consent.Of(path);
+                    // INV-G: an answer that is STILL GOOD is never asked again. A yes — one copy, or
+                    // the whole session — stands whether or not the agent passes again:true, because
+                    // re-asking a human who already said yes could only interrupt them to widen or
+                    // narrow a decision they made. What a deliberate re-ask CAN revisit is a no (the
+                    // human reconsidering) and a spent one-time permission (a new copy is a new
+                    // decision). Both still show up in the window, so the record stays complete.
+                    var revisit = cmd.Reask && existing is CopyGrant.Denied or CopyGrant.Used;
+                    if (existing != CopyGrant.None && !revisit)
                     {
-                        // The agent is checking, not asking: never bother the human twice. Still
-                        // shown here, so the window remains the full record of what happened.
-                        ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard check: '{path}' — {consent.Describe(consent.Of(path))} (not asked again)", Tone.Muted);
-                        return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(consent.Of(path)) };
+                        // Checking, or asking again about an entry that is already allowed: no prompt
+                        // either way. The window logs it, so "the agent asked twice" is still visible.
+                        ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard check: '{path}' — {consent.Describe(existing)}{(cmd.Reask ? " (asked again — your earlier answer stands)" : " (not asked again)")}", Tone.Muted);
+                        return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(existing) };
                     }
 
                     // Do not ask about something that does not exist — a human should never be
@@ -401,26 +410,25 @@ public static class ReaderRunner
                         };
 
                     var ttl = ReaderProtocol.DefaultClipboardTtlSeconds;
-                    // A re-ask must say what it CHANGES. Without the current answer on screen, a
-                    // second prompt looks exactly like the first, and a human who presses a plain
-                    // key to take back a permission they had given thinks they only said no to one
-                    // copy. The window is the human's record, so it says it in three places: the
-                    // prompt, the prompt box, and the ask line. (Found by hand-testing the gate.)
-                    var current = consent.Of(path);
-                    var now = consent.CurrentAnswer(current);
-                    var keys = current switch
-                    {
-                        CopyGrant.Session => "Enter = just this one · y = keep it for the whole session · any other key = take that back",
-                        CopyGrant.Denied => "Enter = just this one · y = this entry, whole session · any other key = still no",
-                        _ => "Enter = just this one · y = this entry, whole session · any other key = no",
-                    };
+                    // Two states can be prompted a second time: a no, and a one-time permission that
+                    // is already spent. The prompt names that state, so a human can see what their
+                    // key replaces instead of reading every prompt as a fresh request. (A yes is
+                    // never re-asked at all — see above.)
+                    var now = consent.CurrentAnswer(existing);
+                    // Three explicit keys, and nothing else answers. Enter, Esc or a stray letter must
+                    // never record a refusal — a denial is sticky, so only y / a / n may decide. These
+                    // words are the contract: the same on every surface (prompt, repeat hint, tool
+                    // description, docs).
+                    var keys = "y = just this one copy · a = this entry, whole session · n = " +
+                               (existing == CopyGrant.Denied ? "still no" : "no");
+                    var keysLine = $"[{keys} · any other key changes nothing]";
                     var plain = $"\nCopy the password for '{path}'?\n" +
                                 (now.Length == 0 ? "" : $"   {now} — your answer now replaces that\n") +
                                 $"   this replaces what is on your clipboard now, and it clears itself in {ttl} s\n" +
-                                $"   [{keys}]: ";
+                                $"   {keysLine}: ";
                     ui.PromptBox($"copy to clipboard: '{path}'",
                         (now.Length == 0 ? "" : now + " — this answer replaces it · ") +
-                        $"replaces your clipboard for {ttl} s · {keys}");
+                        $"replaces your clipboard for {ttl} s · {keys} · any other key changes nothing");
                     consent.NotePrompt();
                     // The log line names a re-ask and says what it replaces: an answer that changes
                     // an earlier one has to read as such in the window, not just in the prompt.
@@ -429,7 +437,7 @@ public static class ReaderRunner
                         ? $"waiting for your key in this window (up to {secs} s)"
                         : $"re-ask: {now}; your key now replaces that (up to {secs} s)";
                     ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard ask  : '{path}' — {askNote}", Tone.Muted);
-                    var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, ReaderProtocol.ConsentPromptTimeout);
+                    var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout);
                     consent.Set(path, answer switch
                     {
                         ApproverConsole.Consent.Once => CopyGrant.Once,
@@ -549,7 +557,9 @@ public static class ReaderRunner
     ///
     /// Per entry, always: there is no "any entry" permission anywhere in this program. A grant is
     /// either for ONE copy or for that entry for the rest of the session; a refusal sticks (so an
-    /// agent cannot wear a human down); re-asking on purpose can take a grant back.
+    /// agent cannot wear a human down), and a YES that still stands is never asked about again —
+    /// only a no, or a one-time permission that spent itself, can be revisited. A session grant
+    /// therefore ends when the session ends, never by re-asking.
     ///
     /// In memory only. Nothing here is written to disk or to the session file, so a permission
     /// cannot outlive the window it was given in — not the idle timeout, not a restart.</summary>
@@ -620,13 +630,12 @@ public static class ReaderRunner
             _ => "no answer — nothing granted",
         };
 
-        /// <summary>What the human has ALREADY answered about this entry, phrased for them to read
-        /// in a prompt — used only when re-asking, so they know a plain keypress takes a
-        /// permission back instead of merely refusing a new one. Empty for an entry never asked.</summary>
+        /// <summary>What the human has ALREADY answered, phrased for them to read in a prompt. Only
+        /// reachable for the two states a re-ask may revisit — a no, and a one-time permission that
+        /// is spent. A yes that still stands is answered without any prompt (see the copy-allow
+        /// guard), so it never needs a sentence here.</summary>
         public string CurrentAnswer(CopyGrant grant) => grant switch
         {
-            CopyGrant.Session => "you already allow this entry for the whole session",
-            CopyGrant.Once => "you already allowed one copy of this entry, not used yet",
             CopyGrant.Used => "the one copy you allowed for this entry has been used",
             CopyGrant.Denied => "you said no to this entry earlier in this session",
             _ => "",
