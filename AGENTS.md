@@ -6,6 +6,13 @@ Read before making changes in this repo.
 
 - Work on `dev`, open PRs to `main` **from `dev` only** (CI runs on dev pushes and
   gates the PR; PRs from other branches have no checks and block safely).
+- The gate is **Windows + Linux** (the `test` matrix in `.github/workflows/ci.yml`).
+  macOS coverage is **advisory** and separate: `.github/workflows/macos.yml` runs on
+  `main` pushes and weekly, never for PRs, and blocks nothing. Keep it that way — do
+  not add macOS to the `ci.yml` matrix, and never name a job `test…` unless it is
+  meant to gate: both the main ruleset and the Beta workflow match `test*` check-runs.
+  (If a job that gates is added, add it to the main ruleset's required checks too, or
+  PRs wait for a check that never reports.)
 - Merging a PR that bumps `<Version>` in `src/KeePassXCMcp/KeePassXCMcp.csproj`
   publishes the GitHub Release automatically. **Only bump the version when a real
   release is intended** — it changes shipped binaries, not workflow files.

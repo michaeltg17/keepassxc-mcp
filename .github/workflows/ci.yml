@@ -15,17 +15,22 @@ on:
   workflow_dispatch:
 
 # One run per ref: pushing a newer commit cancels the stale in-flight run
-# instead of queueing a second 3-OS matrix behind it.
+# instead of queueing a second matrix behind it.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # The gate for PRs and for the beta workflow: Windows + Linux only, deliberately.
+  # macOS coverage lives in macos.yml (advisory, runs on main and weekly) — see that
+  # file for why. Two reasons: a macOS leg adds minutes to every gate, and hosted
+  # macOS runners are the least reliable part of CI (jobs there have failed just from
+  # never being acquired by a runner, which blocks a release for no reason).
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -43,10 +48,6 @@ jobs:
       - name: Install KeePassXC (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y keepassxc xclip xvfb
-
-      - name: Install KeePassXC (macOS)
-        if: runner.os == 'macOS'
-        run: brew install keepassxc
 
       - name: Install KeePassXC (Windows)
         if: runner.os == 'Windows'
@@ -68,7 +69,7 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a dotnet test -c Release --no-build
 
-      - name: Test (Windows, macOS)
+      - name: Test (Windows)
         if: runner.os != 'Linux'
         run: dotnet test -c Release --no-build
 

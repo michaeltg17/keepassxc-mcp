@@ -1,0 +1,56 @@
+name: macOS (advisory)
+
+# macOS coverage, kept OUT of the gate on purpose.
+#
+# CI (windows + linux) is what decides whether a commit may be beta'd or merged; this
+# file only reports whether macOS is still fine. It never blocks anything: it does not
+# run for PRs or for dev pushes, it runs after the merge (and weekly, so a runner-image
+# change in KeePassXC cannot hide for a month). That split is deliberate — hosted macOS
+# runners have repeatedly failed by never being acquired by a runner at all, which used
+# to stop a release for a reason that had nothing to do with the code.
+#
+# The job is deliberately NOT named `test…`: the beta workflow refuses a commit whose
+# `test*` check-runs are not all green, and this run must not join that decision.
+#
+# What failing here means: a macOS-only regression (or a changed runner image). Nothing
+# is un-released; fix it forward on dev, like any other bug.
+on:
+  push:
+    branches: [main]
+  # Own drift check, at its own minute: the suite asserts on the runner's keepassxc-cli
+  # behaviour, and runners update KeePassXC on their own.
+  schedule:
+    - cron: '41 6 * * 1'   # Mondays 06:41 UTC
+  workflow_dispatch:
+
+# A newer push to main supersedes an in-flight run; manual runs are left alone.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  macos-tests:
+    name: macos-tests
+    runs-on: macos-latest
+    # The suite itself takes minutes; this ceiling only catches a runner that wedges.
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            11.0.x
+
+      - name: Install KeePassXC (macOS)
+        run: brew install keepassxc
+
+      - name: Build
+        run: dotnet build -c Release
+
+      # Same suite as the gating CI, including the F6 clipboard tests: macOS has a real
+      # pasteboard, so those run for real here. If a runner ever has no clipboard
+      # provider, the probe skips them honestly and says why (never OS-guessed).
+      - name: Test
+        run: dotnet test -c Release --no-build
