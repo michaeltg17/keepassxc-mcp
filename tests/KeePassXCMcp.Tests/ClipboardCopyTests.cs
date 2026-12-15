@@ -118,17 +118,25 @@ public class ClipboardCopyTests
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
             "the copy that is still counting down", 5);
 
-        // when: the human closes the session while that copy is still counting down, then the reader
-        // really exits — it does not wait out the deadline it just cancelled (30 s away), and it does
-        // not stay alive holding the vault password for a copy it no longer owns.
+        // when: the human closes the session while that copy is still counting down. Then the session
+        // AND everything it started must be finished: not waiting out the 30 s deadline it just
+        // cancelled, and not leaving a copy child behind to do it later. WaitForExitAsync on a process
+        // with redirected output also waits for its output pipes to reach EOF, and a copy child
+        // inherits those handles, so this covers the children as well as the reader.
+        //
+        // That detail is why Windows never showed the defect this came from: the harness waited there,
+        // so an abandoned copy child was invisible until after the next test had begun — and on Linux
+        // keepassxc-cli hands the value to a separate clipping helper and exits, so nothing was held
+        // open and the abandoned timer cleared the desktop inside the NEXT test's assertion window.
         await ClipboardHarness.CloseAsync(h);
         using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
         {
             try { await reader.Proc.WaitForExitAsync(cts.Token); }
             catch (OperationCanceledException)
             {
-                Assert.Fail("the reader was still running 15 s after the close — it must end a pending copy " +
-                        "instead of waiting out its deadline or leaving the timer running");
+                Assert.Fail("15 s after the close the session was still not finished — a copy child it " +
+                        "started is still running (its inherited output handles keep the reader's " +
+                        "pipes open), and it is what will change the desktop later");
             }
         }
 
