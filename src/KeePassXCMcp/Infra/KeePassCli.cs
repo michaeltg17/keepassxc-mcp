@@ -337,6 +337,22 @@ public sealed class KeePassCli(string exePath)
         return StartChild(args, [password]);
     }
 
+    /// <summary>The same `clip` call, awaited — used only to END a copy, never to make one. With a
+    /// non-zero timeout keepassxc-cli writes the value, waits, clears the clipboard and exits, so a
+    /// caller that runs this with ttlSeconds=1 ends whatever the desktop is holding in about a second
+    /// and is left with no running child. That is how the reader finishes a copy as its session
+    /// closes: the clear stays keepassxc-cli's, which is the only thing in this repo that touches the
+    /// desktop clipboard, so no platform branching or clipboard code appears here.</summary>
+    public Task<CliResult> FinishClipboardCopyAsync(string dbPath, string password, string? keyfilePath,
+        string entryPath, int ttlSeconds, CancellationToken ct = default)
+    {
+        var args = WithKeyfile(["clip", "-q"], keyfilePath);
+        args.Add(dbPath);
+        args.Add(entryPath);
+        args.Add(ttlSeconds.ToString());
+        return RunAsync(args, [password], ct);
+    }
+
     /// <summary>Starts a child and hands back an unawaited handle (both output pipes are drained
     /// into memory so they can never fill and wedge the child). Only flows that own a timer use it.</summary>
     private CliChild StartChild(IReadOnlyList<string> args, IReadOnlyList<string> stdinLines)

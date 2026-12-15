@@ -8,7 +8,8 @@ namespace KeePassXCMcp.Tests;
 /// file asserts them together — the password DOES reach the desktop (otherwise the flow is
 /// useless), and NOTHING the agent can read ever carries it: not the tool receipt, not the
 /// reader protocol files, not the reader window's own log. Plus the timer contract: the newest
-/// copy owns the clear-timer, and the clipboard really does go empty.
+/// copy owns the clear-timer, the clipboard really does go empty, and no copy outlives the
+/// session that started it.
 ///
 /// Permission to copy (INV-G) is granted here by pre-feeding the human's keystrokes; the grant
 /// rules themselves are CopyConsentTests.</summary>
@@ -95,6 +96,56 @@ public class ClipboardCopyTests
             "the clipboard to go empty on its own", 15);
 
         await ClipboardHarness.CloseAndKillAsync(h, reader.Proc);
+    }
+
+    [RequiresClipboardFact]
+    public async Task Close_WhileACopyIsStillCounting_EndsThatCopy_LeavingNothingRunningAfterwards()
+    {
+        // given: a copy with a 30 s deadline — far longer than anything in this test takes, so a
+        // clipboard that goes empty here was cleared by the close, not by a timer that expired.
+        using var h = await VaultHarness.CreateAsync();
+        var secret = "clipboard-close-" + Guid.NewGuid().ToString("n");
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/CloseWhileLive", secret);
+
+        using var reader = ClipboardHarness.StartReader(h, ["a"]);
+        var started = ClipboardHarness.StartedUtc(reader.Proc);
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+        Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CloseWhileLive")).Output == "session");
+
+        var copy = await ClipboardHarness.CopyAsync(h, "Inbox/CloseWhileLive", ttlSeconds: 30);
+        Assert.True(copy.Ok, copy.Error);
+        copy.Output.Should().Be("30");
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
+            "the copy that is still counting down", 5);
+
+        // when: the human closes the session while that copy is still counting down, then the reader
+        // really exits — it does not wait out the deadline it just cancelled (30 s away), and it does
+        // not stay alive holding the vault password for a copy it no longer owns.
+        await ClipboardHarness.CloseAsync(h);
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+        {
+            try { await reader.Proc.WaitForExitAsync(cts.Token); }
+            catch (OperationCanceledException)
+            {
+                Assert.Fail("the reader was still running 15 s after the close — it must end a pending copy " +
+                        "instead of waiting out its deadline or leaving the timer running");
+            }
+        }
+
+        // then: the value is gone. The deadline is honoured by the session that made the copy, and the
+        // desktop is left empty rather than holding a password nobody owns any more.
+        (await ClipboardHarness.WaitClipboardAsync(t => t != secret, 10))
+            .Should().BeTrue("a copy must not outlive the session that started it");
+
+        // …and nothing this test started is still alive to change the desktop later. This is the part
+        // a user would otherwise experience as "my clipboard changed by itself, a few seconds after I
+        // closed the reader" — and what made one clipboard test wipe another's result.
+        ClipboardHarness.CopyChildrenAlive(h, started).Should().BeEmpty(
+            "the reader left a copy timer running after it exited");
+
+        // …and the window said what it did, while it was still there to say it.
+        (await reader.Window).Should().Contain("clipboard copy")
+            .And.Contain("this session is ending").And.NotContain(secret);
     }
 
     [RequiresCliFact]

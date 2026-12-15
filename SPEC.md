@@ -118,6 +118,15 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
     confirm window means the value is written.
   - The newest copy owns the clear-timer: a new copy stops the previous child, otherwise an older
     timer would wipe the newer value early.
+  - **A copy never outlives its session.** Closing the session (close request, idle timeout, orphan
+    guard, Ctrl+C) stops the timer child and then clears the value with one *awaited* 1 s `clip`,
+    and only then exits. Killing the child alone would leave the value standing on the desktop on
+    Windows with nothing left to clear it; waiting out the deadline would hold the vault password in
+    memory for it; leaving it running would let an unowned process change the desktop after the
+    window that logged the copy had closed. The clear stays keepassxc-cli's — this program holds no
+    clipboard code of its own, and INV-F means it cannot check what the desktop holds, so it clears
+    as the timer would have. The answer to `vault_reader_close` is written first, so the agent is not
+    kept waiting; the cost is about a second of exit time.
   - The TTL is a product constant (`ReaderProtocol.DefaultClipboardTtlSeconds` = 10 s, passed
     explicitly so a KeePassXC upgrade cannot change our contract), not a tool parameter — the
     agent does not get to choose how long its own secret stays on the desktop.

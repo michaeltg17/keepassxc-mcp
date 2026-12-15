@@ -75,7 +75,9 @@ from that.
     appears. If a value genuinely has to enter model context, that is F5 `vault_get(reveal:)`
     (not built yet), which tags it `seen-by-model`; the clipboard is never a shortcut for it.
     The value clears itself after a fixed short TTL (10 s today), and the reader window logs every
-    copy and every expiry so a human can see whether the paste landed in time.
+    copy and every expiry so a human can see whether the paste landed in time. Closing the session
+    ends a copy that is still counting down: the reader stops the timer and clears the value before
+    it exits, so no password is left on your desktop by a process you can no longer see.
 13. **A copy needs your permission for that entry (SPEC.md INV-G).** The reader session makes a
     copy *possible*; only you make it *allowed*. `vault_copy_allow(entryPath)` asks once per entry,
     in your reader window — one key: `y` for that entry once, `a` for that entry for the rest of the

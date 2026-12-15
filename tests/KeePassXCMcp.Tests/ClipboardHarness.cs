@@ -162,13 +162,69 @@ internal static class ClipboardHarness
                     $"{shown}.\nthe reader window said:\n{reader.Tail()}");
     }
 
-    /// <summary>Closes the reader cleanly so no child holds the harness directory.</summary>
+    /// <summary>Closes the reader cleanly so no child holds the harness directory, and leaves no
+    /// clipboard work running: see <see cref="WaitNoCopyChildrenAsync"/>.</summary>
     public static async Task CloseAndKillAsync(VaultHarness h, Process proc)
     {
+        // Before anything is killed: what counts as "started by this test".
+        var since = StartedUtc(proc);
         if (ReaderProtocol.TryGetLiveSession(h.Paths, out _))
             await CloseAsync(h);
         try { await proc.WaitForExitAsync(TestContext.Current.CancellationToken); }
         catch (OperationCanceledException) { }
         if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+        await WaitNoCopyChildrenAsync(h, since);
+    }
+
+    /// <summary>The keepassxc-cli copy children (`clip`) that started at or after <paramref name="since"/>,
+    /// i.e. the ones this test caused. A `clip` child is not a passive timer: while it lives it owns
+    /// the desktop's copy of the value and clears it as it exits, so one that outlives its reader
+    /// session can wipe what the NEXT test copied — which surfaces as an unrelated test's clipboard
+    /// assertion failing seconds after its own copy succeeded. The product ends that copy when its
+    /// session closes (Reader.cs, ClipboardCopies.FinishAtSessionEndAsync); this is the harness half
+    /// of that promise, so a regression there costs one honest test failure instead of random ones
+    /// elsewhere.</summary>
+    public static Process[] CopyChildrenAlive(VaultHarness h, DateTime since)
+    {
+        var name = Path.GetFileNameWithoutExtension(h.Cli.ExePath);
+        var found = new List<Process>();
+        foreach (var p in Process.GetProcessesByName(name))
+        {
+            try
+            {
+                if (p.StartTime >= since) found.Add(p);
+                else p.Dispose();
+            }
+            catch (Exception e) when (e is InvalidOperationException or NotSupportedException)
+            {
+                // Gone between the listing and the read, or not ours to inspect: either way it is
+                // not a live child we can wait for.
+                p.Dispose();
+            }
+        }
+        return found.ToArray();
+    }
+
+    /// <summary>Waits for this test's `clip` children to be gone. Returns how many were still alive
+    /// when the wait ran out — cleanup, not an assertion: a leftover is a real defect, but the test
+    /// that happens to be cleaning up is the wrong place to fail for it. Copying is asserted in
+    /// ClipboardCopyTests, where the claim is actually about the timer.</summary>
+    public static async Task<int> WaitNoCopyChildrenAsync(VaultHarness h, DateTime since, double seconds = 20)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(seconds);
+        while (true)
+        {
+            var alive = CopyChildrenAlive(h, since);
+            var left = alive.Length;
+            foreach (var p in alive) p.Dispose();
+            if (left == 0 || DateTime.UtcNow >= deadline) return left;
+            await Task.Delay(200, TestContext.Current.CancellationToken);
+        }
+    }
+
+    public static DateTime StartedUtc(Process proc)
+    {
+        try { return proc.StartTime.ToUniversalTime(); }
+        catch (Exception) { return DateTime.MinValue; } // already gone: nothing this test started can be alive
     }
 }

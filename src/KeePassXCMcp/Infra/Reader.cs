@@ -237,6 +237,9 @@ public static class ReaderRunner
             return 1;
         }
 
+        // Declared outside the try so the finally below can reach it: no `clip` child of this
+        // session may outlive it. See ClipboardCopies.FinishAtSessionEndAsync.
+        var copies = new ClipboardCopies();
         try
         {
             ReaderProtocol.WriteAtomic(paths.ReaderSessionFile, new ReaderSession
@@ -248,7 +251,6 @@ public static class ReaderRunner
             });
             var openedUtc = DateTimeOffset.UtcNow;
             var readsServed = 0;
-            var copies = new ClipboardCopies();
             var consent = new CopyConsent();
             void SessionSummary()
             {
@@ -326,6 +328,11 @@ public static class ReaderRunner
         }
         finally
         {
+            // Last thing the session does, on EVERY exit (close, idle, orphan guard, Ctrl+C): no
+            // `clip` child of this session may still be running when it goes. Stopping them here is
+            // what keeps the window's promise true — every copy and every clear either happened while
+            // this window was open to say so, or is finished here, before the window closes.
+            await copies.FinishAtSessionEndAsync(cli, cfg, password, ui);
             if (File.Exists(paths.ReaderSessionFile))
             {
                 var owned = ReaderProtocol.TryReadAtomic<ReaderSession>(paths.ReaderSessionFile)?.Pid == Environment.ProcessId;
@@ -524,6 +531,44 @@ public static class ReaderRunner
             }
             _live.Clear();
             ui.Line("clipboard      : stopped the previous copy's timer — the newest copy owns the clipboard now", Tone.Muted);
+        }
+
+        /// <summary>Ends this session's copy as the session ends, on every exit path.
+        ///
+        /// A `clip` child is not a passive timer: while it lives it is the desktop's owner of that
+        /// value, and it clears the clipboard just before it exits. So the session may not simply kill
+        /// it — on Windows the value would then stand on the clipboard with nothing left to clear it,
+        /// a password outliving the deadline the human was given by as long as nobody copied over it.
+        /// And it may not leave it running either: its window is closing, so the clear that follows
+        /// would be reported to nobody, and an unowned process would change the user's desktop after
+        /// the session that promised to own it had gone. (A test suite meets the same defect as an
+        /// unrelated later test's copy being wiped.)
+        ///
+        /// So: end the timer here, and clear with it. The clear is keepassxc-cli's own — one awaited
+        /// `clip` with a 1 s timeout writes the value and clears it as it exits — because this program
+        /// holds no clipboard code of its own, and INV-F means it cannot check whether the desktop
+        /// still holds its value (it clears what is there, exactly as the timer would have at its
+        /// deadline). The cost is bounded and small: about a second of exit time. The close ANSWER is
+        /// written before this runs, so the agent is not kept waiting; only the reader process lingers
+        /// long enough to finish what it started, instead of holding the vault password for the whole
+        /// remaining TTL.</summary>
+        public async Task FinishAtSessionEndAsync(KeePassCli cli, VaultConfig cfg, string password, ConsoleUi ui)
+        {
+            if (_live.Count == 0) return;
+            var path = _live[^1].Path; // the newest copy is the one that owns the desktop's value
+            var pending = _live.Count;
+            foreach (var e in _live)
+            {
+                e.Child.Stop();
+                e.Child.DisposeQuietly();
+            }
+            _live.Clear();
+            ui.Line("clipboard      : this session is ending — clearing that copy now, instead of leaving a timer running", Tone.Muted);
+            var cleared = await cli.FinishClipboardCopyAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, path, 1);
+            if (!cleared.Success)
+                ui.Line("                  the clear did not run (" +
+                    Redact.Apply(cleared.FailureSummary, [password, .. cfg.KnownSecrets]) +
+                    ") — the value stays on the clipboard until the next copy", Tone.Warning);
         }
 
         public void Track(CliChild child, string entryPath, int ttl, ConsoleUi ui)
