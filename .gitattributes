@@ -1,0 +1,5 @@
+# Shell scripts stay LF in the working tree, not just in the blob. This repo is worked on from
+# Windows (core.autocrlf=true), and `docker/Dockerfile.test` COPIES the working-tree
+# docker/test-in-container.sh into the image: a CRLF shebang there fails to exec inside Linux with
+# an error that says nothing about line endings. install.sh is the same hazard for users.
+*.sh text eol=lf

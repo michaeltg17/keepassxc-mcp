@@ -1,0 +1,45 @@
+# The Linux test environment, in ONE place: CI's `test (ubuntu-latest)` leg builds this image and
+# runs the suite inside it, and `docker/test-linux-docker.ps1` builds the same file and runs the same
+# entrypoint against your own working tree. Before that, the Linux leg's environment was a list of
+# install steps that only CI could execute — and the half of the suite that only Linux can prove
+# (a POSIX pty handing Ctrl+C to the app, keepassxc-cli's clipboard under Xvfb) was invisible from a
+# Windows desktop.
+#
+# Scope, stated so nobody over-reads it: this is the LINUX leg only. It is not "CI locally" — the
+# Windows leg runs on Windows (its desktop clipboard, its console) and macOS stays the advisory
+# `macos.yml` workflow. Adding this changes no coverage and gates nothing new; it makes the leg that
+# already gates runnable where it cannot be faked.
+#
+# Build context is THIS directory (the repo is mounted at /src by the entrypoint, never baked in):
+#   docker build -f docker/Dockerfile.test -t keepassxc-mcp-test:local docker/
+#   docker run --init -v "$PWD:/src:ro" keepassxc-mcp-test:local
+
+# Same SDK channel CI resolves with `setup-dotnet: 11.0.x`. The image is Ubuntu-based, so `apt` below
+# serves the same archive a GitHub ubuntu runner serves — the point is parity with CI, not a pinned
+# KeePassXC version (see CACHE_BUST).
+FROM mcr.microsoft.com/dotnet/sdk:11.0-preview
+
+# CACHE_BUST is the ISO week, passed by both callers. Without it the deps layer would be cached
+# indefinitely and the suite would stop seeing new keepassxc-cli builds — silently defeating the reason
+# the weekly CI cron exists ("runners auto-update KeePassXC", ci.yml). With a week as the key, one
+# week's runs share the layer and the following week re-resolves apt: fresh environment, fast runs.
+ARG CACHE_BUST=0
+RUN set -eu; \
+    echo "deps layer cache-bust: $CACHE_BUST"; \
+    apt-get update; \
+    # keepassxc provides keepassxc-cli on PATH (the suite's own probe finds it there);
+    # xclip + xvfb + xauth give a clipboard PROVIDER, not a desktop — without one `clip` exits 1
+    # ("All clipping programs failed") and the test probe skips honestly. Exactly what CI installs.
+    apt-get install -y keepassxc xclip xvfb xauth; \
+    rm -rf /var/lib/apt/lists/*
+
+# Several tests assert on UTF-8 bytes (box-drawing, ·) coming out of a child process.
+ENV LANG=C.UTF-8 \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1
+
+COPY test-in-container.sh /usr/local/bin/test-in-container
+RUN chmod +x /usr/local/bin/test-in-container
+
+# Everything after the entrypoint goes to `dotnet test` (e.g. --filter for a fast inner loop).
+ENTRYPOINT ["/usr/local/bin/test-in-container"]

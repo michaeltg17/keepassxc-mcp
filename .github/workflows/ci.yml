@@ -8,8 +8,10 @@ on:
   # strict_required_status_checks_policy is ON — GitHub blocks merging unless
   # dev contains main's tip, which makes the merge commit's tree identical to
   # the tested dev tree. Keep strict on, and PRs only from dev.
-  # Weekly drift check on main even with zero commits: the suite asserts on the
-  # runner's keepassxc-cli behavior, and runners auto-update KeePassXC.
+  # Weekly drift check on main even with zero commits: the suite asserts on real keepassxc-cli
+  # behaviour, and the environment under it moves — the Windows runner installs whatever KeePassXC
+  # choco serves now, the Linux image re-resolves apt when its week-keyed deps layer expires
+  # (CACHE_BUST in docker/Dockerfile.test). Re-running weekly is what notices.
   schedule:
     - cron: '23 6 * * 1'   # Mondays 06:23 UTC (off-peak minute)
   workflow_dispatch:
@@ -42,13 +44,12 @@ jobs:
             11.0.x
 
       # Integration tests drive the real keepassxc-cli; the suite self-skips without it.
-      # xclip + xvfb on Linux: the F6 clipboard tests need a clipboard PROVIDER, not a desktop —
-      # verified that `clip` works headless under Xvfb, and exits 1 ("All clipping programs
-      # failed") with none, which is what the test probe reads in order to skip honestly.
-      - name: Install KeePassXC (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y keepassxc xclip xvfb
-
+      # On Windows the runner installs it and the suite runs on the runner — that leg is the one that
+      # needs a Windows desktop (the real clipboard) and a Windows console.
+      # On Linux nothing is installed step-by-step any more: the environment IS `docker/Dockerfile.test`,
+      # which `docker/test-linux-docker.ps1` builds and runs locally too. One definition, two callers,
+      # so "green in CI" and "green here" stop being separate claims. It changes no coverage and gates
+      # nothing new — it makes the leg that already gates runnable where it cannot be faked.
       - name: Install KeePassXC (Windows)
         if: runner.os == 'Windows'
         run: choco install keepassxc -y --no-progress
@@ -59,15 +60,24 @@ jobs:
         shell: pwsh
         run: echo "KEEPASSXC_CLI=C:\Program Files\KeePassXC\keepassxc-cli.exe" >> $env:GITHUB_ENV
 
+      # The Linux leg builds INSIDE the container (its entrypoint copies the tree out and builds
+      # there), so a host build would be a second, unused one; Windows builds on the runner as before.
       - name: Build
+        if: runner.os != 'Linux'
         run: dotnet build -c Release
 
       # The clipboard tests need a clipboard provider. On Linux that is xclip under a fake X
       # server (xvfb-run), not a desktop; without one keepassxc-cli `clip` exits 1 immediately and
       # the test probe skips honestly instead of pretending the platform is fine.
+      # CACHE_BUST is the ISO week: one week's runs share the apt layer, the next week re-resolves
+      # it — that keeps the automatic keepassxc-cli refresh the weekly drift cron exists to watch.
+      # `--init` matters: the reader's child-process tests wait on children a bare PID 1 would not reap.
       - name: Test (Linux)
         if: runner.os == 'Linux'
-        run: xvfb-run -a dotnet test -c Release --no-build
+        run: |
+          docker build -f docker/Dockerfile.test -t keepassxc-mcp-test \
+            --build-arg CACHE_BUST="$(date +%G-W%V)" docker/
+          docker run --init -v "$PWD:/src:ro" keepassxc-mcp-test
 
       - name: Test (Windows)
         if: runner.os != 'Linux'
