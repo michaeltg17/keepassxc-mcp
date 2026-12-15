@@ -67,7 +67,9 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   and INV-F means we can never put it back. The ask happens once per entry, at a moment the agent
   chooses, so it costs one interruption and never blocks a plan mid-flight — `vault_copy` itself
   never prompts and never waits. An entry the human has not been asked about cannot be copied, full
-  stop.
+  stop. The human's answer is a **keystroke in that window**, and nothing else can give it: the
+  prompt modes refuse a piped stdin, so no script, tool or test answers a copy permission on a
+  human's behalf (the line-reading fallback for a redirected stdin is gone).
 
 ## A. Flows INTO the vault
 
@@ -211,6 +213,10 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   capability). The session ends on `vault_reader_close`, after a fixed idle timeout
   (10 min), or when the server that started it exits (orphan guard). The human can always
   run `keepassxc-mcp reader` themselves instead.
+  That window has one way to answer: keystrokes. `reader` and `promote` refuse a piped
+  stdin (usage error, exit 2) instead of falling back to a line reader — the Enter gate, the
+  master password and a copy permission belong to the human at that keyboard, and a script must
+  not be able to supply them.
 - **E2 Masking pipeline** — INV-E machinery: the reader/exec hosts remember injected values
   and rewrite them in captured output as `<secret redacted>`.
 - **E3 Provenance sidecar** — `provenance.json` beside `state.json`:
