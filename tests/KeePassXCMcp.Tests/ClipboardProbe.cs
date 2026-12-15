@@ -103,9 +103,9 @@ public static class ClipboardProbe
     }
 }
 
-/// <summary>Skips (rather than fails) when this environment has no usable clipboard, or when
-/// keepassxc-cli is missing. The reason goes into the skip message, so a future reader learns
-/// what the environment lacked instead of trusting a platform guess.</summary>
+/// <summary>Skips (rather than fails) when this environment has no usable clipboard, no terminal to
+/// drive a reader window in, or no keepassxc-cli. The reason goes into the skip message, so a
+/// future reader learns what the environment lacked instead of trusting a platform guess.</summary>
 public sealed class RequiresClipboardFactAttribute : FactAttribute
 {
     public RequiresClipboardFactAttribute(
@@ -115,6 +115,10 @@ public sealed class RequiresClipboardFactAttribute : FactAttribute
     {
         if (CliProbe.PathOrNull is null)
             Skip = "keepassxc-cli not available (install KeePassXC or set KEEPASSXC_CLI)";
+        else if (!PtyTerminal.Available)
+            // Every copy permission is granted by keystrokes in a real window now, so a clipboard
+            // test needs a terminal as well as a desktop.
+            Skip = "no pseudo-terminal available on this host (ConPTY on Windows, pty on Linux)";
         else if (!ClipboardProbe.Available)
             Skip = "no usable clipboard here: " + ClipboardProbe.Why;
     }

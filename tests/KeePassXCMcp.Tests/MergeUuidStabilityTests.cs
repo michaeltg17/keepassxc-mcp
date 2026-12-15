@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using KeePassXCMcp.Infra;
 
 namespace KeePassXCMcp.Tests;
@@ -7,7 +6,7 @@ namespace KeePassXCMcp.Tests;
 /// provenance sidecar's corroborating UUID key relies on this.</summary>
 public class MergeUuidStabilityTests
 {
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task Promote_PreservesEntryUuid()
     {
         // given: a staged entry whose UUID is visible in the staging database, and a
@@ -20,30 +19,16 @@ public class MergeUuidStabilityTests
 
         await h.RecordPromotionRequestAsync();
 
-        // when: the real promote flow runs end to end (approve + password on stdin)
+        // when: the real promote flow runs end to end — a human at a real window saying y and
+        // typing the master password one key at a time
 
-        var psi = new ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("promote");
-        psi.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
-        using var proc = Process.Start(psi)!;
-        proc.StandardInput.WriteLine("y");
-        proc.StandardInput.WriteLine(VaultHarness.MainPassword);
-        proc.StandardInput.Close();
-        await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        using var window = await PtyTerminal.StartAsync(h, "promote");
+        await window.OpenPromoteSessionAsync(h, approve: true);
+        window.WaitForExit(120_000).Should().BeTrue();
         // then: the merged entry in MAIN keeps the exact same UUID — SPEC.md open
         // question 1 confirmed, and the provenance sidecar's corroborating UUID key
         // survives promote
-        proc.ExitCode.Should().Be((int)Promoter.Exit.Ok);
+        window.ExitCode.Should().Be((int)Promoter.Exit.Ok);
 
         var mainShow = ShowParser.Parse(await h.ShowMainAsync("Inbox/UuidCheck"));
         mainShow.Uuid.Should().Be(stagingShow.Uuid);

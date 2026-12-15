@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using KeePassXCMcp.Infra;
 
@@ -13,22 +12,6 @@ namespace KeePassXCMcp.Tests;
 /// prints the value with `show -q`; the protocol files show neither.</summary>
 public class ReaderProtocolFilesTests
 {
-    private static Process StartReader(VaultHarness h)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("reader");
-        psi.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
-        return Process.Start(psi)!;
-    }
-
     private static bool ContainsSequence(byte[] haystack, byte[] needle)
     {
         for (var i = 0; i + needle.Length <= haystack.Length; i++)
@@ -59,7 +42,7 @@ public class ReaderProtocolFilesTests
         }
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task ReaderProtocolFiles_NeverContainSecrets()
     {
         // given: a main vault with three entries sharing one secret value — one leaked
@@ -83,16 +66,10 @@ public class ReaderProtocolFilesTests
         var rawValue = await h.Cli.ReadAttributeAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/SecretBeta", "Password");
         rawValue.Should().Be(secret);
 
-        // when: a real reader session runs over the exact file protocol the tools use…
-        using var proc = StartReader(h);
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        proc.StandardInput.WriteLine(VaultHarness.MainPassword);
-        proc.StandardInput.Close();
-
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (!ReaderProtocol.TryGetLiveSession(h.Paths, out _) && DateTime.UtcNow < deadline)
-            await Task.Delay(200, TestContext.Current.CancellationToken);
-        Assert.True(ReaderProtocol.TryGetLiveSession(h.Paths, out _), "reader session never opened");
+        // when: a real reader window runs over the exact file protocol the tools use — the
+        // master password typed at its prompt, as a human types it
+        using var window = await PtyTerminal.StartAsync(h, "reader");
+        await window.OpenReaderSessionAsync(h);
 
         // then: tool-style search answers with paths only, and a scan of every file in
         // the config dir (session + command files are live here) holds no value bytes
@@ -104,7 +81,7 @@ public class ReaderProtocolFilesTests
         // when: one exchange is performed RAW so the result file's own bytes can be
         // inspected while it is still on disk (ReaderClient deletes it the moment it parses)
         ReaderProtocol.WriteAtomic(h.Paths.ReaderCommandFile, new ReaderCommand { Id = "raw-bytes-probe", Op = "get", Arg = "Inbox/SecretBeta" });
-        deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
         while (!File.Exists(h.Paths.ReaderResultFile) && DateTime.UtcNow < deadline)
             await Task.Delay(100, TestContext.Current.CancellationToken);
         Assert.True(File.Exists(h.Paths.ReaderResultFile), "raw protocol exchange timed out");
@@ -121,9 +98,8 @@ public class ReaderProtocolFilesTests
         // in the config dir holds the value in any encoding.
         var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         Assert.True(close.Ok, close.Error);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
-        proc.ExitCode.Should().Be(0);
-        _ = await stdoutTask;
+        window.WaitForExit(30_000).Should().BeTrue();
+        window.ExitCode.Should().Be(0);
 
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
         AssertNoSecretBytes(h.Paths, secret);

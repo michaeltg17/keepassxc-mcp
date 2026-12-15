@@ -21,7 +21,19 @@ Read before making changes in this repo.
   publishes the GitHub Release automatically. **Only bump the version when a real
   release is intended** — it changes shipped binaries, not workflow files.
 - Every user-visible behavior is tested e2e (real keepassxc-cli, child processes,
-  or stdio JSON-RPC). Do not add mock-based unit tests.
+  or stdio JSON-RPC). Do not add mock-based unit tests. What a window asks a human to *type* is
+  driven through a real pseudo-terminal (`tests/KeePassXCMcp.Tests/PtyTerminal.cs`): a child's
+  `Console.IsInputRedirected` follows its real stdin handle, so no in-process fake reaches the
+  `Console.ReadKey` branch — a pty is the only way to test the keystroke contract (`y`/`a`/`n`
+  with no Enter, masked password entry, the password typed at a prompt). One measured exception:
+  writing 0x03 into a Windows ConPTY reaches the child as neither a key nor a console signal, so
+  the Ctrl+C test says so and skips on Windows while the Linux half of the gate really drives it;
+  what a real terminal emulator sends is MANUAL_TEST.md step 8 and stays there.
+- `reader` and `promote` have ONE way to answer: a keystroke in a real terminal
+  (`ApproverConsole`), and they refuse a piped stdin up front. Do not add a line-reading fallback
+  back: it would be a second flow no human uses, and it would let a script type a master password
+  or grant a copy on a human's behalf (INV-G). `stage` is the opposite case on purpose — its stdin
+  is a *value* channel, not a prompt, and stays a pipe.
 - After each release and after updating the installed binary, run the real-vault manual
   verification in `MANUAL_TEST.md` — the automated suite never touches a real vault or a
   real human at a password prompt; that drill does.

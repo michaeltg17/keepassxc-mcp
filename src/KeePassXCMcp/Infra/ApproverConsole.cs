@@ -2,24 +2,43 @@ using System.Text;
 
 namespace KeePassXCMcp.Infra;
 
-/// <summary>Terminal interaction for the human approver (`promote` mode).
-/// Password is read with echo OFF via a masked Console.ReadKey loop.
-/// When stdin is redirected (automation/tests only) it falls back to a plain line read —
-/// masking is only meaningful — and only possible — in a real terminal.</summary>
+/// <summary>Terminal interaction for the two human-facing modes (`promote`, `reader`).
+///
+/// ONE way to answer anything here: a keystroke in a real terminal. There is deliberately no
+/// second, line-based flow for a piped stdin — the modes that prompt refuse a pipe before they
+/// get here (`Program.cs`). That is a stance, not a limitation: the master password and a copy
+/// permission are things a human types, and a silent fallback that accepted them from a pipe
+/// would let a script answer for the human. It also keeps the window honest about what it
+/// accepts — the key line it shows IS the interface, in production and in the tests alike
+/// (`tests/KeePassXCMcp.Tests/PtyTerminal.cs` drives the same keystrokes).
+///
+/// The password is read with echo OFF in a masked ReadKey loop: masking is only meaningful,
+/// and only possible, in a real terminal.</summary>
 public static class ApproverConsole
 {
+    /// <summary>The yes/no gate before a merge: ONE key. Only <c>y</c> says yes. <c>n</c>, Enter,
+    /// Esc or any other key means no — nobody gets a yes they did not press.</summary>
     public static bool Confirm(string prompt)
     {
         Console.Error.Write(prompt);
-        var answer = Console.ReadLine();
-        return answer is not null && answer.Trim().Equals("y", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            var key = Console.ReadKey(intercept: true);
+            Console.Error.WriteLine();
+            return char.ToLowerInvariant(key.KeyChar) == 'y';
+        }
+        catch (InvalidOperationException)
+        {
+            Console.Error.WriteLine();
+            return false; // the window is gone: nobody said yes
+        }
     }
 
-    /// <summary>Interactive gate: nothing proceeds in a real terminal until the human
-    /// presses Enter there. Skipped when stdin is redirected (tests/automation only).</summary>
+    /// <summary>Interactive gate: nothing proceeds until the human presses Enter in this window.
+    /// Every other key is ignored on purpose — the gate exists so that reading the banner comes
+    /// before anything is read from the vault.</summary>
     public static void WaitEnter(string prompt)
     {
-        if (Console.IsInputRedirected) return;
         Console.Error.Write(prompt);
         while (true)
         {
@@ -39,49 +58,29 @@ public static class ApproverConsole
     /// decision nobody meant to make, and a refusal is sticky by design.</summary>
     public enum Consent { Once, Session, Denied, NoAnswer }
 
+    /// <summary>The decision table, kept in ONE place: <c>y</c>, <c>a</c>, <c>n</c> decide, anything
+    /// else decides nothing. A key that is not an answer (Enter, Esc, a stray letter) must never
+    /// record a decision, and a refusal is sticky, so a silent extra rule here could cost a real
+    /// human a copy they did not agree to.</summary>
+    private static Consent Decide(char key) => char.ToLowerInvariant(key) switch
+    {
+        'y' => Consent.Once,
+        'a' => Consent.Session,
+        'n' => Consent.Denied,
+        _ => Consent.NoAnswer,
+    };
+
     /// <summary>Asks the human once, in this window, and waits at most <paramref name="timeout"/>.
     ///
-    /// A real terminal: ONE key, no line editing and nothing left to type — <c>y</c>, <c>a</c> or
-    /// <c>n</c>; any other key is ignored and the question stays open. A timed wait, because a copy
-    /// request arrives while the human may be somewhere else entirely, and a reader session that
-    /// waits forever answers nothing at all (not even the reads).
-    /// Redirected stdin (tests/automation only): one line per attempt, same three answers; any other
-    /// line is ignored the same way, and closed input = nobody answered.
+    /// ONE key, no line editing and nothing left to type — <c>y</c>, <c>a</c> or <c>n</c>; any
+    /// other key is ignored and the question stays open. A timed wait, because a copy request
+    /// arrives while the human may be somewhere else entirely, and a reader session that waits
+    /// forever answers nothing at all (not even the reads).
     /// <paramref name="repeatHint"/> is the one-line key reminder re-shown after a key that was not
     /// an answer — silence there would read as if the key had been accepted.</summary>
     public static Consent ReadConsent(string prompt, string repeatHint, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
-
-        if (Console.IsInputRedirected)
-        {
-            while (true)
-            {
-                // ReadLine is blocking, so the timeout is a race, not a cancel: a late answer from a
-                // test would land in the buffer and be read by whatever prompt comes next.
-                var left = deadline - DateTime.UtcNow;
-                if (left.TotalMilliseconds <= 0) return Consent.NoAnswer;
-                var read = Task.Run(Console.In.ReadLine);
-                if (!read.Wait(left)) return Consent.NoAnswer;
-                var line = read.IsCompletedSuccessfully ? read.Result : null;
-                if (line is null)
-                {
-                    Console.Error.WriteLine();
-                    return Consent.NoAnswer;
-                }
-                var answer = line.Trim().ToLowerInvariant();
-                switch (answer)
-                {
-                    case "y": return Consent.Once;
-                    case "a": return Consent.Session;
-                    case "n": return Consent.Denied;
-                    default:
-                        Console.Error.WriteLine($"  '{answer}' is not an answer — nothing was recorded.");
-                        Console.Error.WriteLine(repeatHint);
-                        break;
-                }
-            }
-        }
 
         Console.Error.Write(prompt);
         while (DateTime.UtcNow < deadline)
@@ -92,11 +91,11 @@ public static class ApproverConsole
                 {
                     var key = Console.ReadKey(intercept: true);
                     Console.Error.WriteLine();
-                    switch (char.ToLowerInvariant(key.KeyChar))
+                    switch (Decide(key.KeyChar))
                     {
-                        case 'y': return Consent.Once;
-                        case 'a': return Consent.Session;
-                        case 'n': return Consent.Denied;
+                        case Consent.Once: return Consent.Once;
+                        case Consent.Session: return Consent.Session;
+                        case Consent.Denied: return Consent.Denied;
                         default:
                             // Named, not shown as a control character: an unnoticed Enter or Esc is
                             // exactly the accident this branch exists for.
@@ -109,7 +108,7 @@ public static class ApproverConsole
             }
             catch (InvalidOperationException)
             {
-                return Consent.NoAnswer; // no console attached (window closed, or a redirected handle)
+                return Consent.NoAnswer; // no console attached (the window was closed mid-question)
             }
             Thread.Sleep(100);
         }
@@ -117,44 +116,46 @@ public static class ApproverConsole
         return Consent.NoAnswer;
     }
 
-    /// <summary>Reads a password; null when stdin is closed (EOF — automation/tests only,
-    /// a real terminal ends interaction via Enter/Esc/Ctrl+C instead).</summary>
+    /// <summary>Reads a password, masked, one key at a time: Enter submits, Backspace corrects, Esc
+    /// gives an empty answer. Null only when the terminal goes away mid-typing — the window was
+    /// closed, so nobody typed anything; the caller treats that as "no password", never as a guess.</summary>
     public static string? ReadPassword(string prompt)
     {
         Console.Error.Write(prompt);
-        if (Console.IsInputRedirected)
-        {
-            var line = Console.ReadLine();
-            Console.Error.WriteLine();
-            return line;
-        }
-
         var sb = new StringBuilder();
         while (true)
         {
-            var key = Console.ReadKey(intercept: true);
-            switch (key.Key)
+            try
             {
-                case ConsoleKey.Enter:
-                    Console.Error.WriteLine();
-                    return sb.ToString();
-                case ConsoleKey.Backspace:
-                    if (sb.Length > 0)
-                    {
-                        sb.Length--;
-                        Console.Error.Write("\b \b");
-                    }
-                    break;
-                case ConsoleKey.Escape:
-                    Console.Error.WriteLine();
-                    return "";
-                default:
-                    if (!char.IsControl(key.KeyChar))
-                    {
-                        sb.Append(key.KeyChar);
-                        Console.Error.Write('*');
-                    }
-                    break;
+                var key = Console.ReadKey(intercept: true);
+                switch (key.Key)
+                {
+                    case ConsoleKey.Enter:
+                        Console.Error.WriteLine();
+                        return sb.ToString();
+                    case ConsoleKey.Backspace:
+                        if (sb.Length > 0)
+                        {
+                            sb.Length--;
+                            Console.Error.Write("\b \b");
+                        }
+                        break;
+                    case ConsoleKey.Escape:
+                        Console.Error.WriteLine();
+                        return "";
+                    default:
+                        if (!char.IsControl(key.KeyChar))
+                        {
+                            sb.Append(key.KeyChar);
+                            Console.Error.Write('*');
+                        }
+                        break;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                Console.Error.WriteLine();
+                return null; // the window is gone
             }
         }
     }

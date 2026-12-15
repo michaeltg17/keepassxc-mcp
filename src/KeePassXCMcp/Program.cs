@@ -83,6 +83,21 @@ static async Task<int> RunMcpAsync()
     }
 }
 
+/// <summary>The two human-facing modes have exactly one way to answer: a keystroke in a real
+/// terminal (ApproverConsole). A piped stdin is refused here, up front, instead of silently
+/// switching to a line reader — a script must not be able to type the master password or grant a
+/// copy on a human's behalf. The window-launching verbs (promote-window / reader-window) and
+/// vault_reader_open start this in a real console window, which is the supported way.</summary>
+static bool HumanAtATerminal(string verb)
+{
+    if (!Console.IsInputRedirected) return true;
+    var ui = ConsoleUi.ForStderr();
+    ui.Line($"`keepassxc-mcp {verb}` needs a real terminal: the manifest and the master password are " +
+            "answered by keystrokes in that window, never piped in.", Tone.Error);
+    ui.Line($"Run it from a terminal window, or open one with `keepassxc-mcp {verb}-window`.", Tone.Faint);
+    return false;
+}
+
 static async Task<int> RunPromoteAsync()
 {
     VaultConfig cfg;
@@ -96,6 +111,8 @@ static async Task<int> RunPromoteAsync()
         ConsoleUi.ConfigError(ex.Message);
         return 2;
     }
+
+    if (!HumanAtATerminal("promote")) return 2;
 
     Console.CancelKeyPress += (_, e) =>
     {
@@ -138,6 +155,8 @@ static async Task<int> RunReaderAsync(string[] args)
         ConsoleUi.ConfigError(ex.Message);
         return 2;
     }
+
+    if (!HumanAtATerminal("reader")) return 2;
 
     var serverPid = 0;
     if (Flag(args, "--server") is { } s)

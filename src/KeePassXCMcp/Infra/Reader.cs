@@ -215,7 +215,7 @@ public static class ReaderRunner
             var entered = ApproverConsole.ReadPassword(ui.Rich ? "" : passwordPrompt);
             if (entered is null)
             {
-                ui.Line("Input closed at the password prompt — exiting.", Tone.Warning);
+                ui.Line("The terminal went away at the password prompt — exiting.", Tone.Warning);
                 return 1;
             }
             if (entered.Length == 0)

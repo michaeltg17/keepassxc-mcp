@@ -10,6 +10,17 @@ real terminal window. This drill covers exactly that residue. Run it:
   generate/stage/rotate flows change (Part B below);
 - whenever the console rendering changes (Part C below).
 
+What the automated suite proves by itself, so this drill does not spend a human re-checking it: every
+window flow is driven by real keystrokes in a real pseudo-terminal (`tests/KeePassXCMcp.Tests/
+PtyTerminal.cs`, see `AGENTS.md`) — opening a reader by typing the master password, the one-key copy
+prompts (`y`/`a`/`n` with no Enter) and keys that are not answers, the approve/deny gate and the
+three password attempts in `promote`, a window that goes away mid-question, and a window that is
+refused when its stdin is a pipe. What only this drill can do is the human half: whether the prompt
+reads as intended, whether the paste really landed on your desktop, and what a REAL terminal
+emulator does with Ctrl+C — a test pty is not one: the Windows one was measured not to deliver that
+interrupt at all, which is exactly why step 8 exists — and what your real vault looks like
+afterwards.
+
 Rules that hold throughout: the main vault password is typed only by the human, only into
 the window — never shown here, never in any tool the agent uses. The window banner is the
 proof of WHICH binary you are testing.
@@ -150,8 +161,9 @@ never reach the conversation, and the agent must not go looking for it there.
    how to close it.
 8. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
    path once: run `keepassxc-mcp reader` yourself in a real terminal, close with Ctrl+C.
-   (Ctrl+C must be tested in a REAL terminal: embedded terminals — agent panes, xterm/
-   conpty hosts — may not deliver the interrupt to the app at all; that is the host,
+   (Ctrl+C must be tested in a REAL terminal: an embedded terminal — an agent pane, an xterm/conpty host, or the
+   test suite's own Windows ConPTY, which was measured not to pass that interrupt on at
+   all — may not deliver the interrupt to the app; that is the host,
    not the reader. Seen in the 0.3.0 beta drill.) The close summary must state
    `vault writes : 0` and `clipboard copies : N` honestly, and say it never read the clipboard.
     **Close it while a copy is still counting down** (copy an entry, then close within its 10 s): the

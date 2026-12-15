@@ -29,8 +29,10 @@ public static class Promoter
     public static async Task<Exit> RunAsync(VaultConfig cfg, ConfigPaths paths, KeePassCli cli, CancellationToken ct = default)
     {
         // stderr carries the review (stdout stays reserved for the dry-run diff itself);
-        // on a real terminal both arrive themed. Prompts keep going through
-        // ApproverConsole — its masked-echo / redirected-input contract is untouched.
+        // on a real terminal both arrive themed — and a terminal has one screen, so the human reads
+        // them together, which is why the e2e tests assert on the window, not on a stream.
+        // Every prompt goes through ApproverConsole: one key, masked echo, and a piped stdin was
+        // already refused before this point (Program.cs).
         var ui = ConsoleUi.ForStderr();
         ui.Line("keepassxc-mcp promote - human approval for staged vault changes", Tone.AccentStructural);
         // Identity banner: whoever opened this window (human or vault_open_approver), the
@@ -134,7 +136,7 @@ public static class Promoter
                 var entered = ApproverConsole.ReadPassword(ui.Rich ? "" : passwordPrompt);
                 if (entered is null)
                 {
-                    ui.Line("Input closed at the password prompt — aborting. Nothing changed.", Tone.Warning);
+                    ui.Line("The terminal went away at the password prompt — aborting. Nothing changed.", Tone.Warning);
                     return Exit.Denied;
                 }
                 if (entered.Length == 0)

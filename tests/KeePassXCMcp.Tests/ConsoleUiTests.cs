@@ -121,7 +121,7 @@ public class ConsoleUiTests
             .And.Contain("Svcs/Exposed").And.Contain(Origin.SeenByModel).And.Contain("rotate or dismiss");
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task RichPromote_DecisionHintsAndDiff_FullFlowStillWorks()
     {
         // given: staged content and a recorded request
@@ -129,54 +129,42 @@ public class ConsoleUiTests
         await h.StageAsync("Inbox", "ThemedPromote", "rich approver probe");
         await h.RecordPromotionRequestAsync();
 
-        // when: the human flow runs forced-rich (confirm + password still read from the
-        // stream — the masked/redirected-input contract is untouched), then: it merges,
-        // and the decision chrome (identity line, key hints, manifest) is present.
-        var (pExit, pStdout, pStderr) = await RunAsync(h, rich: true, "promote",
-            stdin: "y\n" + VaultHarness.MainPassword);
-        pExit.Should().Be((int)Promoter.Exit.Ok);
-        Content(pStdout).Should().MatchRegex("Added:|Creating missing"); // the diff still says what moved
-        var joined = Content(pStderr + pStdout);
-        joined.Should().Contain("ThemedPromote")
-            .And.Contain("verify before typing any password")       // identity banner emphasis
-            .And.Contain("y merge · n keep staging · ctrl+c abort"); // the decision-step key hint
+        // when: the human flow runs in a real terminal — which is where the themed path actually
+        // happens now, a pipe being refused outright by anything that prompts — then: it merges,
+        // and the decision chrome (identity line, key hints, manifest) is present. The window is
+        // forced rich so this is the same test here and on a CI runner.
+        using var window = await PtyTerminal.StartAsync(h, "promote", PtyTerminal.Render.Rich);
+        await window.OpenPromoteSessionAsync(h, approve: true);
+        window.WaitForExit(120_000).Should().BeTrue();
+        window.ExitCode.Should().Be((int)Promoter.Exit.Ok);
+        var joined = Content(await window.LogAtExitAsync());
+        joined.Should().MatchRegex("Added:|Creating missing")             // the diff still says what moved
+            .And.Contain("ThemedPromote")
+            .And.Contain("verify before typing any password")             // identity banner emphasis
+            .And.Contain("y merge · n keep staging · ctrl+c abort");     // the decision-step key hint
         (await h.MainHasEntryAsync("Inbox/ThemedPromote")).Should().BeTrue();
         (await h.StagedEntryPathsAsync()).Should().BeEmpty();
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task RichReader_ReadsOnlyChrome_AndHonestCloseSummary()
     {
         // given: a reader forced-rich, started against a dead server pid so the orphan
         // guard closes it right after unlock
         using var h = await VaultHarness.CreateAsync();
-        var psi = new ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("reader");
-        psi.ArgumentList.Add("--server");
-        psi.ArgumentList.Add("999999");
-        psi.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
-        psi.Environment["KEEPASSXC_MCP_RICH"] = "1";
+        using var window = await PtyTerminal.StartAsync(h, "reader", PtyTerminal.Render.Rich,
+            extraArgs: ["--server", "999999"]);
 
-        using var proc = Process.Start(psi)!;
-        proc.StandardInput.WriteLine(VaultHarness.MainPassword);
-        proc.StandardInput.Close();
-        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the reader's Enter gate", 60);
+        await window.PressAsync("\r");
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt), "the master-password prompt", 60);
+        await window.PressAsync(VaultHarness.MainPassword + "\r");
 
         // then: the READ-session identity is unmistakable, the password prompt explains
         // itself, the close says why — and the summary states duration/reads honestly.
-        proc.ExitCode.Should().Be(0);
-        Content(stderr).Should().Contain("reads only").And.Contain("verify before typing any password")
+        window.WaitForExit(60_000).Should().BeTrue("the orphan guard closes the window");
+        window.ExitCode.Should().Be(0);
+        Content(await window.LogAtExitAsync()).Should().Contain("reads only").And.Contain("verify before typing any password")
             .And.Contain("orphan guard").And.Contain("Read session summary");
     }
 

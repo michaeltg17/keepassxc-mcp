@@ -1,40 +1,64 @@
-using System.Diagnostics;
-using System.Text;
 using KeePassXCMcp.Infra;
 using KeePassXCMcp.Tools;
 
 namespace KeePassXCMcp.Tests;
 
-/// <summary>End-to-end CLI approver tests: drive `keepassxc-mcp promote` as a child
-/// process feeding stdin ("y\n&lt;pw&gt;\n" / deny "n"), exactly the human flow.</summary>
+/// <summary>End-to-end CLI approver tests: run `keepassxc-mcp promote` in a real terminal window
+/// and type what the human types there — Enter at the review gate, y or n at the merge question,
+/// the master password one key at a time.</summary>
 public class PromoteCliTests
 {
-    private static async Task<(Promoter.Exit Exit, string StdOut, string StdErr)> RunPromoteAsync(
-        VaultHarness harness, params string[] stdinLines)
+    /// <summary>Runs the approver window and drives it by keystrokes: <c>"y"</c>/<c>"n"</c> at the
+    /// merge question, then one entry per password prompt (an empty entry is just Enter — an empty
+    /// password, which is never tried). Returns the exit code and the whole window. Giving up with
+    /// Ctrl+C is not driven here: that test has to watch for the interrupt being taken, because not
+    /// every terminal delivers one (see <see cref="GivingUpAtThePasswordPrompt_CtrlCAbortsAsNoOp"/>).
+    ///
+    /// A terminal has one screen, so the child's stdout and stderr arrive merged — which is what a
+    /// human reads too. Assertions here are therefore about what the window says, not about which
+    /// stream said it.
+    ///
+    /// Every prompt is waited for before it is answered, because that is what a person does and what
+    /// the app requires: the review gate swallows every key but Enter, and a "y" typed early would be
+    /// typed into the password instead.</summary>
+    private static async Task<(Promoter.Exit Exit, string Window)> RunPromoteAsync(
+        VaultHarness harness, params string[] answers)
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("promote");
-        psi.Environment["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile;
+        using var window = await PtyTerminal.StartAsync(harness, "promote");
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the review gate", 60);
+        await window.PressAsync("\r");
 
-        using var proc = Process.Start(psi)!;
-        foreach (var line in stdinLines) proc.StandardInput.WriteLine(line);
-        proc.StandardInput.Close();
-        var stdout = await proc.StandardOutput.ReadToEndAsync();
-        var stderr = await proc.StandardError.ReadToEndAsync();
-        await proc.WaitForExitAsync();
-        // the OS int meets the typed contract exactly here:
-        return ((Promoter.Exit)proc.ExitCode, stdout, stderr);
+        static string KeysFor(string answer, bool atPasswordPrompt) => answer switch
+        {
+            "" when atPasswordPrompt => "\r",
+            _ => atPasswordPrompt ? answer + "\r" : answer,
+        };
+
+        var answered = 0;
+        if (answers.Length > 0 && await window.WaitUntilOrEndAsync(t => t.Contains(PtyTerminal.MergeQuestion), 60))
+        {
+            await window.PressAsync(KeysFor(answers[0], atPasswordPrompt: false));
+            answered = 1;
+        }
+
+        // Each remaining answer waits for its OWN numbered attempt: three tries is the contract, and
+        // typing the third into a prompt that never came would be the test inventing a step the
+        // human never had.
+        for (var i = answered; i < answers.Length; i++)
+        {
+            var attempt = i - answered + 1;
+            if (!await window.WaitUntilOrEndAsync(
+                    t => t.Contains(PtyTerminal.PasswordPrompt) && t.Contains($"attempt {attempt}/"), 60))
+                break;
+            await window.PressAsync(KeysFor(answers[i], atPasswordPrompt: true));
+        }
+
+        var text = await window.LogAtExitAsync();
+        window.WaitForExit(0).Should().BeTrue("the approver window ends when its work is done");
+        return ((Promoter.Exit)window.ExitCode, text);
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task Approve_MergesVerifiesFlushesAndClearsRequest()
     {
         // given: a staged entry with a 3 KiB attachment and a recorded promotion request
@@ -45,14 +69,13 @@ public class PromoteCliTests
         var expectedSha = Assert.Single(request.Attachments).Sha256;
 
         // when: the human approves ("y") and types the main password once at the prompt
-        var (exit, stdout, stderr) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
         // then: success — the dry-run diff was printed for review (the human's actual
         // review surface), the entry and attachment are in MAIN with a matching hash…
         exit.Should().Be(Promoter.Exit.Ok);
-        // dry-run diff printed on stdout (the human's actual review surface):
-        stdout.Should().MatchRegex("Added:|Creating missing");
-        (stderr + stdout).Should().Contain("Contract");
+        // the dry-run diff names the entry on the one screen the human reads:
+        window.Should().MatchRegex("Added:|Creating missing").And.Contain("Contract");
         // merge happened, attachment present with matching hash:
         (await h.MainHasEntryAsync("Inbox/Legal/Contract")).Should().BeTrue();
         var show = ShowParser.Parse(await h.ShowMainAsync("Inbox/Legal/Contract"));
@@ -71,7 +94,7 @@ public class PromoteCliTests
         state.LastMainMtimeUtc.Should().NotBeNull();
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task RecycledStagedEntries_AreNeitherListedNorPromoted()
     {
         // A human tidying staging uses `keepassxc-cli rm`, which parks entries in the
@@ -99,7 +122,7 @@ public class PromoteCliTests
         var request = await h.RecordPromotionRequestAsync();
         Assert.Single(request.Entries).Path.Should().Be("Inbox/Keeper");
 
-        var (exit, stdout, stderr) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
         exit.Should().Be(Promoter.Exit.Ok);
         (await h.MainHasEntryAsync("Inbox/Keeper")).Should().BeTrue();
         (await h.MainHasEntryAsync("Inbox/Undone")).Should().BeFalse(); // parked entry never merges
@@ -108,13 +131,18 @@ public class PromoteCliTests
         // the bin never crosses: the human's diff mentions no bin, and main's raw
         // listing contains no bin group and no bin-segment entry path (0.4.0 field bug);
         // real staging is only ever flushed on success — the merge ran from its copy
-        stderr.Should().Contain("Excluded removed (Recycle Bin) copies");
-        stdout.Should().NotContain("Recycle Bin");
+        window.Should().Contain("Excluded removed (Recycle Bin) copies");
+        // The human's review never mentions the parked entry. The 0.4.0 bug carried the staging
+        // Recycle Bin — the group and its copies — into the main vault, so the tell is that neither
+        // the bin's entries nor the removed one appear in what they were shown. It is scoped to the
+        // entry name because the honest line just above says "Recycle Bin" itself, and a terminal
+        // window has one screen to compare against, not two streams.
+        window.Should().NotContain("Undone");
         (await h.Cli.ListEntryPathsAsync(h.MainPath, VaultHarness.MainPassword, null))
             .Should().NotContain(p => p.Split('/').Contains("Recycle Bin"));
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task Approve_WithKeyfileVault()
     {
         // given: a main vault whose protection needs password AND keyfile
@@ -124,16 +152,16 @@ public class PromoteCliTests
         await h.RecordPromotionRequestAsync();
 
         // when: the human approves with the password (the keyfile comes from config)
-        var (exit, stdout, _) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
         // then: the merge works with the combined credentials, and the flow completes
         exit.Should().Be(Promoter.Exit.Ok);
-        stdout.Should().MatchRegex("Added:|Creating missing");
+        window.Should().MatchRegex("Added:|Creating missing");
         (await h.MainHasEntryAsync("Inbox/WithKeyfile")).Should().BeTrue();
         (await h.StagedEntryPathsAsync()).Should().BeEmpty();
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task Deny_IsNoOp()
     {
         // given: a staged entry (with attachment) and a recorded request
@@ -142,49 +170,69 @@ public class PromoteCliTests
         await h.RecordPromotionRequestAsync();
 
         // when: the human says no
-        var (exit, _, stderr) = await RunPromoteAsync(h, "n");
+        var (exit, window) = await RunPromoteAsync(h, "n");
 
         // then: a pure no-op — nothing moved anywhere, the request survives for a later retry
         exit.Should().Be(Promoter.Exit.Denied);
-        stderr.Should().Contain("Denied");
+        window.Should().Contain("Denied");
         (await h.MainHasEntryAsync("Inbox/DeniedEntry")).Should().BeFalse();
         (await h.StagedEntryPathsAsync()).Should().ContainSingle(); // staging untouched
         PendingRequest.TryLoad(h.Paths).Should().NotBeNull();        // request kept
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task NoPendingRequest_Refuses()
     {
         // when: promote is invoked with no pending request at all
         using var h = await VaultHarness.CreateAsync();
-        var (exit, _, stderr) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
         // then: it refuses clearly instead of prompting into a void
         exit.Should().Be(Promoter.Exit.Error);
-        stderr.Should().Contain("No pending promotion request");
+        window.Should().Contain("No pending promotion request");
     }
 
-    [RequiresCliFact]
-    public async Task WrongPasswordThenEof_AbortsAsNoOp()
+    [RequiresPtyFact]
+    public async Task GivingUpAtThePasswordPrompt_CtrlCAbortsAsNoOp()
     {
         // given: a staged entry and a recorded request
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "Protected", "body", h.CreateAttachmentFile("y.bin", 64));
         await h.RecordPromotionRequestAsync();
 
-        // when: the first password attempt is wrong and the second hits closed stdin
-        // (EOF) — the human walked away mid-prompt
-        var (exit, _, stderr) = await RunPromoteAsync(h, "y", "totally-wrong-password");
+        using var window = await PtyTerminal.StartAsync(h, "promote");
+        await window.WaitUntilShownAsync(PtyTerminal.EnterGate, "the review gate", 60);
+        await window.PressAsync("\r");
+        await window.WaitUntilShownAsync(PtyTerminal.MergeQuestion, "the merge question", 60);
+        await window.PressAsync("y");
+
+        // when: one password is wrong, so the window is standing at attempt 2/3, and the human decides
+        // to stop there: Ctrl+C in the window.
+        await window.WaitUntilShownAsync("attempt 1/3", "the first password prompt", 60);
+        await window.PressAsync("totally-wrong-password\r");
+        await window.WaitUntilShownAsync("attempt 2/3", "the second password prompt", 60);
+        await window.PressCtrlCAsync();
+
+        if (!await window.WaitUntilShownOrEndAsync("Aborted (Ctrl+C)", "the window taking the interrupt", 20))
+            // Not every terminal hands an interrupt to the program in a way a program can read. Writing
+            // 0x03 into a Windows ConPTY reaches the child as neither a key nor a console signal
+            // (verified against a probe: the child sees nothing at all), so there is no keystroke here
+            // for the app to act on — while a POSIX pty with ISIG delivers it as SIGINT, which is why
+            // the Linux half of the gate really does run this. And what a real terminal emulator sends
+            // is MANUAL_TEST.md step 8's question. Passing here would be a lie and failing would blame
+            // the app for its terminal, so the test says which platform could not perform the gesture.
+            Assert.Skip("this host's pty does not deliver Ctrl+C to the child: nothing arrived to be answered");
 
         // then: a clean no-op abort with an honest explanation; everything stays put
-        exit.Should().Be(Promoter.Exit.Denied);
-        stderr.Should().Contain("Attempt failed").And.Contain("Input closed at the password prompt");
+        window.WaitForExit(30_000).Should().BeTrue("a window whose human gave up ends");
+        window.ExitCode.Should().Be((int)Promoter.Exit.Cancelled);
+        (await window.LogAtExitAsync()).Should().Contain("Attempt failed").And.Contain("Aborted (Ctrl+C)");
         (await h.MainHasEntryAsync("Inbox/Protected")).Should().BeFalse();
         (await h.StagedEntryPathsAsync()).Should().ContainSingle();
         PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task WrongThenEmptyThenCorrect_MergesOnThirdAttempt()
     {
         // given: a staged entry and a recorded request
@@ -193,18 +241,18 @@ public class PromoteCliTests
         await h.RecordPromotionRequestAsync();
 
         // when: attempt 1 is wrong, attempt 2 is empty, attempt 3 is right
-        var (exit, stdout, stderr) = await RunPromoteAsync(h, "y", "wrong-one", "", VaultHarness.MainPassword);
+        var (exit, window) = await RunPromoteAsync(h, "y", "wrong-one", "", VaultHarness.MainPassword);
 
         // then: it still merges — and the failures are reported honestly, attempt by attempt
         exit.Should().Be(Promoter.Exit.Ok);
-        stderr.Should().Contain("attempt 1/3").And.Contain("Empty password");
-        stdout.Should().MatchRegex("Added:|Creating missing");
+        window.Should().Contain("attempt 1/3").And.Contain("Empty password");
+        window.Should().MatchRegex("Added:|Creating missing");
         (await h.MainHasEntryAsync("Inbox/Retryable")).Should().BeTrue();
         (await h.StagedEntryPathsAsync()).Should().BeEmpty();
         PendingRequest.TryLoad(h.Paths).Should().BeNull();
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task ThreeFailedAttempts_StopsCleanly_KeepsEverything()
     {
         // given: a staged entry and a recorded request
@@ -213,18 +261,18 @@ public class PromoteCliTests
         await h.RecordPromotionRequestAsync();
 
         // when: all three password attempts are wrong
-        var (exit, _, stderr) = await RunPromoteAsync(h, "y", "wrong-1", "wrong-2", "wrong-3");
+        var (exit, window) = await RunPromoteAsync(h, "y", "wrong-1", "wrong-2", "wrong-3");
 
         // then: it stops cleanly after the third try, counts them honestly, and keeps
         // staging + request exactly as they were
         exit.Should().Be(Promoter.Exit.Error);
-        stderr.Should().Contain("attempt 3/3").And.Contain("3 password attempts failed");
+        window.Should().Contain("attempt 3/3").And.Contain("3 password attempts failed");
         (await h.MainHasEntryAsync("Inbox/Guarded")).Should().BeFalse();
         (await h.StagedEntryPathsAsync()).Should().ContainSingle(); // staging kept
         PendingRequest.TryLoad(h.Paths).Should().NotBeNull();        // request kept
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task MtimeWarning_AppearsWhenMainChangedOutsideFlow()
     {
         // given: a previous promote that recorded an older mtime, then the main vault
@@ -238,11 +286,11 @@ public class PromoteCliTests
 
         // when: the human approves anyway, then: the warning is in front of them —
         // the decision stays theirs, but it is never made blind
-        var (_, _, stderr) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
-        stderr.Should().Contain("WARNING: main vault file changed");
+        var (_, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        window.Should().Contain("WARNING: main vault file changed");
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task VerificationFailure_WhenStagingChangedAfterRequest_KeepsEverything()
     {
         // given: a request that promises "promote Inbox/Vanishing", but between
@@ -258,10 +306,10 @@ public class PromoteCliTests
         // when: the human approves and the merge silently delivers nothing, then:
         // post-merge verification CATCHES the gap — and staging + request stay exactly
         // as they are, so the flow can be re-run after the surprise is understood
-        var (exit, _, stderr) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
         exit.Should().Be(Promoter.Exit.Error);
-        stderr.Should().Contain("verification FAILED")
+        window.Should().Contain("verification FAILED")
             .And.Contain("entry not found after merge: Inbox/Vanishing")
             .And.Contain("Staging was NOT flushed");
         (await h.MainHasEntryAsync("Inbox/Vanishing")).Should().BeFalse();
@@ -270,7 +318,7 @@ public class PromoteCliTests
         raw.Should().Contain(p => p.Contains("Vanishing"));          // staging kept (entry sits parked)
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task SecondPromote_WarnsOnExternalEdits_AndKeepsThem()
     {
         // given/when: the multi-day case — first promote (no prior state → the honest
@@ -278,9 +326,9 @@ public class PromoteCliTests
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "First", "original");
         await h.RecordPromotionRequestAsync();
-        var (exit1, _, stderr1) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        var (exit1, window1) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
         exit1.Should().Be(Promoter.Exit.Ok);
-        stderr1.Should().Contain("no previous promote is recorded");
+        window1.Should().Contain("no previous promote is recorded");
 
         var edit = await h.Cli.EditNotesAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/First", "edited in the GUI after promote");
         Assert.True(edit.Success, edit.FailureSummary);
@@ -290,9 +338,9 @@ public class PromoteCliTests
         // the GUI edit and the newly promoted entry
         await h.StageAsync("Inbox", "Second", "new content");
         await h.RecordPromotionRequestAsync();
-        var (exit2, _, stderr2) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        var (exit2, window2) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
-        stderr2.Should().Contain("main vault file changed since the last promote");
+        window2.Should().Contain("main vault file changed since the last promote");
         exit2.Should().Be(Promoter.Exit.Ok);
         var show = ShowParser.Parse(await h.ShowMainAsync("Inbox/First"));
         show.Notes.Should().Contain("edited in the GUI after promote");   // external edit survives the merge

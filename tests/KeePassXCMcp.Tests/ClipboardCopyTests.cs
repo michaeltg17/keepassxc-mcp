@@ -11,8 +11,8 @@ namespace KeePassXCMcp.Tests;
 /// copy owns the clear-timer, the clipboard really does go empty, and no copy outlives the
 /// session that started it.
 ///
-/// Permission to copy (INV-G) is granted here by pre-feeding the human's keystrokes; the grant
-/// rules themselves are CopyConsentTests.</summary>
+/// Permission to copy (INV-G) is granted here by typing `y` in the reader window (PtyTerminal);
+/// the grant rules themselves are CopyConsentTests.</summary>
 public class ClipboardCopyTests
 {
     [RequiresClipboardFact]
@@ -55,7 +55,7 @@ public class ClipboardCopyTests
         // then: close it and read the window's own log. It shows what happened to the desktop
         // (so a human can tell whether a paste landed in time) and never prints the value.
         await client.CallToolAsync("vault_reader_close", new Dictionary<string, object?>());
-        await reader.Proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        await reader.WaitForExitAsync(TestContext.Current.CancellationToken);
         (await reader.Window).Should().Contain("clipboard allow").And.Contain("Inbox/LoginEntry")
             .And.Contain("clipboard copy").And.Contain("clipboard clear").And.NotContain(secret);
     }
@@ -95,7 +95,7 @@ public class ClipboardCopyTests
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t != secondValue,
             "the clipboard to go empty on its own", 15);
 
-        await ClipboardHarness.CloseAndKillAsync(h, reader.Proc);
+        await ClipboardHarness.CloseAndKillAsync(h, reader);
     }
 
     [RequiresClipboardFact]
@@ -108,7 +108,7 @@ public class ClipboardCopyTests
         await ClipboardHarness.AddMainEntryAsync(h, "Inbox/CloseWhileLive", secret);
 
         using var reader = ClipboardHarness.StartReader(h, ["a"]);
-        var started = ClipboardHarness.StartedUtc(reader.Proc);
+        var started = reader.StartedUtc;
         await ClipboardHarness.WaitSessionOpenAsync(h);
         Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CloseWhileLive")).Output == "session");
 
@@ -120,23 +120,24 @@ public class ClipboardCopyTests
 
         // when: the human closes the session while that copy is still counting down. Then the session
         // AND everything it started must be finished: not waiting out the 30 s deadline it just
-        // cancelled, and not leaving a copy child behind to do it later. WaitForExitAsync on a process
-        // with redirected output also waits for its output pipes to reach EOF, and a copy child
-        // inherits those handles, so this covers the children as well as the reader.
+        // cancelled, and not leaving a copy child behind to do it later.
         //
-        // That detail is why Windows never showed the defect this came from: the harness waited there,
-        // so an abandoned copy child was invisible until after the next test had begun — and on Linux
-        // keepassxc-cli hands the value to a separate clipping helper and exits, so nothing was held
-        // open and the abandoned timer cleared the desktop inside the NEXT test's assertion window.
+        // Both halves are asserted on their own terms now. A terminal window does not proxy its
+        // children the way redirected output pipes used to (a copy child inherits the terminal handle,
+        // but the window's exit is its own process ending), so the children are waited for explicitly
+        // below rather than inferred from the reader's exit — which is the honest way to state the
+        // claim anyway. That old implicit wait is also why Windows never showed the defect this came
+        // from: an abandoned copy child was invisible until after the next test had begun — and on
+        // Linux keepassxc-cli hands the value to a separate clipping helper and exits, so nothing was
+        // held open and the abandoned timer cleared the desktop inside the NEXT test's assertion window.
         await ClipboardHarness.CloseAsync(h);
         using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
         {
-            try { await reader.Proc.WaitForExitAsync(cts.Token); }
+            try { await reader.WaitForExitAsync(cts.Token); }
             catch (OperationCanceledException)
             {
                 Assert.Fail("15 s after the close the session was still not finished — a copy child it " +
-                        "started is still running (its inherited output handles keep the reader's " +
-                        "pipes open), and it is what will change the desktop later");
+                        "started is still running, and it is what will change the desktop later");
             }
         }
 
@@ -156,7 +157,7 @@ public class ClipboardCopyTests
             .And.Contain("this session is ending").And.NotContain(secret);
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task Copy_MissingEntry_FailsHonestly_AndTheSessionStaysUsable()
     {
         // given: an open reader session (this case needs no clipboard — the path is rejected
@@ -180,7 +181,7 @@ public class ClipboardCopyTests
         Assert.True(still.Ok, still.Error);
         still.Output.Should().Contain("Inbox/CopyTarget");
 
-        await ClipboardHarness.CloseAndKillAsync(h, reader.Proc);
+        await ClipboardHarness.CloseAndKillAsync(h, reader);
     }
 
     [RequiresCliFact]

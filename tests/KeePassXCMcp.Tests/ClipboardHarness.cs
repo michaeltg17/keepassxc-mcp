@@ -5,13 +5,13 @@ using ModelContextProtocol.Protocol;
 
 namespace KeePassXCMcp.Tests;
 
-/// <summary>Shared rig for the clipboard flows (F6 + INV-G): a real reader process with the
-/// master password typed on redirected stdin, real MCP calls, the real OS clipboard.
+/// <summary>Shared rig for the clipboard flows (F6 + INV-G): a real reader window in a real
+/// pseudo-terminal with the master password typed into it, real MCP calls, the real OS clipboard.
 ///
-/// The answers to a copy permission ask (INV-G) are pre-fed on the same stdin, in order — the
-/// test analogue of a human pressing Enter / y / another key in the window when the prompt shows
-/// up. That is why answers are given up front instead of streamed: the reader asks exactly once
-/// per request, in a known order.</summary>
+/// The answers to a copy permission ask (INV-G) are the keys the human presses at those prompts, in
+/// order — typed by <see cref="PtyTerminal"/> when each prompt is actually on the screen, which is
+/// what a person does. That matters beyond realism: the app has one way to answer a prompt
+/// (ApproverConsole reads keystrokes), so this is the only way these flows can be driven at all.</summary>
 internal static class ClipboardHarness
 {
     public static string Text(CallToolResult result) =>
@@ -29,65 +29,123 @@ internal static class ClipboardHarness
         return await McpClient.CreateAsync(transport);
     }
 
-    /// <summary>A real reader window. `answers` are the keys the human would press at copy
-    /// prompts, in order ("y" = that entry once, "a" = that entry for the session, "n" = refuse);
-    /// any other line is not an answer and the prompt keeps waiting, exactly as in a real terminal.
-    /// Pass closeStdin: false to keep stdin open (a no-answer case wants it
-    /// closed: closed input is what "nobody answered" means for a redirected test process).</summary>
-    public static ReaderHandle StartReader(VaultHarness h, IReadOnlyList<string>? answers = null, bool closeStdin = false)
+    /// <summary>A real reader window. <paramref name="answers"/> are the keys the human presses at
+    /// copy prompts, in order ("y" = that entry once, "a" = that entry for the session, "n" = refuse,
+    /// "" = an Enter that is not an answer, any other letter = a key that is not an answer either);
+    /// nothing is typed until the prompt it answers is on the screen, so a stray key cannot be
+    /// swallowed by the password prompt or the Enter gate. No answers = nobody is at the window: the
+    /// question sits there until the reader's own prompt timeout answers it with "nothing granted".
+    ///
+    /// Kept synchronous on purpose: the call only waits for the terminal to come up, and every test
+    /// that owns a window must be able to create and dispose it on one line — a window left running
+    /// holds the built binary and the next build fails confusingly.</summary>
+    public static ReaderHandle StartReader(VaultHarness h, IReadOnlyList<string>? answers = null)
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("reader");
-        psi.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
-        var proc = Process.Start(psi)!;
-        // The window is accumulated line by line rather than ReadToEnd: a clipboard assertion that
-        // fails mid-test needs the reader's words at that moment (keepassxc-cli's late complaint
-        // only ever appears there — the product may not read the clipboard, INV-F), not only after
-        // the process is gone.
-        var tail = new List<string>();
-        string Snapshot() { lock (tail) return string.Join("\n", tail); }
-        proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (tail) tail.Add(e.Data); };
-        proc.BeginErrorReadLine();
-        _ = proc.StandardOutput.ReadToEndAsync();
-        var window = proc.WaitForExitAsync().ContinueWith(_ => Snapshot());
-        proc.StandardInput.WriteLine(VaultHarness.MainPassword);
-        foreach (var a in answers ?? [])
-            proc.StandardInput.WriteLine(a);
-        if (closeStdin) proc.StandardInput.Close();
-        // `Window` is the reader's own log — the human-facing half of every clipboard assertion.
-        return new ReaderHandle { Proc = proc, Window = window, Tail = Snapshot };
+        var window = PtyTerminal.StartReaderAsync(h).GetAwaiter().GetResult();
+        var reader = new ReaderHandle(h, window);
+        reader.AnswerPromptsInBackground(answers ?? []);
+        return reader;
     }
 
-    /// <summary>A test's reader process. Disposable on purpose: a reader left behind by a failing
+    /// <summary>A test's reader window. Disposable on purpose: a reader left behind by a failing
     /// assertion keeps `serverapp\keepassxc-mcp.exe` locked, and the next build then fails with
     /// MSB3021 ("file is locked by keepassxc-mcp") while tests run against a STALE binary — a
     /// confusing failure that looks like a product bug. Tests still close the reader properly when
     /// they want its exit and its log; Dispose is only the safety net.</summary>
     internal sealed class ReaderHandle : IDisposable
     {
-        public required Process Proc { get; init; }
+        private readonly VaultHarness _h;
+        private Exception? _fault;
+        private Task _conversation = Task.CompletedTask;
 
-        /// <summary>The reader window's stderr — what the human would see.</summary>
-        public required Task<string> Window { get; init; }
+        internal ReaderHandle(VaultHarness h, PtyTerminal.Window window)
+        {
+            _h = h;
+            Terminal = window;
+        }
 
-        /// <summary>The same window's text as it stands right now, for an assertion that fails while
-        /// the reader is still running (the exit log arrives too late to explain a stuck copy).</summary>
-        public required Func<string> Tail { get; init; }
+        /// <summary>The terminal window itself: press keys, read what it shows.</summary>
+        public PtyTerminal.Window Terminal { get; }
+
+        /// <summary>The reader window's text once the window has ended — what the human would have
+        /// seen, and the witness every "and the window said so" assertion reads.</summary>
+        public Task<string> Window => Terminal.LogAtExitAsync();
+
+        /// <summary>The same text as it stands right now, for an assertion that fails while the
+        /// reader is still running (the exit log arrives too late to explain a stuck copy).</summary>
+        public string Tail()
+        {
+            ThrowIfFaulted();
+            return Terminal.Text;
+        }
+
+        /// <summary>When this window started, for finding the keepassxc-cli copy children it caused.</summary>
+        public DateTime StartedUtc => Terminal.StartedUtc;
+
+        public int ExitCode => Terminal.ExitCode;
+
+        public async Task WaitForExitAsync(CancellationToken ct)
+        {
+            while (!Terminal.WaitForExit(200))
+            {
+                ct.ThrowIfCancellationRequested();
+                await Task.Delay(200, CancellationToken.None); // the wait itself is not cancelled:
+                                                               // the window must be re-polled, not abandoned.
+            }
+            ThrowIfFaulted();
+        }
+
+        /// <summary>Types the answers at the prompts they belong to, on its own thread — the test
+        /// proceeds with the protocol half while the "human" is at the window.</summary>
+        internal void AnswerPromptsInBackground(IReadOnlyList<string> answers)
+        {
+            _conversation = Task.Run(async () =>
+            {
+                try
+                {
+                    await Terminal.OpenReaderSessionAsync(_h);
+                    var promptsAnswered = PromptsOnScreen(); // the banner and any earlier prompt do not count
+                    foreach (var answer in answers)
+                    {
+                        // Wait for THIS prompt to be drawn before answering it: pressing early would
+                        // land in whatever reads next (the password prompt would type it into the
+                        // password), and the whole point is that a human answers a question they can see.
+                        await Terminal.WaitUntilAsync(_ => PromptsOnScreen() > promptsAnswered,
+                            "the copy-permission prompt", 60);
+                        promptsAnswered = PromptsOnScreen();
+                        await Terminal.PressAsync(PtyTerminal.KeyFor(answer));
+                    }
+                }
+                catch (Exception e)
+                {
+                    _fault = e; // reported at the next checkpoint, so it does not vanish and leave the
+                                // test waiting for an answer that will never come.
+                }
+            });
+        }
+
+        /// <summary>How many times a prompt has been drawn. Each ask draws its key line once, and
+        /// each key that was not an answer re-draws it — which is exactly the contract being
+        /// asserted, and why counting it is the safe way to know a question is open.</summary>
+        private int PromptsOnScreen() => Terminal.Text.Split(PromptMarker).Length - 1;
+
+        private const string PromptMarker = "any other key changes nothing";
+
+        /// <summary>An answer that could not be typed is a broken test, and the honest place to say
+        /// so is the first point where the test would otherwise hang waiting for it.</summary>
+        public void ThrowIfFaulted()
+        {
+            if (_fault is not null)
+                throw new InvalidOperationException("the reader window could not be driven by keystrokes: " +
+                                                   _fault.Message, _fault);
+        }
 
         public void Dispose()
         {
             try
             {
-                if (!Proc.HasExited) Proc.Kill(entireProcessTree: true);
-                Proc.WaitForExit(5_000);
+                Terminal.Kill();
+                Terminal.WaitForExit(5_000);
             }
             catch (Exception)
             {
@@ -95,7 +153,7 @@ internal static class ClipboardHarness
             }
             finally
             {
-                Proc.Dispose();
+                Terminal.Dispose();
             }
         }
     }
@@ -116,8 +174,9 @@ internal static class ClipboardHarness
         Assert.True(add.Success, add.FailureSummary);
     }
 
-    /// <summary>Asks for permission over the exact protocol the tool uses (the prompt's answer is
-    /// already in stdin's buffer). The reader's own prompt timeout must not cut this short.</summary>
+    /// <summary>Asks for permission over the exact protocol the tool uses. The human's answer is
+    /// typed at the prompt by the window's own keystroke driver, so this must not time out before
+    /// the reader's own prompt timeout — that timeout is the product's, not the test's.</summary>
     public static Task<ReaderResult> AskAsync(VaultHarness h, string path, bool reask = false) =>
         ReaderClient.SendAsync(h.Paths, "copy-allow", path,
             ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30),
@@ -158,8 +217,14 @@ internal static class ClipboardHarness
         var shown = string.IsNullOrEmpty(held)
             ? "nothing"
             : "'" + (held.Length > 80 ? held[..80] + "…" : held) + "'";
-        Assert.Fail($"the desktop clipboard never showed {what} within {seconds:0} s — it held " +
-                    $"{shown}.\n{StrayCopyDiagnosis(reader.Proc)}\nthe reader window said:\n{reader.Tail()}");
+        // Tail() is not used here on purpose: this message must survive whatever went wrong,
+        // including a window that could not be driven at all.
+        Assert.Fail($"""
+            the desktop clipboard never showed {what} within {seconds:0} s — it held {shown}.
+            {StrayCopyDiagnosis(reader.StartedUtc)}
+            the reader window said:
+            {reader.Terminal.Text}
+            """);
     }
 
     /// <summary>One line that says whether a live `clip` child explains what the desktop is doing.
@@ -170,11 +235,10 @@ internal static class ClipboardHarness
     /// That is the difference between a copy that failed to land and a copy that was cleared by
     /// something the test did not intend — and the failure message is the only place a CI log can
     /// say it.</summary>
-    private static string StrayCopyDiagnosis(Process reader)
+    private static string StrayCopyDiagnosis(DateTime since)
     {
         var cli = CliProbe.PathOrNull;
         if (cli is null) return "diagnostic   : no keepassxc-cli to look for copy children by.";
-        var since = StartedUtc(reader);
         var alive = CopyChildrenAlive(cli, since);
         try
         {
@@ -193,15 +257,15 @@ internal static class ClipboardHarness
 
     /// <summary>Closes the reader cleanly so no child holds the harness directory, and leaves no
     /// clipboard work running: see <see cref="WaitNoCopyChildrenAsync"/>.</summary>
-    public static async Task CloseAndKillAsync(VaultHarness h, Process proc)
+    public static async Task CloseAndKillAsync(VaultHarness h, ReaderHandle reader)
     {
         // Before anything is killed: what counts as "started by this test".
-        var since = StartedUtc(proc);
+        var since = reader.StartedUtc;
         if (ReaderProtocol.TryGetLiveSession(h.Paths, out _))
             await CloseAsync(h);
-        try { await proc.WaitForExitAsync(TestContext.Current.CancellationToken); }
+        try { await reader.WaitForExitAsync(TestContext.Current.CancellationToken); }
         catch (OperationCanceledException) { }
-        if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+        if (!reader.Terminal.WaitForExit(0)) reader.Terminal.Kill();
         await WaitNoCopyChildrenAsync(h, since);
     }
 
@@ -256,11 +320,5 @@ internal static class ClipboardHarness
             if (left == 0 || DateTime.UtcNow >= deadline) return left;
             await Task.Delay(200, TestContext.Current.CancellationToken);
         }
-    }
-
-    public static DateTime StartedUtc(Process proc)
-    {
-        try { return proc.StartTime.ToUniversalTime(); }
-        catch (Exception) { return DateTime.MinValue; } // already gone: nothing this test started can be alive
     }
 }
