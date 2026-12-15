@@ -22,10 +22,12 @@ inputs:
 runs:
   using: composite
   steps:
+    # The SDK that builds the shipped binaries is the SDK the tests ran on: both read the exact pin in
+    # global.json. The caller must have checked the repo out (it does — this action is used after
+    # checkout), since the pin lives in the repository.
     - uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: |
-          11.0.x
+        global-json-file: ${{ github.workspace }}/global.json
 
     # Self-contained single file so users need no .NET install. NOT trimmed: the
     # ModelContextProtocol SDK relies on reflection (DI + tool discovery).

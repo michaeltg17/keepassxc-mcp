@@ -22,13 +22,20 @@ Read before making changes in this repo.
   the PR (and the beta gate, which waits for every `test*` check) on a check that has proven
   nothing. A queue is not a defect in the product, and no amount of waiting turns it into one.
   macOS coverage itself is not doubted: it is what a *hosted macOS runner* cannot promise.
-- The Linux leg's environment is `docker/Dockerfile.test`: CI builds that image and runs the suite
-  inside it, and `docker/test-linux-docker.ps1` builds the same file against your working tree — one
+- The Linux leg's environment is `ci/Dockerfile.test`: CI builds that image and runs the suite
+  inside it, and `ci/test-linux-docker.ps1` builds the same file against your working tree — one
   definition, two callers, so "green here" and "green in CI" stop being separate claims. It is the
   Linux leg *only*: not local CI, not a new gate, no coverage changed (the gate stays Windows + Linux,
   with the same check-run names). Its whole purpose is that the half only Linux can prove — a POSIX pty
   handing Ctrl+C to the child, xclip under Xvfb — can be run where Windows cannot fake it. Do not move
   the Windows or macOS legs into it: the Windows leg needs a Windows desktop and console.
+- The .NET SDK version is pinned **exactly, in one file**: `global.json` (`sdk.version` +
+  `rollForward: disable`). Workflows install from it (`setup-dotnet: global-json-file`), the Linux image
+  tag is built from it, and the container's entrypoint refuses to run when image and pin disagree. So a
+  version bump is one edit in one commit — do not reintroduce `11.0.x` in a workflow or a bare
+  `sdk:11.0` tag: an untracked `11.0-preview` once left the Linux leg compiling with a compiler no other
+  leg used, and no test could see it. `rollForward: disable` is deliberate: a dev machine missing that
+  SDK should fail loudly, and the fix is installing the pinned SDK or bumping the pin.
 - Merging a PR that bumps `<Version>` in `src/KeePassXCMcp/KeePassXCMcp.csproj`
   publishes the GitHub Release automatically. **Only bump the version when a real
   release is intended** — it changes shipped binaries, not workflow files.

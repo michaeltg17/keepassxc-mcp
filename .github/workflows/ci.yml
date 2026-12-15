@@ -11,7 +11,7 @@ on:
   # Weekly drift check on main even with zero commits: the suite asserts on real keepassxc-cli
   # behaviour, and the environment under it moves — the Windows runner installs whatever KeePassXC
   # choco serves now, and the Linux image re-resolves apt on every run (a runner's image cache starts
-  # empty, so docker/Dockerfile.test is built cold). Re-running weekly is what notices.
+  # empty, so ci/Dockerfile.test is built cold). Re-running weekly is what notices.
   schedule:
     - cron: '23 6 * * 1'   # Mondays 06:23 UTC (off-peak minute)
   workflow_dispatch:
@@ -38,16 +38,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # ONE SDK version for every leg, from one file: global.json (`sdk.version` + `rollForward:
+      # disable`, so a machine without exactly that SDK fails loudly instead of building with whatever
+      # it happens to have). The Linux image tag is built from the same number, and the build-asset
+      # action installs from it too, so tests and shipped binaries compile alike.
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            11.0.x
+          global-json-file: global.json
 
       # Integration tests drive the real keepassxc-cli; the suite self-skips without it.
       # On Windows the runner installs it and the suite runs on the runner — that leg is the one that
       # needs a Windows desktop (the real clipboard) and a Windows console.
-      # On Linux nothing is installed step-by-step any more: the environment IS `docker/Dockerfile.test`,
-      # which `docker/test-linux-docker.ps1` builds and runs locally too. One definition, two callers,
+      # On Linux nothing is installed step-by-step any more: the environment IS `ci/Dockerfile.test`,
+      # which `ci/test-linux-docker.ps1` builds and runs locally too. One definition, two callers,
       # so "green in CI" and "green here" stop being separate claims. It changes no coverage and gates
       # nothing new — it makes the leg that already gates runnable where it cannot be faked.
       - name: Install KeePassXC (Windows)
@@ -69,21 +72,20 @@ jobs:
       # The clipboard tests need a clipboard provider. On Linux that is xclip under a fake X
       # server (xvfb-run), not a desktop; without one keepassxc-cli `clip` exits 1 immediately and
       # the test probe skips honestly instead of pretending the platform is fine.
-      # Measured over several runs: the Linux job is 5m04s–5m39s now vs 4m33s–5m02s with the old
-      # install-steps version — tens of seconds. Treat that as no meaningful change: the same legs vary
-      # by *minutes* run to run (the Windows job measured 3m01s–6m32s across the same window). Inside the step:
-      # image build ~70s (the apt layer is ~64s of it — a GitHub runner's image cache starts EMPTY, so that
-      # build is cold every run), .NET build ~9s, suite ~4m unchanged. The environment is fresh every run
-      # because of that cold build, which is why the weekly drift cron still catches a new KeePassXC (see
-      # the cron comment above); CACHE_BUST is only what bounds the refresh of LOCAL runs, whose layer
-      # cache would otherwise hold one KeePassXC indefinitely. If the minute ever matters, the fix is a
-      # buildx cache (`cache-from: type=gha`), not removing the key.
+      # DOTNET_VERSION comes from global.json — the same file setup-dotnet installed from and the same
+      # file the entrypoint checks the running image against, so every leg compiles with one SDK.
+      # CACHE_BUST is the ISO week and only matters for LOCAL runs: their layer cache would otherwise
+      # hold one KeePassXC forever. CI is fresh regardless — a runner's image cache starts empty, so the
+      # image (apt included) is rebuilt every run, which is what keeps the weekly drift cron honest. If
+      # that ever needs to be faster, the fix is a buildx cache (`cache-from: type=gha`), not a pinned
+      # KeePassXC.
       # `--init` matters: the reader's child-process tests wait on children a bare PID 1 would not reap.
       - name: Test (Linux)
         if: runner.os == 'Linux'
         run: |
-          docker build -f docker/Dockerfile.test -t keepassxc-mcp-test \
-            --build-arg CACHE_BUST="$(date +%G-W%V)" docker/
+          sdk=$(jq -r '.sdk.version' global.json)
+          docker build -f ci/Dockerfile.test -t keepassxc-mcp-test \
+            --build-arg DOTNET_VERSION="$sdk" --build-arg CACHE_BUST="$(date +%G-W%V)" ci/
           docker run --init -v "$PWD:/src:ro" keepassxc-mcp-test
 
       - name: Test (Windows)

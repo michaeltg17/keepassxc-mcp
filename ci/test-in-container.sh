@@ -23,9 +23,19 @@ if [ ! -f "$SRC/KeePassXCMcp.slnx" ]; then
     exit 2
 fi
 
+# The SDK is pinned exactly in global.json, and this image is built from that same number. Say so up
+# front if they disagree: a half-bump (workflows moved, image left behind, or the reverse) means the
+# Linux leg is compiling with a compiler no other leg uses, and no test in the suite can see that.
+PINNED=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/global.json" | head -n 1)
+ACTUAL=$(dotnet --version)
 echo "== environment =="
-echo "sdk:          $(dotnet --version)"
+echo "sdk:          $ACTUAL  (global.json pins: ${PINNED:-none})"
 echo "keepassxc-cli $(keepassxc-cli --version)"
+if [ -n "$PINNED" ] && [ "$ACTUAL" != "$PINNED" ]; then
+    echo "ERROR: this image has SDK $ACTUAL but global.json pins $PINNED." >&2
+    echo "Rebuild with --build-arg DOTNET_VERSION from global.json (both callers do), or bump the image." >&2
+    exit 3
+fi
 echo
 
 mkdir -p "$WORK"

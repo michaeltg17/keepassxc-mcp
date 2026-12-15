@@ -46,10 +46,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Same single SDK pin as every other leg: global.json (see ci.yml).
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            11.0.x
+          global-json-file: global.json
 
       - name: Install KeePassXC (macOS)
         run: brew install keepassxc
