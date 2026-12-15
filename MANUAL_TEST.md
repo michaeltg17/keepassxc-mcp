@@ -154,11 +154,11 @@ never reach the conversation, and the agent must not go looking for it there.
    conpty hosts — may not deliver the interrupt to the app at all; that is the host,
    not the reader. Seen in the 0.3.0 beta drill.) The close summary must state
    `vault writes : 0` and `clipboard copies : N` honestly, and say it never read the clipboard.
-   **Close it while a copy is still counting down** (copy an entry, then close within its 10 s): the
-   window must print `clipboard      : this session is ending — clearing that copy now, instead of
-   leaving a timer running`, the reader must exit within a second or two, and pasting afterwards must
-   give nothing. A copy left standing on your desktop — or being cleared minutes later by a process
-   you can no longer see — is the bug this checks.
+    **Close it while a copy is still counting down** (copy an entry, then close within its 10 s): the
+    window must print `clipboard      : this session is ending — clearing that copy now, instead of
+    leaving a timer running`, the reader must exit within a second or two, and pasting afterwards must
+    give nothing. A copy left standing on your desktop — or being cleared minutes later by a process
+    you can no longer see — is the bug this checks.
 9. End the task the way the tool contract demands: `vault_audit`, and confirm you would
    surface anything flagged. Then `keepassxc-mcp status`: provenance summary consistent
    with the audit (tracked = 4, exposed = 0 after the rotate).

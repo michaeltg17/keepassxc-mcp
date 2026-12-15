@@ -556,7 +556,6 @@ public static class ReaderRunner
         {
             if (_live.Count == 0) return;
             var path = _live[^1].Path; // the newest copy is the one that owns the desktop's value
-            var pending = _live.Count;
             foreach (var e in _live)
             {
                 e.Child.Stop();
@@ -564,11 +563,23 @@ public static class ReaderRunner
             }
             _live.Clear();
             ui.Line("clipboard      : this session is ending — clearing that copy now, instead of leaving a timer running", Tone.Muted);
-            var cleared = await cli.FinishClipboardCopyAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, path, 1);
-            if (!cleared.Success)
-                ui.Line("                  the clear did not run (" +
-                    Redact.Apply(cleared.FailureSummary, [password, .. cfg.KnownSecrets]) +
-                    ") — the value stays on the clipboard until the next copy", Tone.Warning);
+            // Bounded: a wedged keepassxc-cli must not hold the exit open, and an exit that never
+            // happens would leave the vault password in memory far longer than any copy deadline.
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            try
+            {
+                var cleared = await cli.FinishClipboardCopyAsync(
+                    cfg.MainVaultPath, password, cfg.MainKeyfilePath, path, 1, cts.Token);
+                if (!cleared.Success)
+                    ui.Line("                  the clear did not run (" +
+                        Redact.Apply(cleared.FailureSummary, [password, .. cfg.KnownSecrets]) +
+                        ") — the value stays on the clipboard until the next copy", Tone.Warning);
+            }
+            catch (OperationCanceledException)
+            {
+                ui.Line("                  the clear did not finish in time — the value stays on the " +
+                        "clipboard until the next copy", Tone.Warning);
+            }
         }
 
         public void Track(CliChild child, string entryPath, int ttl, ConsoleUi ui)

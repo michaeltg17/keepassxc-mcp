@@ -159,7 +159,36 @@ internal static class ClipboardHarness
             ? "nothing"
             : "'" + (held.Length > 80 ? held[..80] + "…" : held) + "'";
         Assert.Fail($"the desktop clipboard never showed {what} within {seconds:0} s — it held " +
-                    $"{shown}.\nthe reader window said:\n{reader.Tail()}");
+                    $"{shown}.\n{StrayCopyDiagnosis(reader.Proc)}\nthe reader window said:\n{reader.Tail()}");
+    }
+
+    /// <summary>One line that says whether a live `clip` child explains what the desktop is doing.
+    ///
+    /// Worth having because the alternative is reading the product to find this out: a `clip` child
+    /// owns the desktop's value while it lives and clears it as it exits, so "the clipboard went
+    /// empty a few seconds after a successful copy" is almost always one of these processes ending.
+    /// That is the difference between a copy that failed to land and a copy that was cleared by
+    /// something the test did not intend — and the failure message is the only place a CI log can
+    /// say it.</summary>
+    private static string StrayCopyDiagnosis(Process reader)
+    {
+        var cli = CliProbe.PathOrNull;
+        if (cli is null) return "diagnostic   : no keepassxc-cli to look for copy children by.";
+        var since = StartedUtc(reader);
+        var alive = CopyChildrenAlive(cli, since);
+        try
+        {
+            return alive.Length == 0
+                ? "diagnostic   : no keepassxc-cli copy child of this run is alive — the desktop is not " +
+                  "being held or cleared by anything this test started."
+                : $"diagnostic   : {alive.Length} keepassxc-cli copy child(ren) started since this reader " +
+                  "started are still alive — one owns the desktop's value and clears it as it exits; " +
+                  "that is what changed the clipboard.";
+        }
+        finally
+        {
+            foreach (var p in alive) p.Dispose();
+        }
     }
 
     /// <summary>Closes the reader cleanly so no child holds the harness directory, and leaves no
@@ -184,9 +213,16 @@ internal static class ClipboardHarness
     /// session closes (Reader.cs, ClipboardCopies.FinishAtSessionEndAsync); this is the harness half
     /// of that promise, so a regression there costs one honest test failure instead of random ones
     /// elsewhere.</summary>
-    public static Process[] CopyChildrenAlive(VaultHarness h, DateTime since)
+    public static Process[] CopyChildrenAlive(VaultHarness h, DateTime since) =>
+        CopyChildrenAlive(h.Cli.ExePath, since);
+
+    /// <summary>By executable, because that is all a process list can tell us: keepassxc-cli
+    /// processes started at or after <paramref name="since"/>. In these tests the only such process
+    /// is a reader's `clip` child — the harness's own CLI calls happen before the reader starts —
+    /// so a hit means a copy timer is still running somewhere.</summary>
+    public static Process[] CopyChildrenAlive(string cliExePath, DateTime since)
     {
-        var name = Path.GetFileNameWithoutExtension(h.Cli.ExePath);
+        var name = Path.GetFileNameWithoutExtension(cliExePath);
         var found = new List<Process>();
         foreach (var p in Process.GetProcessesByName(name))
         {
