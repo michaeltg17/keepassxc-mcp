@@ -19,10 +19,11 @@
 # KeePassXC version (see CACHE_BUST).
 FROM mcr.microsoft.com/dotnet/sdk:11.0-preview
 
-# CACHE_BUST is the ISO week, passed by both callers. Without it the deps layer would be cached
-# indefinitely and the suite would stop seeing new keepassxc-cli builds — silently defeating the reason
-# the weekly CI cron exists ("runners auto-update KeePassXC", ci.yml). With a week as the key, one
-# week's runs share the layer and the following week re-resolves apt: fresh environment, fast runs.
+# CACHE_BUST is the ISO week, passed by both callers. A LOCAL run's layer cache would otherwise hold
+# one KeePassXC forever, so within a week it reuses the deps layer and the next week re-resolves apt.
+# Note what this is NOT: GitHub-hosted runners start with an empty image cache, so in CI this layer is
+# rebuilt every run regardless — CI is fresh either way (that is also why the weekly drift cron still
+# catches KeePassXC moves), and the key neither speeds CI up nor slows it down.
 ARG CACHE_BUST=0
 RUN set -eu; \
     echo "deps layer cache-bust: $CACHE_BUST"; \

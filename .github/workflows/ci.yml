@@ -10,8 +10,8 @@ on:
   # the tested dev tree. Keep strict on, and PRs only from dev.
   # Weekly drift check on main even with zero commits: the suite asserts on real keepassxc-cli
   # behaviour, and the environment under it moves — the Windows runner installs whatever KeePassXC
-  # choco serves now, the Linux image re-resolves apt when its week-keyed deps layer expires
-  # (CACHE_BUST in docker/Dockerfile.test). Re-running weekly is what notices.
+  # choco serves now, and the Linux image re-resolves apt on every run (a runner's image cache starts
+  # empty, so docker/Dockerfile.test is built cold). Re-running weekly is what notices.
   schedule:
     - cron: '23 6 * * 1'   # Mondays 06:23 UTC (off-peak minute)
   workflow_dispatch:
@@ -69,8 +69,13 @@ jobs:
       # The clipboard tests need a clipboard provider. On Linux that is xclip under a fake X
       # server (xvfb-run), not a desktop; without one keepassxc-cli `clip` exits 1 immediately and
       # the test probe skips honestly instead of pretending the platform is fine.
-      # CACHE_BUST is the ISO week: one week's runs share the apt layer, the next week re-resolves
-      # it — that keeps the automatic keepassxc-cli refresh the weekly drift cron exists to watch.
+      # Measured on this file's first run: image build ~70s (the apt layer is ~64s of it), .NET build
+      # ~9s, suite ~4m07s — job 5m39s where the step-based version was 4m33s–5m02s. GitHub runners
+      # start with an EMPTY image cache, so that build is cold every run: ~1 gate minute is the price of
+      # one definition of the environment, and it is what keeps the environment fresh (apt re-resolved
+      # every run — see the cron comment above). CACHE_BUST instead bounds the refresh of LOCAL runs,
+      # whose layer cache would otherwise hold one KeePassXC indefinitely. If that gate minute ever
+      # matters, the fix is a buildx cache (`cache-from: type=gha`), not removing the key.
       # `--init` matters: the reader's child-process tests wait on children a bare PID 1 would not reap.
       - name: Test (Linux)
         if: runner.os == 'Linux'
