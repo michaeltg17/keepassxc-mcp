@@ -12,15 +12,11 @@ Read before making changes in this repo.
   not add macOS to the `ci.yml` matrix, and never name a job `test…` unless it is
   meant to gate: both the main ruleset and the Beta workflow match `test*` check-runs.
   (If a job that gates is added, add it to the main ruleset's required checks too, or
-  PRs wait for a check that never reports.) A red advisory run reports itself from
-  outside that job — `.github/workflows/macos-report.yml` watches the run's conclusion
-  (`workflow_run`) and files one issue (reused while open) with a card in the board's
-  `Ready` column, unassigned: expect such a card, it is not a blocked release. It runs on
-  ubuntu because a step inside the macOS job could never report a job no runner picked
-  up. Reaching the board needs the `PROJECTS_TOKEN` repository secret (fine-grained PAT,
-  Projects read/write); without it the issue is still opened and the log says the card is
-  left for a human. Drill it any time: run `macos-report.yml` manually (it files the
-  issue, proves the card lands in Ready, then closes and removes both).
+  PRs wait for a check that never reports.) A red advisory run is noticed from the
+  Actions notification e-mail — nothing in CI files an issue or a board card for it,
+  deliberately: what it kept filing was the macOS runner itself being unavailable, which
+  is noise a human then decides about. Do not add an issue/board reporter back unless
+  the owner asks for one.
 - Merging a PR that bumps `<Version>` in `src/KeePassXCMcp/KeePassXCMcp.csproj`
   publishes the GitHub Release automatically. **Only bump the version when a real
   release is intended** — it changes shipped binaries, not workflow files.
