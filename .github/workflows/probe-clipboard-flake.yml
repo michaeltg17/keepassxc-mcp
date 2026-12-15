@@ -1,0 +1,84 @@
+name: Probe the Linux clipboard flake (temporary)
+
+# Throwaway, deleted once it reports. CopyConsentTests.a_AtThePromptAllowsThatEntryForTheWholeSession
+# fails on ubuntu (2 of 2 attempts on this commit, and once on an earlier one) while the same
+# commit's parent passed: 69/70 green, and the reader's own window shows ask → allow → copy all
+# succeeding. The claim being tested: the desktop clipboard is being cleared by an ORPHANED
+# `keepassxc-cli clip` child from the PREVIOUS test. Reader.cs:294-300 returns on "close" without
+# stopping live copy timers (copies.StopLive is only called when a NEW copy starts, line 469), so a
+# child whose TTL has not expired is re-parented to init when the reader exits and clears the shared
+# X selection ~10 s later — which lands inside the next clipboard test's 5 s assertion window.
+#
+# The probe: run that one class on its own, then the whole suite, in the same job. Class-only green
+# + full-suite red means a neighbour class causes it. Nothing here gates anything: no job is named
+# test*, and the workflow is not in the ruleset's required checks.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe-clipboard-flake:
+    name: probe-clipboard-flake
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            11.0.x
+
+      - name: Install KeePassXC (Linux)
+        run: sudo apt-get update && sudo apt-get install -y keepassxc xclip xvfb
+
+      - name: Build
+        run: dotnet build -c Release
+
+      # 1. The failing class alone. Expected: green (nothing before it to leave a stray timer).
+      - name: Only CopyConsentTests
+        id: alone
+        continue-on-error: true
+        run: xvfb-run -a dotnet test -c Release --no-build --filter-class KeePassXCMcp.Tests.CopyConsentTests
+
+      # 2. The two clipboard classes together — names the neighbour, since classes run in name order
+      # (ClipboardCopyTests before CopyConsentTests), and the first test of the second class is the
+      # one that fails. MTP takes several values after one --filter-class.
+      - name: CopyConsentTests with ClipboardCopyTests
+        id: pair
+        continue-on-error: true
+        run: >-
+          xvfb-run -a dotnet test -c Release --no-build
+          --filter-class KeePassXCMcp.Tests.CopyConsentTests KeePassXCMcp.Tests.ClipboardCopyTests
+
+      # 3. Everything, as the control. Expected: red, same single failure.
+      - name: Full suite
+        id: full
+        continue-on-error: true
+        run: xvfb-run -a dotnet test -c Release --no-build
+
+      # The verdict, spelled out instead of leaving it to be read out of two summaries.
+      - name: Verdict
+        run: |
+          set -uo pipefail
+          A='${{ steps.alone.outcome }}'
+          P='${{ steps.pair.outcome }}'
+          B='${{ steps.full.outcome }}'
+          echo "class-only: $A    with-ClipboardCopyTests: $P    full-suite: $B"
+          if [ "$A" = 'success' ] && [ "$P" != 'success' ]; then
+            echo "VERDICT: confirmed — the class passes alone and fails once ClipboardCopyTests runs"
+            echo "VERDICT: before it, so that earlier test leaves something that clears the desktop"
+            echo "VERDICT: clipboard (an orphaned keepassxc-cli clip child, per Reader.cs:294)."
+          elif [ "$A" = 'success' ] && [ "$P" = 'success' ] && [ "$B" != 'success' ]; then
+            echo "VERDICT: cross-test interference, but not from ClipboardCopyTests — another class"
+            echo "VERDICT: leaves the stray timer. Look at whatever runs before CopyConsentTests."
+          elif [ "$A" != 'success' ]; then
+            echo "VERDICT: NOT cross-test interference — the class fails on its own too."
+          else
+            echo "VERDICT: did not reproduce this time (everything passed) — timing-dependent."
+          fi
