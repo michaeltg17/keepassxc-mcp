@@ -14,10 +14,11 @@
 #   docker build -f docker/Dockerfile.test -t keepassxc-mcp-test:local docker/
 #   docker run --init -v "$PWD:/src:ro" keepassxc-mcp-test:local
 
-# Same SDK channel CI resolves with `setup-dotnet: 11.0.x`. The image is Ubuntu-based, so `apt` below
-# serves the same archive a GitHub ubuntu runner serves — the point is parity with CI, not a pinned
-# KeePassXC version (see CACHE_BUST).
-FROM mcr.microsoft.com/dotnet/sdk:11.0-preview
+# The GA 11.0 SDK image — the same release `setup-dotnet: 11.0.x` installs on the Windows leg and what
+# `dotnet --list-sdks` shows on a current dev machine (11.0.101). This was `11.0-preview` while .NET 11
+# was in preview; leaving it there after release would have the Linux leg compiling with a different
+# compiler than the other two legs, which is a difference nobody intends and nothing asserts.
+FROM mcr.microsoft.com/dotnet/sdk:11.0
 
 # CACHE_BUST is the ISO week, passed by both callers. A LOCAL run's layer cache would otherwise hold
 # one KeePassXC forever, so within a week it reuses the deps layer and the next week re-resolves apt.

@@ -69,14 +69,15 @@ jobs:
       # The clipboard tests need a clipboard provider. On Linux that is xclip under a fake X
       # server (xvfb-run), not a desktop; without one keepassxc-cli `clip` exits 1 immediately and
       # the test probe skips honestly instead of pretending the platform is fine.
-      # Measured over two runs of this file: job 5m04s–5m39s vs the step-based 4m33s–5m02s, i.e. at
-      # most about a minute and within the old band. Inside: image build ~70s (the apt layer is ~64s of
-      # it — a GitHub runner's image cache starts EMPTY, so that build is cold every run), .NET build ~9s,
-      # suite ~4m unchanged. One gate minute at worst is the price of one definition of the environment,
-      # and that same cold build is what keeps the environment fresh (apt re-resolved every run — see the
-      # cron comment above). CACHE_BUST instead bounds the refresh of LOCAL runs, whose layer cache would
-      # otherwise hold one KeePassXC indefinitely. If that minute ever matters, the fix is a buildx cache
-      # (`cache-from: type=gha`), not removing the key.
+      # Measured over several runs: the Linux job is 5m04s–5m39s now vs 4m33s–5m02s with the old
+      # install-steps version — tens of seconds. Treat that as no meaningful change: the same legs vary
+      # by *minutes* run to run (the Windows job measured 3m01s–6m32s across the same window). Inside the step:
+      # image build ~70s (the apt layer is ~64s of it — a GitHub runner's image cache starts EMPTY, so that
+      # build is cold every run), .NET build ~9s, suite ~4m unchanged. The environment is fresh every run
+      # because of that cold build, which is why the weekly drift cron still catches a new KeePassXC (see
+      # the cron comment above); CACHE_BUST is only what bounds the refresh of LOCAL runs, whose layer
+      # cache would otherwise hold one KeePassXC indefinitely. If the minute ever matters, the fix is a
+      # buildx cache (`cache-from: type=gha`), not removing the key.
       # `--init` matters: the reader's child-process tests wait on children a bare PID 1 would not reap.
       - name: Test (Linux)
         if: runner.os == 'Linux'
