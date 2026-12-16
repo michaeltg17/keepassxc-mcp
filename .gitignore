@@ -433,3 +433,7 @@ config.json
 *.key
 pending-request.json
 state.json
+
+# keepassxc-mcp: the MCP client wiring is per-machine (server path, other servers, LAN
+# addresses). The block every client needs is in the wiki: Setup-and-Use, "Registering with MCP clients".
+opencode.json
