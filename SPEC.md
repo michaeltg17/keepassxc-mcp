@@ -1,15 +1,16 @@
 # SPEC.md — secret flows and tool contract
 
-Status: **0.3.0 flows are implemented; F6 (clipboard copy) is implemented in 0.5.0.** F5, F7,
-F8, F9 and F11 remain deferred. This file is the complete
+Status: **every flow listed here is implemented** — the 0.3.0 flows, plus F6 clipboard copy in
+0.5.0. Flows that were considered and are deliberately not built are listed once, in
+**section C**, with the reason for each. This file is the complete
 inventory of flows and tools the program handles. The threat model (who may touch what,
 and why) lives in [SECURITY.md](SECURITY.md); the invariants named INV-x below are
 amendments to that file's list. The reader session (main-vault reads) is reflected in
 SECURITY.md as part of the implementation, not silently.
 
-The design copies 1Password's agent story — references in, values never out, substitution
-at process/file boundaries — adapted to KeePassXC via keepassxc-cli, and keeping this
-repo's differentiator: the staging → human-promote gate for all vault writes.
+The design copies 1Password's agent story — references in, values never out — adapted to
+KeePassXC via keepassxc-cli, while keeping this repo's differentiator: the staging →
+human-promote gate for all vault writes.
 
 ## P. Principles
 
@@ -22,17 +23,21 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   last word on every listed entry.
 - **P2 — Labels only.** Tool inputs and outputs are entry paths (`Services/webhook`),
   fingerprints (first hash chars), provenance tags and yes/no answers — never secret
-  values, except where a flow explicitly allows it (F2.2, F3, F5).
-- **P3 — Values move through channels the model composes but never reads:** the MCP
-  writing a file, spawning a child with injected env, or a shell pipe into a CLI ingest
-  command (`gh api … | keepassxc-mcp stage --label x`).
+  values. The one exception is the direct ingest of a value the agent already holds
+  (F2.3/F3); pipe and file ingest (F2.1, F2.2) deliberately carry no value into context.
+- **P3 — Values move through channels the model composes but never reads:** a shell pipe into
+  a CLI ingest command (`gh api … | keepassxc-mcp stage --label x`), or a one-line file the
+  server reads (F2.2). In the other direction there is exactly one channel, the desktop
+  clipboard (F6), and the agent may not read it back (INV-F).
 - **P4 — Exposure is recorded, not denied.** A secret that passed through model context
   is tagged `seen-by-model` (see E3); the response is rotation advice, never amnesia.
 
 ## INV. Invariants (amendments to SECURITY.md)
 
-- **INV-A** A vault secret value enters model context only via a flow that marks it as
-  such (F2.2, F3, F5). All other flows are label-only by construction.
+- **INV-A** A value that is already in the vault **never** enters model context: no read flow
+  returns one (F4 is label-only by construction, and the reveal escape hatch is cut — see section C
+  below). What can enter context are values that were never in the vault — a key a service
+  showed the agent — and those arrive through F2.3/F3, which tag them `seen-by-model`.
 - **INV-B** The master password remains human-typed-only (SECURITY.md inv. 1 unchanged):
   typed once per reader session (E1), in a terminal the MCP server can never read.
 - **INV-C** All main-vault **writes** still go staging → human promote (SECURITY.md
@@ -46,9 +51,11 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
 - **INV-F (new in 0.5.0)** The clipboard is **write-only**. No flow in this program reads the
   clipboard, and the agent must not read it after a copy — not with a vault tool, not with a
   shell command, not at the user's request. Its only permitted use is to place a value where a
-  human hand or a paste keystroke can pick it up. If a flow genuinely needs a value *in model
-  context*, that is F5 `vault_get(reveal:)` — which records it as `seen-by-model` and surfaces
-  it in `vault_audit`. The reason this is a ban and not a preference: a clipboard read would
+  human hand or a paste keystroke can pick it up. There is no flow that puts a vault value *in
+  model context*, and none is planned: the clipboard is the only output a password has (the
+  reveal escape hatch is cut — see section C). If a task genuinely needs the value itself rather
+  than a paste, the agent says so and asks the human, who can read it in KeePassXC.
+  The reason this is a ban and not a preference: a clipboard read would
   leak a value into model context with **no provenance record and no rotation prompt**, which is
   exactly the guarantee E3 exists to keep.
 - **INV-G (new in 0.5.0)** A clipboard copy needs the human's permission **for that entry, in
@@ -98,10 +105,6 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
 - **F4 Look up / describe (default)** — `vault_search(term)`, `vault_get(path)` return
   paths, titles, usernames, URLs, groups, fingerprint, provenance — **never** the
   password/OTP fields.
-- **F5 Reveal value (escape hatch)** — `vault_get(path, reveal: "password")`, logged to
-  the reader window; any gate or confirmation around it is decided when it is built —
-  no config keys are added before they are needed. Any revealed value becomes
-  `seen-by-model`. *(Deferred past 0.3.0.)*
 - **F6 Copy to clipboard** ✅ *(implemented in 0.5.0)* — `vault_copy_allow(entryPath)` then
   `vault_copy(entryPath)`: the reader
   process runs `keepassxc-cli clip`, which puts the entry's **password** on the desktop clipboard
@@ -150,15 +153,32 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
     (seen in the 0.5.0-beta.1 drill). `reader` mode now refuses to open while a live session
     exists.
 
-## C. Flows that USE a value without the model seeing it
+## C. Cut — considered, and not built
 
-- **F7 Inject-exec** (`op run` analog) — `vault_exec(cmd, env:{VAR: entryPath})`: spawn
-  the child with real values injected; output masked per INV-E. *(Deferred.)*
-- **F8 File substitution** (1Password Environments/.env analog) — `vault_apply_file(target,
-  bindings)`: the MCP writes real values into `.env`/config files with a comment naming
-  the entry label. Diff-first, never silently overwriting a hand-edited file. *(Deferred.)*
-- **F9 Verify** — `vault_check_file(target)`, `vault_fingerprint(path)`: hash comparisons,
-  yes/no answers, never values. *(Deferred.)*
+Not a roadmap: these are closed. Their old numbers (F5, F7, F8, F9, F11) are **not reused**, so
+older commits, release notes and wiki pages that cite them still resolve here. The reason is one
+sentence: every one of them would need this program to *hold* a vault value first, and that is
+exactly the property F6 and INV-A keep — and no task that actually happened needed them, because
+the clipboard covered every case where a password had to reach an app.
+
+- **Reveal a vault value into model context** (was F5, `vault_get(path, reveal:)`) — cut. With
+  F6 there is no task that needs a password *read*; "I need the value itself" means either
+  "paste it" or "ask the human". It also contradicted the published scope, which already lists
+  reading main-vault secrets from the agent as out of scope (wiki: Out of scope).
+- **Inject-exec** (was F7, the `op run` analog: spawn a child with vault values in its env) —
+  cut. The CLI cases it was meant for are served from the other side — `keepassxc-mcp stage`
+  with stdin or `--file`, plus the agent's own shell — and a login that hashes the password
+  (a router's `md5(pass + ":" + sid)`) is answered with a paste or by asking the human, not
+  with a tool that holds the value.
+- **File substitution** (was F8, the `.env`/Environments analog) — cut: writing real values
+  into a config file is a channel nobody reviews afterwards, and nothing here needed it.
+- **Verify / fingerprint comparison** (was F9, `vault_check_file`, `vault_fingerprint`) — cut:
+  the comparisons that are used (staged writes, rotate, audit) already exist in `SecretOps` and
+  `vault_get`; a file-vs-vault check had no use case to justify it.
+- **Delete / revoke in the main vault** (was F11, a tombstone staged for the promote diff) —
+  cut: deleting an entry stays a human action in the KeePassXC GUI. F12a already covers the
+  case that actually came up (discarding a staged entry before promote), and `rm` + merge's
+  recycle-bin behaviour is the one write path this repo cannot verify end-to-end.
 
 ## D. Lifecycle flows
 
@@ -166,11 +186,6 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   `keepassxc-cli edit -g …` (staging's key is config-derived, so no main-vault password is
   involved; the rotated copy goes through the human promote). Provenance updated; old
   fingerprint recorded as retired. Drives the E3 audit list to zero.
-- **F11 Delete / revoke** — `vault_mark_delete(path)` stages a tombstone (path + UUID)
-  shown in the promote diff; after human confirmation the Promoter runs
-  `keepassxc-cli rm` on main **directly** — merge is not relied on for deletion
-  (verified: `rm` recycles; merge resolves recycles inconsistently). Recycle-bin
-  semantics keep deletes restorable. *(Deferred.)*
 - **F12 Promote** — existing staging → main gate, unchanged. One hardening added in
   0.4.0 (field anomaly: merge had carried the staging Recycle Bin — group + its removed
   copies — into the main vault): promote copies the staging file to a throwaway
@@ -191,7 +206,8 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
   paths use that as the recovery primitive. `confirm` must equal `entryPath` exactly.
   Post-removal verification: rm exit 0 AND gone from the active listing. Sidecars on
   success: the promotion-manifest record is dropped and the provenance record removed.
-  Never touches the main vault (that is F11, still deferred).
+  Never touches the main vault: this program never deletes from the main vault — a main-vault
+  delete is a human action in the KeePassXC GUI (see Cut).
 - **F12b Write-after-remove (verify-live)** — every staging write (`vault_stage_entry`,
   `vault_stage_value` / `stage --file`, `vault_generate`, `vault_rotate`) ends by
   verifying the entry appears in the LIVE listing — the same oracle F12a uses — and
@@ -207,7 +223,7 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
 - **E1 Reader session** — `vault_reader_open` pops a terminal window (same identity-banner
   pattern as the approver): the human presses Enter, verifies the binary, and types the
   master password once (3 attempts, masked). A separate **reader process** holds it in
-  memory and services main-vault reads (F4; later F5–F11) over a file protocol — never a
+  memory and services main-vault reads (F4 only) over a file protocol — never a
   pipe this server owns, so the password has no channel to travel on. Agent-openable
   unconditionally: no config gate (there are no existing users to protect from the new
   capability). The session ends on `vault_reader_close`, after a fixed idle timeout
@@ -247,8 +263,8 @@ repo's differentiator: the staging → human-promote gate for all vault writes.
 
 Config changes in 0.3.0: **none.** No new keys, no compat flags — there are no existing
 users to protect, so config stays minimal. The reader window is agent-openable
-unconditionally, the idle timeout is fixed (10 min); any gate a future flow needs (F5)
-arrives with that flow, not before it.
+unconditionally, the idle timeout is fixed (10 min); no config key is added for a flow that
+does not exist.
 
 Config changes in 0.5.0: **none** — same rule. `vault_copy` has no parameters beyond the entry
 path, and `vault_copy_allow` only the path plus `again` (re-ask on purpose); the clipboard TTL is
@@ -276,7 +292,8 @@ the reader process, not config — no key, no file, nothing that outlives the wi
 - `edit` supports only title/username/url/notes/password — **no kdbx custom attributes**,
   hence provenance lives in the sidecar (INV-D).
 - `rm` = recycle-bin move, and merge propagates recycle moves dependably enough to never
-  rely on it (duplicate Recycle Bin groups observed) → F11 design above.
+  rely on it (duplicate Recycle Bin groups observed) → the main-vault delete stays a human
+  action in the GUI, which is why that flow was cut rather than built on this behaviour.
 - Random generation stays in the official binary — this repo still holds no crypto or
   password-generation code of its own.
 
@@ -285,15 +302,17 @@ the reader process, not config — no key, no file, nothing that outlives the wi
 | 1Password | here |
 |---|---|
 | `op://vault/item/field` references | entry paths as labels |
-| MCP never returns secret values | F4 default; F5 gated + logged (future) |
-| Environments / mounted `.env` | F8 |
-| `op run` injection | F7 |
+| MCP never returns secret values | F4 default; the desktop clipboard is the only output (F6) |
+| Environments / mounted `.env` | not copied (see Cut) |
+| `op run` injection | not copied (see Cut) |
 | desktop-app auth prompt instead of password-in-protocol | E1 reader window |
 | output masking (`<concealed …>`) | E2 / `Redact` extension |
 | agent can add secrets | F1/F2/F3 → staging |
 
 Not copied: 1Password has no pre-write review gate. The staging → promote human gate
-stays and is this project's core.
+stays and is this project's core. Neither of its value-substitution features is copied
+either — no `.env` substitution, no injected-exec: both would need this program to hold a
+vault value, and the clipboard has covered every case where one had to reach an app.
 
 ## Release plan
 
@@ -301,7 +320,10 @@ stays and is this project's core.
   F2/F3 ingest (piped stdin + `vault_stage_value`); E3 provenance + `vault_audit` + the
   end-of-task duty; F10 rotate; no new config keys. Docs: SECURITY.md invariants amended,
   reader/audit drills added to MANUAL_TEST.md (wiki update published separately).
-- **0.4.x** — F7 exec, F8 file substitution, F9 verify, F5 reveal, F11 delete.
+- **0.4.x** — implemented: F12a staging delete (discard a staged entry before promote);
+  F12b verify-live writes (the field anomaly: a write the live listing cannot see is an error).
+  The flows this line used to promise as plans (exec, file substitution, verify, reveal,
+  main-vault delete) were never built and are now listed under Cut.
 - **0.5.0** — ✅ F6 clipboard copy: `vault_copy_allow` + `vault_copy` (reader-side
   `keepassxc-cli clip`, detached timer, newest-copy-wins), INV-F (the clipboard is write-only — no
   read verb exists in this server, and the tool says so) and INV-G (no copy without the human's

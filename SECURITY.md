@@ -52,9 +52,10 @@ from that.
     returns title/username/URL/UUID/notes/attachment names. The password field is never
     printable through this path: keepassxc-cli `show` masks it as `PROTECTED`, and no
     read tool asks for it — see "Field visibility" below for the full contract. A vault
-    secret value enters model context only through a flow
-    that marks it as such (`vault_stage_value value:` tags `seen-by-model`; F5-style
-    reveal is not built yet). Generation (`vault_generate`, `keepassxc-mcp generate`),
+    secret value never enters model context at all: the only way a value gets there is an
+    ingest you chose (`vault_stage_value value:` tags it `seen-by-model`) — a value the agent
+    already had, never one read back out of the vault. There is no reveal verb and none is
+    planned (SPEC.md section C). Generation (`vault_generate`, `keepassxc-mcp generate`),
     piped ingest (`keepassxc-mcp stage`) and file ingest (`vault_stage_value valueFile:`,
     `keepassxc-mcp stage --file`) put values into staging without ever printing them.
 11. **Exposure tracking holds no secrets.** `provenance.json` records paths/UUIDs, origin
@@ -72,8 +73,10 @@ from that.
     put a value in model context with no provenance record and no rotation prompt, and this
     project's guarantee is that exposure is *recorded* (invariant 11). There is deliberately no
     clipboard-read tool, and the tool-list test in `McpSecretToolsTests` fails if one ever
-    appears. If a value genuinely has to enter model context, that is F5 `vault_get(reveal:)`
-    (not built yet), which tags it `seen-by-model`; the clipboard is never a shortcut for it.
+    appears. Nor is there a flow that hands a vault value to the model some other way: there is no
+    reveal verb, and none is planned (SPEC.md section C). The clipboard is the only output a
+    password has. If a task genuinely needs the value itself rather than a paste, the agent says so
+    and asks you — reading it out in the KeePassXC GUI is your action, not the agent's.
     The value clears itself after a fixed short TTL (10 s today), and the reader window logs every
     copy and every expiry so a human can see whether the paste landed in time. Closing the session
     ends a copy that is still counting down: the reader stops the timer and clears the value before
