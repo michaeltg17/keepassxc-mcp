@@ -83,6 +83,21 @@ static async Task<int> RunMcpAsync()
     }
 }
 
+/// <summary>The two human-facing modes have exactly one way to answer: a keystroke in a real
+/// terminal (ApproverConsole). A piped stdin is refused here, up front, instead of silently
+/// switching to a line reader — a script must not be able to type the master password or grant a
+/// copy on a human's behalf. The window-launching verbs (promote-window / reader-window) and
+/// vault_reader_open start this in a real console window, which is the supported way.</summary>
+static bool HumanAtATerminal(string verb)
+{
+    if (!Console.IsInputRedirected) return true;
+    var ui = ConsoleUi.ForStderr();
+    ui.Line($"`keepassxc-mcp {verb}` needs a real terminal: the manifest and the master password are " +
+            "answered by keystrokes in that window, never piped in.", Tone.Error);
+    ui.Line($"Run it from a terminal window, or open one with `keepassxc-mcp {verb}-window`.", Tone.Faint);
+    return false;
+}
+
 static async Task<int> RunPromoteAsync()
 {
     VaultConfig cfg;
@@ -96,6 +111,8 @@ static async Task<int> RunPromoteAsync()
         ConsoleUi.ConfigError(ex.Message);
         return 2;
     }
+
+    if (!HumanAtATerminal("promote")) return 2;
 
     Console.CancelKeyPress += (_, e) =>
     {
@@ -138,6 +155,8 @@ static async Task<int> RunReaderAsync(string[] args)
         ConsoleUi.ConfigError(ex.Message);
         return 2;
     }
+
+    if (!HumanAtATerminal("reader")) return 2;
 
     var serverPid = 0;
     if (Flag(args, "--server") is { } s)
@@ -400,7 +419,7 @@ static int RunStatus()
             pending is null ? Tone.Muted : Tone.Accent);
 
         if (ReaderProtocol.TryGetLiveSession(paths, out var reader))
-            ui.Kv("reader session", $"OPEN (pid {reader.Pid} since {reader.OpenedAtUtc:O}, idle {reader.IdleMinutes} min) — reads only", 16, Tone.Success);
+            ui.Kv("reader session", $"OPEN (pid {reader.Pid} since {reader.OpenedAtUtc:O}, idle {reader.IdleMinutes} min) — reads only; a clipboard copy needs your OK for that entry", 16, Tone.Success);
         else
             ui.Kv("reader session", "none (start with `keepassxc-mcp reader` — a main-vault READ session)", 16, Tone.Muted);
     }
@@ -441,15 +460,21 @@ static void PrintUsage(ConsoleUi ui)
                                        vault_list_staged, vault_promote, vault_open_approver,
                                        vault_reader_open/close, vault_search, vault_get,
                                        vault_generate, vault_stage_value, vault_rotate,
-                                       vault_audit, vault_audit_dismiss (see SPEC.md for the flows).
-                                       NEVER touches the main vault password.
+                                       vault_copy_allow + vault_copy (put one entry's password on
+                                       the user's clipboard for a paste — only an entry the human
+                                       allowed, one entry at a time), vault_audit,
+                                       vault_audit_dismiss (see SPEC.md for the flows). NEVER
+                                       touches the main vault password; the clipboard is
+                                       WRITE-ONLY — no tool reads it back.
           keepassxc-mcp promote        HUMAN approver: review the staged request + live merge dry-run,
                                        confirm, type the master password. Run this in a real terminal.
           keepassxc-mcp promote-window opens `promote` in a new visible terminal window (the launcher
                                        passes no data; a human still types y + the password there).
           keepassxc-mcp reader         HUMAN read session: type the master password ONCE; serves
                                        main-vault reads (paths + metadata, never values) until
-                                       close/idle. Writes never happen here.
+                                       close/idle. Writes never happen here. Also places one
+                                       entry's password on YOUR clipboard for ~10 s (vault_copy);
+                                       this program never reads the clipboard back.
           keepassxc-mcp reader-window  opens `reader` in a new visible terminal window.
           keepassxc-mcp generate       generate a NEW secret inside keepassxc-cli and stage it
                                        (--label <path> [--length N]; the value is never printed).

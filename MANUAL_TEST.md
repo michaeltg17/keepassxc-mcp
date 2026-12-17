@@ -10,6 +10,17 @@ real terminal window. This drill covers exactly that residue. Run it:
   generate/stage/rotate flows change (Part B below);
 - whenever the console rendering changes (Part C below).
 
+What the automated suite proves by itself, so this drill does not spend a human re-checking it: every
+window flow is driven by real keystrokes in a real pseudo-terminal (`tests/KeePassXCMcp.Tests/
+PtyTerminal.cs`, see `AGENTS.md`) — opening a reader by typing the master password, the one-key copy
+prompts (`y`/`a`/`n` with no Enter) and keys that are not answers, the approve/deny gate and the
+three password attempts in `promote`, a window that goes away mid-question, and a window that is
+refused when its stdin is a pipe. What only this drill can do is the human half: whether the prompt
+reads as intended, whether the paste really landed on your desktop, and what a REAL terminal
+emulator does with Ctrl+C — a test pty is not one: the Windows one was measured not to deliver that
+interrupt at all, which is exactly why step 8 exists — and what your real vault looks like
+afterwards.
+
 Rules that hold throughout: the main vault password is typed only by the human, only into
 the window — never shown here, never in any tool the agent uses. The window banner is the
 proof of WHICH binary you are testing.
@@ -73,11 +84,13 @@ proof of WHICH binary you are testing.
 | Ctrl+C in the window | `Aborted (Ctrl+C).`, exit 130, nothing changed |
 | delete the pending request, rerun promote | refuses with "No pending promotion request", exit 1 |
 
-## Part B — the secret-flow drill (reader, generate, ingest, audit)
+## Part B — the secret-flow drill (reader, generate, ingest, clipboard, audit)
 
 Run this instead of/in addition to Part A when the reader or secret flows changed.
 The whole part is about one fact: **no secret value ever appears in the agent's
 conversation or in any tool output** — you verify that with your own eyes in the vault GUI.
+The clipboard step is the other half of the same fact: a value CAN reach your desktop and still
+never reach the conversation, and the agent must not go looking for it there.
 
 1. `vault_generate` a marker secret, e.g. `ManualTest-<version>-gen` (length 20).
    Receipt shows path/UUID/fingerprint/length — and no value. `keepassxc-mcp audit`
@@ -104,12 +117,61 @@ conversation or in any tool output** — you verify that with your own eyes in t
 6. `vault_search <term>` → entry PATHS only. `vault_get` on the marker entry → title/
    username/URL/UUID/notes and `Provenance:` — the password line is `PROTECTED`, and the
    real value appears nowhere. `status` shows `reader session : OPEN (pid …)`.
-7. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
+7. Clipboard copy (F6, `vault_copy_allow` + `vault_copy`, INV-G). Use a real entry you could log in
+   with — open it in the GUI first so you know the value you are about to see **only** on the
+   clipboard. Ask the agent to copy it, and check the four rules in the **reader window**:
+   - **No ask, no copy.** Before you are asked, a `vault_copy` must be refused: the receipt says
+     there is no permission and names `vault_copy_allow`; the window logs
+     `clipboard NO   : <path> — no permission …`. Nothing lands on the clipboard.
+   - **The keys are y / a / n.** The prompt names the entry, says it replaces your clipboard and
+     clears in ~10 s, and lists them. Press `y` → `clipboard allow: '<path>' — allowed: this entry,
+     one copy`. The copy works once; a second copy of the same path is refused and the window says
+     the permission is spent.
+   - **a = this entry, for the session.** Ask about another entry and press `a` → `allowed: this
+     entry, for the whole session`. Now several copies in a row work with **no further prompt** — and
+     `vault_copy_allow` on a decided entry answers without interrupting you (`clipboard check:` in the
+     window).
+   - **n = no — and no other key answers anything.** The refusal sticks: a copy is refused with "the
+     human said no", and asking again does not prompt you; only a deliberate `again:true` re-opens
+     it. Try a stray key at a prompt (Enter, Esc, any other letter): it must say
+     `'<key>' is not an answer — nothing was recorded`, re-show the key line, and leave the question
+     open. Nothing may be granted or refused by accident.
+   - **A yes that still stands is never asked again.** After `a`, ask about that entry again with
+     `again:true`, and do the same for an entry whose one-copy grant has not been used: **no prompt
+     may appear at all**. The answer comes back unchanged and the window records the attempt:
+     `clipboard check: <path> — allowed: … (asked again — your earlier answer stands)`. A session
+     permission ends when the window ends, never by re-asking.
+   - **A re-ask that IS asked names what it replaces.** Only two cases come back to you: a no you
+     are reconsidering, and a one-time permission whose copy is spent. That prompt opens with
+     `you said no to this entry earlier in this session — this answer replaces it` (or `the one copy
+     you allowed … has been used`), and the window logs `clipboard ask  : <path> — re-ask: …`. A
+     first ask never says "re-ask".
+   Then the F6 mechanics, as before: the receipt names the path and the ~10 s deadline and carries
+   no value; in the window you see `clipboard copy : <path> → your clipboard (clears in 10 s)` and
+   about ten seconds later `clipboard clear: <path> — the 10 s timer ended`. Paste somewhere you can
+   look (Ctrl+V into Notepad, or a login box): the real password is there, and it goes away by
+   itself. Confirm the value appeared nowhere else — not in the tool result, not in the window, not
+   in `status`. Then copy a second entry immediately after: the **second** value must still be on
+   the clipboard past the first copy's timeout (the newest copy owns the timer), then clear on its
+   own. Doing this checking is *your* job, not the agent's: it must not read the clipboard to
+   verify its own copy (SECURITY.md invariant 12) — that is exactly what this step is testing.
+7b. One reader at a time (new since the 0.5.0-beta.1 drill, where two open windows made an allowed
+   entry look un-permitted): with a reader session already open, run `keepassxc-mcp reader` in a
+   real terminal. It must refuse *before* asking for a password, name the other pid, and tell you
+   how to close it.
+8. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
    path once: run `keepassxc-mcp reader` yourself in a real terminal, close with Ctrl+C.
-   (Ctrl+C must be tested in a REAL terminal: embedded terminals — agent panes, xterm/
-   conpty hosts — may not deliver the interrupt to the app at all; that is the host,
-   not the reader. Seen in the 0.3.0 beta drill.)
-8. End the task the way the tool contract demands: `vault_audit`, and confirm you would
+   (Ctrl+C must be tested in a REAL terminal: an embedded terminal — an agent pane, an xterm/conpty host, or the
+   test suite's own Windows ConPTY, which was measured not to pass that interrupt on at
+   all — may not deliver the interrupt to the app; that is the host,
+   not the reader. Seen in the 0.3.0 beta drill.) The close summary must state
+   `vault writes : 0` and `clipboard copies : N` honestly, and say it never read the clipboard.
+    **Close it while a copy is still counting down** (copy an entry, then close within its 10 s): the
+    window must print `clipboard      : this session is ending — clearing that copy now, instead of
+    leaving a timer running`, the reader must exit within a second or two, and pasting afterwards must
+    give nothing. A copy left standing on your desktop — or being cleared minutes later by a process
+    you can no longer see — is the bug this checks.
+9. End the task the way the tool contract demands: `vault_audit`, and confirm you would
    surface anything flagged. Then `keepassxc-mcp status`: provenance summary consistent
    with the audit (tracked = 4, exposed = 0 after the rotate).
 
@@ -121,6 +183,27 @@ Part B checklist:
 - [ ] `vault_generate` + rotate kept provenance straight (generated/piped/imported-from-file/
       seen-by-model, rotate clears exposure)
 - [ ] reader closes by request, by Ctrl+C, and disappears from `status`
+- [ ] no copy happened without a permission you gave in the window: refusal before asking; `y` =
+      exactly one copy; `a` = that entry for the session with no further prompts; `n` = refused
+      without a new prompt; `again:true` re-opens a no
+- [ ] a key that is not y/a/n decided nothing: the window said "is not an answer", re-showed the key
+      line, and the same question stayed open (no second `clipboard ask` for it)
+- [ ] a standing yes was never re-asked: `again:true` on it produced no prompt and the window logged
+      "your earlier answer stands"; the only re-asks that appeared were a no being reconsidered and a
+      spent one-time permission, and each named the answer it replaced
+- [ ] the prompt named the entry and warned it replaces your clipboard; a wrong path never produced
+      a prompt
+- [ ] `vault_copy` put the real password on the clipboard and cleared it by itself; the reader
+      window logged the ask, the grant, the copy AND the timer end; no value appeared in any tool
+      result, window line or `status`
+- [ ] two copies in a row: the newer value survived the older copy's timeout, then cleared on its
+      own (the newest copy owns the clear-timer)
+- [ ] closing the reader while a copy was still counting down ended that copy: the window said
+      "this session is ending — clearing that copy now", the reader exited at once, and pasting
+      afterwards gave nothing
+- [ ] a second `reader` window refuses to open while one is live, naming the pid
+- [ ] the close summary says `vault writes : 0`, `copy asks : N` and `clipboard copies : N` with the
+      per-entry lines, and says it never read the clipboard
 - [ ] remove → re-stage: the entry vanished from the listing, then came back live (the
        re-stage receipt reports it superseded the discarded copy; nothing parked remains)
 - [ ] clean up: remove the four `ManualTest-…-gen/piped/file/seen` entries from staging before

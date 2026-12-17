@@ -8,43 +8,51 @@ on:
   # strict_required_status_checks_policy is ON — GitHub blocks merging unless
   # dev contains main's tip, which makes the merge commit's tree identical to
   # the tested dev tree. Keep strict on, and PRs only from dev.
-  # Weekly drift check on main even with zero commits: the suite asserts on the
-  # runner's keepassxc-cli behavior, and runners auto-update KeePassXC.
+  # Weekly drift check on main even with zero commits: the suite asserts on real keepassxc-cli
+  # behaviour, and the environment under it moves — the Windows runner installs whatever KeePassXC
+  # choco serves now, and the Linux image re-resolves apt on every run (a runner's image cache starts
+  # empty, so ci/Dockerfile.test is built cold). Re-running weekly is what notices.
   schedule:
     - cron: '23 6 * * 1'   # Mondays 06:23 UTC (off-peak minute)
   workflow_dispatch:
 
 # One run per ref: pushing a newer commit cancels the stale in-flight run
-# instead of queueing a second 3-OS matrix behind it.
+# instead of queueing a second matrix behind it.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # The gate for PRs and for the beta workflow: Windows + Linux only, deliberately.
+  # macOS coverage lives in macos.yml (advisory, runs on main and weekly) — see that
+  # file for why. Two reasons: a macOS leg adds minutes to every gate, and hosted
+  # macOS runners are the least reliable part of CI (jobs there have failed just from
+  # never being acquired by a runner, which blocks a release for no reason).
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v7
 
+      # ONE SDK version for every leg, from one file: global.json (`sdk.version` + `rollForward:
+      # disable`, so a machine without exactly that SDK fails loudly instead of building with whatever
+      # it happens to have). The Linux image tag is built from the same number, and the build-asset
+      # action installs from it too, so tests and shipped binaries compile alike.
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            11.0.x
+          global-json-file: global.json
 
       # Integration tests drive the real keepassxc-cli; the suite self-skips without it.
-      - name: Install KeePassXC (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y keepassxc
-
-      - name: Install KeePassXC (macOS)
-        if: runner.os == 'macOS'
-        run: brew install keepassxc
-
+      # On Windows the runner installs it and the suite runs on the runner — that leg is the one that
+      # needs a Windows desktop (the real clipboard) and a Windows console.
+      # On Linux nothing is installed step-by-step any more: the environment IS `ci/Dockerfile.test`,
+      # which `ci/test-linux-docker.ps1` builds and runs locally too. One definition, two callers,
+      # so "green in CI" and "green here" stop being separate claims. It changes no coverage and gates
+      # nothing new — it makes the leg that already gates runnable where it cannot be faked.
       - name: Install KeePassXC (Windows)
         if: runner.os == 'Windows'
         run: choco install keepassxc -y --no-progress
@@ -55,10 +63,33 @@ jobs:
         shell: pwsh
         run: echo "KEEPASSXC_CLI=C:\Program Files\KeePassXC\keepassxc-cli.exe" >> $env:GITHUB_ENV
 
+      # The Linux leg builds INSIDE the container (its entrypoint copies the tree out and builds
+      # there), so a host build would be a second, unused one; Windows builds on the runner as before.
       - name: Build
+        if: runner.os != 'Linux'
         run: dotnet build -c Release
 
-      - name: Test
+      # The clipboard tests need a clipboard provider. On Linux that is xclip under a fake X
+      # server (xvfb-run), not a desktop; without one keepassxc-cli `clip` exits 1 immediately and
+      # the test probe skips honestly instead of pretending the platform is fine.
+      # DOTNET_VERSION comes from global.json — the same file setup-dotnet installed from and the same
+      # file the entrypoint checks the running image against, so every leg compiles with one SDK.
+      # CACHE_BUST is the ISO week and only matters for LOCAL runs: their layer cache would otherwise
+      # hold one KeePassXC forever. CI is fresh regardless — a runner's image cache starts empty, so the
+      # image (apt included) is rebuilt every run, which is what keeps the weekly drift cron honest. If
+      # that ever needs to be faster, the fix is a buildx cache (`cache-from: type=gha`), not a pinned
+      # KeePassXC.
+      # `--init` matters: the reader's child-process tests wait on children a bare PID 1 would not reap.
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sdk=$(jq -r '.sdk.version' global.json)
+          docker build -f ci/Dockerfile.test -t keepassxc-mcp-test \
+            --build-arg DOTNET_VERSION="$sdk" --build-arg CACHE_BUST="$(date +%G-W%V)" ci/
+          docker run --init -v "$PWD:/src:ro" keepassxc-mcp-test
+
+      - name: Test (Windows)
+        if: runner.os != 'Linux'
         run: dotnet test -c Release --no-build
 
   # Releases ride CI: merging a PR that bumps <Version> in the csproj to main is

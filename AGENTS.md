@@ -6,11 +6,53 @@ Read before making changes in this repo.
 
 - Work on `dev`, open PRs to `main` **from `dev` only** (CI runs on dev pushes and
   gates the PR; PRs from other branches have no checks and block safely).
+- The gate is **Windows + Linux** (the `test` matrix in `.github/workflows/ci.yml`).
+  macOS coverage is **advisory** and separate: `.github/workflows/macos.yml` runs on
+  `main` pushes and weekly, never for PRs, and blocks nothing. Keep it that way — do
+  not add macOS to the `ci.yml` matrix, and never name a job `test…` unless it is
+  meant to gate: both the main ruleset and the Beta workflow match `test*` check-runs.
+  (If a job that gates is added, add it to the main ruleset's required checks too, or
+  PRs wait for a check that never reports.) A red advisory run is noticed from the
+  Actions notification e-mail — nothing in CI files an issue or a board card for it,
+  deliberately: what it kept filing was the macOS runner itself being unavailable, which
+  is noise a human then decides about. Do not add an issue/board reporter back unless
+  the owner asks for one.
+  *Why macOS left the gate:* hosted macOS runners are few and often all busy, so a macOS
+  job can sit **queued for tens of minutes without starting any test at all** — that blocks
+  the PR (and the beta gate, which waits for every `test*` check) on a check that has proven
+  nothing. A queue is not a defect in the product, and no amount of waiting turns it into one.
+  macOS coverage itself is not doubted: it is what a *hosted macOS runner* cannot promise.
+- The Linux leg's environment is `ci/Dockerfile.test`: CI builds that image and runs the suite
+  inside it, and `ci/test-linux-docker.ps1` builds the same file against your working tree — one
+  definition, two callers, so "green here" and "green in CI" stop being separate claims. It is the
+  Linux leg *only*: not local CI, not a new gate, no coverage changed (the gate stays Windows + Linux,
+  with the same check-run names). Its whole purpose is that the half only Linux can prove — a POSIX pty
+  handing Ctrl+C to the child, xclip under Xvfb — can be run where Windows cannot fake it. Do not move
+  the Windows or macOS legs into it: the Windows leg needs a Windows desktop and console.
+- The .NET SDK version is pinned **exactly, in one file**: `global.json` (`sdk.version` +
+  `rollForward: disable`). Workflows install from it (`setup-dotnet: global-json-file`), the Linux image
+  tag is built from it, and the container's entrypoint refuses to run when image and pin disagree. So a
+  version bump is one edit in one commit — do not reintroduce `11.0.x` in a workflow or a bare
+  `sdk:11.0` tag: an untracked `11.0-preview` once left the Linux leg compiling with a compiler no other
+  leg used, and no test could see it. `rollForward: disable` is deliberate: a dev machine missing that
+  SDK should fail loudly, and the fix is installing the pinned SDK or bumping the pin.
 - Merging a PR that bumps `<Version>` in `src/KeePassXCMcp/KeePassXCMcp.csproj`
   publishes the GitHub Release automatically. **Only bump the version when a real
   release is intended** — it changes shipped binaries, not workflow files.
 - Every user-visible behavior is tested e2e (real keepassxc-cli, child processes,
-  or stdio JSON-RPC). Do not add mock-based unit tests.
+  or stdio JSON-RPC). Do not add mock-based unit tests. What a window asks a human to *type* is
+  driven through a real pseudo-terminal (`tests/KeePassXCMcp.Tests/PtyTerminal.cs`): a child's
+  `Console.IsInputRedirected` follows its real stdin handle, so no in-process fake reaches the
+  `Console.ReadKey` branch — a pty is the only way to test the keystroke contract (`y`/`a`/`n`
+  with no Enter, masked password entry, the password typed at a prompt). One measured exception:
+  writing 0x03 into a Windows ConPTY reaches the child as neither a key nor a console signal, so
+  the Ctrl+C test says so and skips on Windows while the Linux half of the gate really drives it;
+  what a real terminal emulator sends is MANUAL_TEST.md step 8 and stays there.
+- `reader` and `promote` have ONE way to answer: a keystroke in a real terminal
+  (`ApproverConsole`), and they refuse a piped stdin up front. Do not add a line-reading fallback
+  back: it would be a second flow no human uses, and it would let a script type a master password
+  or grant a copy on a human's behalf (INV-G). `stage` is the opposite case on purpose — its stdin
+  is a *value* channel, not a prompt, and stays a pipe.
 - After each release and after updating the installed binary, run the real-vault manual
   verification in `MANUAL_TEST.md` — the automated suite never touches a real vault or a
   real human at a password prompt; that drill does.

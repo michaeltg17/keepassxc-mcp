@@ -1,31 +1,14 @@
-using System.Diagnostics;
 using KeePassXCMcp.Infra;
 
 namespace KeePassXCMcp.Tests;
 
-/// <summary>End-to-end reader session (SPEC.md E1): a real `reader` process with the
-/// password fed through redirected stdin (the test analogue of typing in a terminal),
-/// driven over the exact file protocol vault_search/vault_get use. Core assertion:
-/// reads work AND the entry's secret value never appears in any result.</summary>
+/// <summary>End-to-end reader session (SPEC.md E1): a real reader window in a real terminal, its
+/// master password typed key by key at the prompt like a human types it, driven over the exact file
+/// protocol vault_search/vault_get use. Core assertion: reads work AND the entry's secret value
+/// never appears in any result.</summary>
 public class ReaderTests
 {
-    private static Process StartReader(VaultHarness h)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("reader");
-        psi.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
-        return Process.Start(psi)!;
-    }
-
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task ReaderSession_Search_Get_Close_NeverLeaksValue()
     {
         // given: a main vault with one entry holding a secret value, and no reader yet
@@ -36,24 +19,21 @@ public class ReaderTests
             "Inbox/ReaderEntry", new Secret(secret), "reader notes", "svc-user", "https://example.test");
         Assert.True(add.Success, add.FailureSummary);
 
-        // and: a reader process unlocking the vault with the password typed once on stdin
-        // (the test analogue of typing in the terminal window)
-        using var proc = StartReader(h);
-        var stderrTask = proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        proc.StandardInput.WriteLine(VaultHarness.MainPassword);
-        proc.StandardInput.Close();
+        // and: a reader window, unlocked by the master password typed once at its prompt
+        using var window = await PtyTerminal.StartAsync(h, "reader");
+        await window.OpenReaderSessionAsync(h);
 
         // when: the session comes up, its file advertises the live process
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (!ReaderProtocol.TryGetLiveSession(h.Paths, out _) && DateTime.UtcNow < deadline)
-            await Task.Delay(200, TestContext.Current.CancellationToken);
-        Assert.True(ReaderProtocol.TryGetLiveSession(h.Paths, out var session), "reader session never opened");
-        session.Pid.Should().Be(proc.Id);
-
-        // then: search lists paths only — never the value
+        ReaderProtocol.TryGetLiveSession(h.Paths, out var liveSession).Should().BeTrue("the window opened a session");
         var search = await ReaderClient.SendAsync(h.Paths, "search", "Reader", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(search.Ok, search.Error);
+
+        // the session belongs to THIS window: the pid in the session file is the window's process,
+        // which is what every "is a reader alive" answer and the orphan guard are built on.
+        ReaderProtocol.TryGetLiveSession(h.Paths, out var session).Should().BeTrue();
+        session.Pid.Should().Be(window.Pid);
+
+        // then: search lists paths only — never the value
         search.Output.Should().Contain("Inbox/ReaderEntry").And.NotContain(secret);
 
         // then: get returns metadata, masks the password (PROTECTED end-to-end), and never
@@ -74,64 +54,59 @@ public class ReaderTests
         // when: close is requested, then: clean exit, session file removed, honest goodbye
         var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         Assert.True(close.Ok, close.Error);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
-        proc.ExitCode.Should().Be(0);
+        window.WaitForExit(30_000).Should().BeTrue("a closed reader window ends, like any window the human closed");
+        window.ExitCode.Should().Be(0);
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
-        (await stderrTask).Should().Contain("Closed by request");
-        _ = await stdoutTask;
+        window.Text.Should().Contain("Closed by request");
+        _ = await window.LogAtExitAsync();
     }
 
-    [RequiresCliFact]
-    public async Task Reader_WrongPassword_InputClosed_ExitsOne_NoSession()
+    [RequiresPtyFact]
+    public async Task Reader_WrongPasswords_ThreeTries_ThenHonestFailure_NoSession()
     {
-        // given: a reader waiting at the password prompt
+        // Three tries is the contract, and a wrong one is told, not guessed at. With a real terminal
+        // there is no "input closed" shortcut: the honest failure is a human who typed it wrong three
+        // times, and that is what this drives — including that no session file is left behind for the
+        // agent to mistake for a live reader.
         using var h = await VaultHarness.CreateAsync();
-        using var proc = StartReader(h);
-        var stderrTask = proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        using var window = await PtyTerminal.StartAsync(h, "reader");
 
-        // when: the only attempt is wrong and stdin closes (no second try possible)
-        proc.StandardInput.WriteLine("totally-wrong-password");
-        proc.StandardInput.Close();
-        var stderr = await stderrTask;
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the reader's Enter gate", 60);
+        await window.PressAsync("\r");
 
-        // then: it fails honestly — exit 1, both messages on stderr, and NO session to use
-        proc.ExitCode.Should().Be(1);
-        stderr.Should().Contain("Attempt failed").And.Contain("Input closed at the password prompt");
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse();
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            await window.WaitUntilAsync(t => t.Contains($"attempt {attempt}/3"), $"the master-password prompt, attempt {attempt}/3", 30);
+            await window.PressAsync($"totally-wrong-password-{attempt}\r");
+            await window.WaitUntilAsync(t => t.Contains("Attempt failed"), $"the honest answer to attempt {attempt}/3", 30);
+        }
+
+        window.WaitForExit(30_000).Should().BeTrue();
+        window.ExitCode.Should().Be(1);
+        window.Text.Should().Contain("3 password attempts failed");
+        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("a reader that never unlocked has no session");
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
 
-    [RequiresCliFact]
+    [RequiresPtyFact]
     public async Task Reader_OrphanGuard_ExitsWhenServerPidGone()
     {
         // given: a reader started with --server pointing at a pid that almost certainly
         // does not exist (no MCP server to serve)
         using var h = await VaultHarness.CreateAsync();
-        var psi = new ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("reader");
-        psi.ArgumentList.Add("--server");
-        psi.ArgumentList.Add("999999");
-        psi.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
+        using var window = await PtyTerminal.StartAsync(h, "reader",
+            extraArgs: ["--server", "999999"]);
 
         // when: the session unlocks successfully despite the dead server
-        using var proc = Process.Start(psi)!;
-        proc.StandardInput.WriteLine(VaultHarness.MainPassword);
-        proc.StandardInput.Close();
-        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken); // orphan guard closes it
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the reader's Enter gate", 60);
+        await window.PressAsync("\r");
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt), "the master-password prompt", 60);
+        await window.PressAsync(VaultHarness.MainPassword + "\r");
 
-        // then: the guard closes it — clean exit, the reason on stderr, session file gone
-        proc.ExitCode.Should().Be(0);
-        stderr.Should().Contain("orphan guard");
+        // then: the guard closes it — clean exit, the reason in the window, session file gone
+        window.WaitForExit(60_000).Should().BeTrue("the orphan guard ends the window on its own");
+        window.ExitCode.Should().Be(0);
+        (await window.LogAtExitAsync()).Should().Contain("orphan guard");
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
 }

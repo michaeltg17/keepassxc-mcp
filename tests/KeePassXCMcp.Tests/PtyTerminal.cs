@@ -1,0 +1,318 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using KeePassXCMcp.Infra;
+using Porta.Pty;
+
+namespace KeePassXCMcp.Tests;
+
+/// <summary>Drives the app the way a human does: as the program of a real terminal window, answering
+/// its prompts with keystrokes.
+///
+/// This is not a nicer fixture — it is the only way to reach the code. A child process decides
+/// <c>Console.IsInputRedirected</c> from its own stdin handle, so a pipe can only ever reach a
+/// line-reader and never the <c>Console.ReadKey</c> loop a person at a window actually uses. A
+/// pseudo-terminal (ConPTY on Windows, a POSIX pty on Linux) gives the child a real terminal, so keys
+/// arrive as keys: one key with no Enter, echo off while a password is typed.
+///
+/// Porta.Pty is used rather than hand-rolled ConPTY P/Invoke: CreatePseudoConsole plus the overlapped
+/// pipe plumbing (CreateProcess extended-attribute list — error 87 on this host when done by hand) is
+/// a spike's worth of platform code, and this library is the tested version of it.
+///
+/// A terminal has one screen, so everything the child writes comes back interleaved exactly as a human
+/// sees it. Assertions here therefore talk about what the window says, not about which stream said it.</summary>
+internal static class PtyTerminal
+{
+    // What the app prints before each prompt. A test waits for these before typing, exactly as a
+    // person waits to see the question before answering it.
+    public const string EnterGate = "Press Enter in this window";
+    public const string PasswordPrompt = "Master password for the main vault";
+    public const string MergeQuestion = "Merge these";
+    public const string SessionOpen = "Reader session open";
+
+    /// <summary>Whether the window renders as a human's terminal does (ANSI cards) or as plain bytes.
+    /// Plain is the default: it keeps an assertion about words separate from the drawing, and it is
+    /// what the app itself chooses when there is no terminal.</summary>
+    public enum Render { Plain, Rich }
+
+    /// <summary>Probed once per run: can this host create a pty at all? Asked, never assumed — a
+    /// Windows runner without a working ConPTY, or a container without a pty, should say so in a skip
+    /// reason instead of failing (or pretending) every terminal test.</summary>
+    public static bool Available => Probe.Value;
+
+    private static readonly Lazy<bool> Probe = new(() =>
+    {
+        try
+        {
+            var options = new PtyOptions
+            {
+                App = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh",
+                CommandLine = OperatingSystem.IsWindows() ? ["/c", "exit 0"] : ["-c", "exit 0"],
+                Cwd = Path.GetTempPath(),
+                Cols = 40,
+                Rows = 10,
+            };
+            using var pty = PtyProvider.SpawnAsync(options, CancellationToken.None).GetAwaiter().GetResult();
+            return pty.WaitForExit(30_000) && pty.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    });
+
+    /// <summary>Starts <c>keepassxc-mcp &lt;verb&gt;</c> as a real terminal window on this harness's
+    /// config, and starts collecting everything it writes.</summary>
+    public static Task<Window> StartAsync(VaultHarness h, string verb, Render render = Render.Plain,
+        string[]? extraArgs = null) =>
+        StartAsync(h.Paths.ConfigFile, verb, render, extraArgs);
+
+    /// <summary>Same, for a test that built its own config file instead of a whole vault pair.</summary>
+    public static async Task<Window> StartAsync(string configFile, string verb, Render render = Render.Plain,
+        string[]? extraArgs = null)
+    {
+        if (!Available)
+            throw new InvalidOperationException("no pseudo-terminal on this host — gate the test with RequiresPtyFact");
+
+        var args = new List<string> { verb };
+        if (extraArgs is not null) args.AddRange(extraArgs);
+
+        var connection = await PtyProvider.SpawnAsync(new PtyOptions
+        {
+            App = VaultHarness.ServerExePath,
+            CommandLine = args.ToArray(),
+            Cwd = Path.GetDirectoryName(Path.GetFullPath(configFile)) ?? Path.GetTempPath(),
+            Cols = 200,   // wide on purpose: nothing a test asserts about gets soft-wrapped away
+            Rows = 50,
+            InheritEnvironment = true, // the dictionary below adds to the environment, it is not the environment
+            Environment = ChildEnvironment(configFile, render),
+        }, TestContext.Current.CancellationToken);
+
+        return new Window(connection);
+    }
+
+    /// <summary>Starts a <c>reader</c> window. Opening its session (typing the master password) is a
+    /// separate step, because several tests need to fail before that point on purpose.</summary>
+    public static Task<Window> StartReaderAsync(VaultHarness h, Render render = Render.Plain) =>
+        StartAsync(h, "reader", render);
+
+    /// <summary>Turns one human answer into the keys that give it: a single key, no Enter — that is the
+    /// contract the prompts teach. <c>""</c> is an Enter, which deliberately decides nothing;
+    /// <c>&lt;ctrl+c&gt;</c> and <c>&lt;esc&gt;</c> are the other keys a person reaches for.</summary>
+    public static string KeyFor(string answer) => answer switch
+    {
+        "" => "\r",
+        "<ctrl+c>" => "\x03",
+        "<esc>" => "\x1b",
+        _ => answer,
+    };
+
+    private static IDictionary<string, string> ChildEnvironment(string configFile, Render render)
+    {
+        var env = new Dictionary<string, string>
+        {
+            // The window must be on THIS test's config. Inheriting the environment is not enough:
+            // the test process does not carry KEEPASSXC_MCP_CONFIG, so a window that is not told
+            // falls back to the default config — the user's real vault, in front of a test that
+            // thinks it is driving a throwaway one.
+            ["KEEPASSXC_MCP_CONFIG"] = configFile,
+        };
+        if (render == Render.Plain)
+            env["NO_COLOR"] = "1"; // a terminal with colour off: the same bytes here and on a runner
+        else
+        {
+            env["KEEPASSXC_MCP_RICH"] = "1"; // forced, so the themed path is exercised in CI too
+            env["KEEPASSXC_MCP_WIDTH"] = "200";
+        }
+        return env;
+    }
+
+    /// <summary>One live terminal window: keys go in, the whole screen comes back out.</summary>
+    public sealed class Window : IDisposable
+    {
+        private readonly IPtyConnection _pty;
+        private readonly object _sync = new();
+        private readonly StringBuilder _screen = new();
+        private readonly Decoder _utf8 = Encoding.UTF8.GetDecoder();
+        private string? _streamEnded;
+
+        internal Window(IPtyConnection pty)
+        {
+            _pty = pty;
+            StartedUtc = DateTime.UtcNow;
+            _ = Task.Run(DrainAsync); // the screen must be read continuously or the child blocks on it
+        }
+
+        public int Pid => _pty.Pid;
+        public bool HasExited => _pty.HasExited;
+        public int ExitCode => _pty.ExitCode;
+
+        /// <summary>When this window was started. Used to tell the processes this test caused from
+        /// other keepassxc-cli processes on the machine, so a couple of seconds of slack is by design.</summary>
+        public DateTime StartedUtc { get; }
+
+        /// <summary>Everything the window has shown so far, control codes left in.</summary>
+        public string Screen
+        {
+            get { lock (_sync) return _screen.ToString(); }
+        }
+
+        /// <summary>The same screen as the words a human reads: the drawing (ANSI) removed, the text —
+        /// including the mask a password entry drew — kept.</summary>
+        public string Text => Undrawn(Screen);
+
+        public async Task PressAsync(string keys)
+        {
+            var bytes = Encoding.UTF8.GetBytes(keys);
+            await _pty.WriterStream.WriteAsync(bytes);
+            await _pty.WriterStream.FlushAsync();
+        }
+
+        public Task PressCtrlCAsync() => PressAsync("\x03");
+
+        /// <summary>Unlocks a read session the way a person at the window does: Enter at the gate, then
+        /// the master password typed at the prompt, one key at a time.</summary>
+        public async Task OpenReaderSessionAsync(VaultHarness h, string? password = null)
+        {
+            await WaitUntilShownAsync(EnterGate, "the reader's Enter gate", 60);
+            await PressAsync("\r");
+            await WaitUntilShownAsync(PasswordPrompt, "the master-password prompt", 60);
+            await PressAsync((password ?? VaultHarness.MainPassword) + "\r");
+            await WaitUntilShownAsync(SessionOpen, "the open read session", 60);
+        }
+
+        /// <summary>Drives <c>promote</c> the way the human flow does: Enter at the review gate, then y
+        /// or n at the merge question, then the master password when it was a yes. Answers false when
+        /// the window never asked that question at all (no pending request), rather than waiting for a
+        /// question that cannot come.</summary>
+        public async Task<bool> OpenPromoteSessionAsync(VaultHarness h, bool approve = true, string? password = null)
+        {
+            await WaitUntilShownAsync(EnterGate, "the review gate", 60);
+            await PressAsync("\r");
+            if (!await WaitUntilShownOrEndAsync(MergeQuestion, "the merge question", 60)) return false;
+            await PressAsync(approve ? "y" : "n");
+            if (!approve) return true;
+            await WaitUntilShownAsync(PasswordPrompt, "the master-password prompt", 60);
+            await PressAsync((password ?? VaultHarness.MainPassword) + "\r");
+            return true;
+        }
+
+        /// <summary>Waits until the window shows what a test is about to answer. Fails with the whole
+        /// screen if the window said something else instead or stopped talking: a prompt that never
+        /// came is a finding, not a timeout.</summary>
+        public Task WaitUntilAsync(Func<string, bool> matches, string what, double seconds = 30) =>
+            WaitUntilCoreAsync(matches, what, seconds, throwOnEnd: true, throwOnTimeout: true);
+
+        /// <summary>Like <see cref="WaitUntilAsync"/> but answers false instead of failing, for a prompt
+        /// that may legitimately never appear: no pending request means no merge question, a refusal
+        /// means no password prompt. "Not shown yet" and "never going to be shown" are different facts,
+        /// and a driver that cannot tell them apart either hangs or lies.</summary>
+        public Task<bool> WaitUntilOrEndAsync(Func<string, bool> matches, double seconds = 30) =>
+            WaitUntilCoreAsync(matches, "a prompt that may not come", seconds, throwOnEnd: false, throwOnTimeout: false);
+
+        public Task WaitUntilShownAsync(string text, string what, double seconds = 30) =>
+            WaitUntilAsync(t => t.Contains(text, StringComparison.Ordinal), $"{what} (\"{text}\")", seconds);
+
+        public Task<bool> WaitUntilShownOrEndAsync(string text, string what, double seconds = 30) =>
+            WaitUntilOrEndAsync(t => t.Contains(text, StringComparison.Ordinal), seconds);
+
+        private async Task<bool> WaitUntilCoreAsync(Func<string, bool> matches, string what, double seconds,
+            bool throwOnEnd, bool throwOnTimeout)
+        {
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(seconds);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (matches(Text)) return true;
+                if (_streamEnded is not null || _pty.HasExited)
+                {
+                    if (throwOnEnd) throw new InvalidOperationException($"the window ended before showing {what}:{Describe()}");
+                    return false;
+                }
+                await Task.Delay(100, TestContext.Current.CancellationToken);
+            }
+            if (throwOnTimeout) throw new TimeoutException($"the window never showed {what} in {seconds:0}s:{Describe()}");
+            return false;
+        }
+
+        public bool WaitForExit(int milliseconds) => _pty.WaitForExit(milliseconds);
+
+        /// <summary>Waits for the window to close, then returns its whole screen — for the tests whose
+        /// claim is about what a window said before it went away.</summary>
+        public async Task<string> LogAtExitAsync(int milliseconds = 120_000)
+        {
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Max(1, milliseconds / 1000));
+            while (_streamEnded is null && !_pty.HasExited && DateTime.UtcNow < deadline)
+                await Task.Delay(100, TestContext.Current.CancellationToken);
+
+            // A pty keeps its screen open until every handle to it is closed, so a grandchild that
+            // outlives the window (keepassxc-cli, a detached clipboard helper) can hold it open after
+            // the window is gone. The process ending is the fact; the last words are already buffered.
+            if (!_pty.HasExited) _pty.WaitForExit(10_000);
+            await Task.Delay(150);
+            return Text;
+        }
+
+        public void Kill()
+        {
+            try { _pty.Kill(); } catch { /* already gone */ }
+        }
+
+        public void Dispose()
+        {
+            Kill();
+            _pty.Dispose();
+        }
+
+        private string Describe() => "\n--- the window said ---\n" + Screen + "\n--- end of window ---";
+
+        private async Task DrainAsync()
+        {
+            var bytes = new byte[8192];
+            var chars = new char[8192];
+            try
+            {
+                while (true)
+                {
+                    var read = await _pty.ReaderStream.ReadAsync(bytes);
+                    if (read <= 0) break;
+                    // Decoded with retained state: a UTF-8 sequence split across two reads is still one
+                    // character, and a mask or a box-drawing character must not turn into replacement
+                    // marks in the text a test asserts against.
+                    var decoded = _utf8.GetChars(bytes, 0, read, chars, 0);
+                    lock (_sync) _screen.Append(chars, 0, decoded);
+                }
+            }
+            catch (Exception ex)
+            {
+                lock (_sync) _screen.Append($"\n[the terminal stream closed: {ex.GetType().Name}]\n");
+            }
+
+            lock (_sync) _streamEnded = "closed";
+        }
+    }
+
+    /// <summary>The window's words without the drawing: SGR colours, cursor moves and erase sequences
+    /// removed. Only ANSI goes — ordinary control characters stay, so a test can still see (and assert)
+    /// what a masked password entry printed.</summary>
+    public static string Undrawn(string screen) => Ansi.Replace(screen, "");
+
+    private static readonly Regex Ansi = new("""\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(\u0007|\u001B\\)|\u001B[@-Z\\]""",
+        RegexOptions.Compiled);
+}
+
+/// <summary>Gates a test that needs a real terminal window: keepassxc-cli for the vault work, and a
+/// working pty on this host. The reason goes in the skip message, so a machine that cannot run one
+/// says so instead of reporting a green run that never reached a prompt.</summary>
+public sealed class RequiresPtyFactAttribute : FactAttribute
+{
+    public RequiresPtyFactAttribute(
+        [CallerFilePath] string? sourceFilePath = null,
+        [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
+    {
+        if (CliProbe.PathOrNull is null)
+            Skip = "keepassxc-cli not available (install KeePassXC or set KEEPASSXC_CLI)";
+        else if (!PtyTerminal.Available)
+            Skip = "no pseudo-terminal on this host (ConPTY on Windows, pty on Linux)";
+    }
+}

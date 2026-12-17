@@ -1,0 +1,56 @@
+# The Linux test environment, in ONE place: CI's `test (ubuntu-latest)` leg builds this image and runs
+# the suite inside it, and `ci/test-linux-docker.ps1` builds the same file and runs the same entrypoint
+# against your own working tree. Before that, the Linux leg's environment was a list of install steps
+# only CI could execute — and the half of the suite that only Linux can prove (a POSIX pty handing
+# Ctrl+C to the app, keepassxc-cli's clipboard under Xvfb) was invisible from a Windows desktop.
+#
+# Scope, stated so nobody over-reads it: this is the LINUX leg only. It is not "CI locally" — the Windows
+# leg runs on Windows (its desktop clipboard, its console) and macOS stays the advisory `macos.yml`
+# workflow. Adding this changes no coverage and gates nothing new; it makes the leg that already gates
+# runnable where it cannot be faked.
+#
+# Build context is THIS directory (the repo is mounted at /src by the entrypoint, never baked in), and
+# DOTNET_VERSION comes from global.json — both callers read it from there:
+#   sdk=$(jq -r .sdk.version global.json)
+#   docker build -f ci/Dockerfile.test --build-arg DOTNET_VERSION="$sdk" -t keepassxc-mcp-test:local ci/
+#   docker run --init -v "$PWD:/src:ro" keepassxc-mcp-test:local
+
+# The SDK version is pinned EXACTLY, in exactly one file: global.json. Its `rollForward: disable` makes a
+# dev machine refuse to build rather than quietly use whatever SDK it happens to have, and the workflows
+# install from that same file (setup-dotnet `global-json-file`), so the test legs and the shipped assets
+# all compile with one compiler. This tag is built from the same number; the entrypoint compares the two
+# and stops, because a half-bump is exactly the bug this closes: an untracked `11.0-preview` tag left the
+# Linux leg compiling with a compiler no other leg used, and no test could see it.
+# MCR publishes exact patch tags (`11.0.101`); there is no `-noble`/`-jammy` variant for 11.0 — the plain
+# tag IS the current default Ubuntu.
+# The default below is NOT a second source of truth: both callers pass --build-arg DOTNET_VERSION read from
+# global.json, so it only keeps a bare `docker build ci/` usable and BuildKit's ARG-without-default lint
+# quiet. If it ever goes stale, the entrypoint stops the run by name — it compares the SDK in this image
+# with the pin in the mounted global.json — so a half-bump cannot produce a green Linux leg.
+ARG DOTNET_VERSION=11.0.101
+FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION}
+
+# CACHE_BUST (the ISO week) is for LOCAL runs: their layer cache would otherwise hold one KeePassXC
+# forever, so within a week the deps layer is reused and apt re-resolves the next week. CI is unaffected
+# either way — a runner's image cache starts empty, so the CI environment is fresh every run, which is
+# what keeps the weekly drift cron meaningful.
+ARG CACHE_BUST=0
+RUN set -eu; \
+    echo "deps layer cache-bust: $CACHE_BUST"; \
+    apt-get update; \
+    # keepassxc provides keepassxc-cli on PATH (the suite's own probe finds it there);
+    # xclip + xvfb + xauth give a clipboard PROVIDER, not a desktop — without one `clip` exits 1
+    # ("All clipping programs failed") and the test probe skips honestly. Exactly what CI installs.
+    apt-get install -y keepassxc xclip xvfb xauth; \
+    rm -rf /var/lib/apt/lists/*
+
+# Several tests assert on UTF-8 bytes (box-drawing, ·) coming out of a child process.
+ENV LANG=C.UTF-8 \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1
+
+COPY test-in-container.sh /usr/local/bin/test-in-container
+RUN chmod +x /usr/local/bin/test-in-container
+
+# Everything after the entrypoint goes to `dotnet test` (e.g. --filter for a fast inner loop).
+ENTRYPOINT ["/usr/local/bin/test-in-container"]

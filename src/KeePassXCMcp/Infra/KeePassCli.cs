@@ -16,6 +16,85 @@ public sealed record CliResult(int ExitCode, string StdOut, string StdErr)
 
 public sealed class KeePassCliException(string message) : Exception(message);
 
+/// <summary>A keepassxc-cli child the caller deliberately does NOT wait for.
+///
+/// `clip` blocks for its whole timeout and clears the clipboard just before it exits, so
+/// waiting for it would freeze the reader session for that long and then report an already-
+/// empty clipboard. Instead the caller confirms the copy by the child STILL BEING ALIVE: the
+/// CLI fails within ~100 ms when the entry is missing or no clipboard exists (verified: exit 1,
+/// "All clipping programs failed"), and stays alive quietly once the value is written.
+///
+/// The reader owns the child until it exits — it holds the reference so nothing finalizes it
+/// mid-flight, and stops it when a newer copy takes over the clipboard (otherwise the older
+/// timer would clear the newer value early).</summary>
+public sealed class CliChild
+{
+    private readonly Process _proc;
+    private readonly Task<string> _stdoutTask;
+    private readonly Task<string> _stderrTask;
+
+    internal CliChild(Process proc, Task<string> stdoutTask, Task<string> stderrTask)
+    {
+        _proc = proc;
+        _stdoutTask = stdoutTask;
+        _stderrTask = stderrTask;
+    }
+
+    public bool HasExited
+    {
+        get
+        {
+            try { return _proc.HasExited; }
+            catch (InvalidOperationException) { return false; } // not started (we only make these from StartChild)
+        }
+    }
+
+    /// <summary>The child finished and reported failure.</summary>
+    public bool Failed => HasExited && _proc.ExitCode != 0;
+
+    public string ExitCodeOrText => HasExited ? _proc.ExitCode.ToString() : "still running";
+
+    /// <summary>Short failure text. No secret can travel here: the value stays inside
+    /// keepassxc-cli (clipboard) and the master password only goes OUT on stdin. Callers
+    /// still redact it like any other agent-facing text.</summary>
+    public async Task<string> FailureAsync()
+    {
+        var text = "";
+        try
+        {
+            text = (await _stderrTask).Trim();
+            if (text.Length == 0) text = (await _stdoutTask).Trim();
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException) { }
+        if (text.Length == 0) text = $"exit {_proc.ExitCode}, no output";
+        return text.Length <= 300 ? text : text[..300] + "…";
+    }
+
+    /// <summary>Whatever the child printed, once it has exited (empty on a successful copy —
+    /// keepassxc-cli prints nothing when the clipboard write worked). Safe to call only after
+    /// HasExited: both pipes are drained from the moment the child starts.</summary>
+    public string OutputIfExited()
+    {
+        if (!HasExited) return "";
+        var text = "";
+        try { text = (_stderrTask.GetAwaiter().GetResult() + "\n" + _stdoutTask.GetAwaiter().GetResult()).Trim(); }
+        catch (Exception e) when (e is IOException or InvalidOperationException) { }
+        return text.Length <= 300 ? text : text[..300] + "…";
+    }
+
+    /// <summary>Ends the clear-timer without touching the clipboard.</summary>
+    public void Stop()
+    {
+        try { if (!_proc.HasExited) _proc.Kill(entireProcessTree: true); }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException) { }
+    }
+
+    public void DisposeQuietly()
+    {
+        try { _proc.Dispose(); } catch (Exception) { }
+    }
+}
+
 /// <summary>Password generation profile passed to keepassxc-cli's own generator
 /// (`add -g` / `edit -g`). The generator lives in the official binary — this repo
 /// holds no password-generation code (the `-L` length maps to keepassxc-cli's range).</summary>
@@ -57,20 +136,7 @@ public sealed class KeePassCli(string exePath)
         IReadOnlyList<string>? stdinLines = null,
         CancellationToken ct = default)
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = ExePath,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = stdinLines is not null,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardOutputEncoding = new UTF8Encoding(false),
-            StandardErrorEncoding = new UTF8Encoding(false),
-        };
-        if (stdinLines is not null) psi.StandardInputEncoding = new UTF8Encoding(false);
-        foreach (var a in args) psi.ArgumentList.Add(a);
-
+        var psi = BuildStartInfo(args, stdinLines is not null);
         using var proc = new Process { StartInfo = psi };
         if (!proc.Start())
             throw new KeePassCliException($"Could not start '{ExePath}'. Is KeePassXC installed? (config key: keepassxcCliPath)");
@@ -197,6 +263,13 @@ public sealed class KeePassCli(string exePath)
     public Task<CliResult> SearchAsync(string dbPath, string password, string? keyfilePath, string term, CancellationToken ct = default)
         => RunCheckedAsync(WithKeyfile(["search", "-q"], keyfilePath).Concat([dbPath, term]).ToList(), [password], ct);
 
+    /// <summary>`search` without the throw: "no results" is exit 1, and some callers ask on purpose
+    /// (a probe for "does this entry exist?"). Verified against the real CLI: the no-results case
+    /// prints "No results for that search term." and nothing on stdout; any other non-zero exit is a
+    /// real failure (wrong key, unreadable database) and its stderr says so.</summary>
+    public Task<CliResult> TrySearchAsync(string dbPath, string password, string? keyfilePath, string term, CancellationToken ct = default)
+        => RunAsync(WithKeyfile(["search", "-q"], keyfilePath).Concat([dbPath, term]).ToList(), [password], ct);
+
     /// <summary>`add -g` — creates the entry with a password generated INSIDE keepassxc-cli;
     /// the value never enters this process. Entry stays unlocked for readback (db password only).</summary>
     public Task<CliResult> AddGeneratedAsync(string dbPath, string password, string? keyfilePath, string entryPath, GenProfile profile, string? notes, CancellationToken ct = default)
@@ -243,6 +316,77 @@ public sealed class KeePassCli(string exePath)
         var result = await RunCheckedAsync(
             WithKeyfile(["show", "-q", "-s", "-a", attribute], keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct);
         return result.StdOut.TrimEnd('\r', '\n');
+    }
+
+    /// <summary>F6 — `clip`: keepassxc-cli puts the entry's PASSWORD on the desktop clipboard
+    /// and clears it after <paramref name="ttlSeconds"/>. The value never travels our channels:
+    /// it is written inside the CLI's own process, stdout/stderr carry none of it, and the master
+    /// password only goes OUT, on stdin. Not awaited — see <see cref="CliChild"/>.
+    ///
+    /// Verified against the real CLI (2.8.0 Windows, 2.7.6 Ubuntu): a non-zero timeout blocks for
+    /// the whole timeout and the clipboard is ALREADY cleared when the child exits; timeout 0
+    /// returns at once and leaves the value; with no clipboard provider it exits 1 immediately
+    /// ("All clipping programs failed"). That fast failure is what makes the liveness check in
+    /// ReaderRunner an answer rather than a guess.</summary>
+    public CliChild StartClipboardCopy(string dbPath, string password, string? keyfilePath, string entryPath, int ttlSeconds)
+    {
+        var args = WithKeyfile(["clip", "-q"], keyfilePath);
+        args.Add(dbPath);
+        args.Add(entryPath);
+        args.Add(ttlSeconds.ToString());
+        return StartChild(args, [password]);
+    }
+
+    /// <summary>The same `clip` call, awaited — used only to END a copy, never to make one. With a
+    /// non-zero timeout keepassxc-cli writes the value, waits, clears the clipboard and exits, so a
+    /// caller that runs this with ttlSeconds=1 ends whatever the desktop is holding in about a second
+    /// and is left with no running child. That is how the reader finishes a copy as its session
+    /// closes: the clear stays keepassxc-cli's, which is the only thing in this repo that touches the
+    /// desktop clipboard, so no platform branching or clipboard code appears here.</summary>
+    public Task<CliResult> FinishClipboardCopyAsync(string dbPath, string password, string? keyfilePath,
+        string entryPath, int ttlSeconds, CancellationToken ct = default)
+    {
+        var args = WithKeyfile(["clip", "-q"], keyfilePath);
+        args.Add(dbPath);
+        args.Add(entryPath);
+        args.Add(ttlSeconds.ToString());
+        return RunAsync(args, [password], ct);
+    }
+
+    /// <summary>Starts a child and hands back an unawaited handle (both output pipes are drained
+    /// into memory so they can never fill and wedge the child). Only flows that own a timer use it.</summary>
+    private CliChild StartChild(IReadOnlyList<string> args, IReadOnlyList<string> stdinLines)
+    {
+        var psi = BuildStartInfo(args, feedsStdin: true);
+        var proc = new Process { StartInfo = psi };
+        if (!proc.Start())
+            throw new KeePassCliException($"Could not start '{ExePath}'. Is KeePassXC installed? (config key: keepassxcCliPath)");
+
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        foreach (var line in stdinLines)
+            proc.StandardInput.WriteLine(line);
+        proc.StandardInput.Flush();
+        proc.StandardInput.Close();
+        return new CliChild(proc, stdoutTask, stderrTask);
+    }
+
+    private ProcessStartInfo BuildStartInfo(IReadOnlyList<string> args, bool feedsStdin)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = ExePath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = feedsStdin,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardErrorEncoding = new UTF8Encoding(false),
+        };
+        if (feedsStdin) psi.StandardInputEncoding = new UTF8Encoding(false);
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        return psi;
     }
 
     /// <summary>`merge` (or `merge --dry-run`). keepassxc-cli prompts for the MAIN password

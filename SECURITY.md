@@ -10,7 +10,7 @@ from that.
 | ---------------------------- | -------------------------------------------------------------- |
 | The AI agent (MCP client)    | Untrusted by design. Runs `keepassxc-mcp` (mcp mode) as your OS user. May stage, list, request. |
 | The human                    | Runs `keepassxc-mcp promote` in a real terminal — possibly a window the agent opened *for them* (`vault_open_approver`) after they agreed in chat; they still type everything in it. Knows the main vault password. |
-| The reader process           | `keepassxc-mcp reader`: separate process, own terminal window, same identity-banner rule as the approver. Holds the master password in memory only; performs main-vault **reads** (metadata only) over a file protocol. Never merges, never writes. |
+| The reader process           | `keepassxc-mcp reader`: separate process, own terminal window, same identity-banner rule as the approver. Holds the master password in memory only; performs main-vault **reads** (metadata only) over a file protocol. Never merges, never writes the vault. One outward side effect: `vault_copy` has keepassxc-cli place a password on your **clipboard** (in the CLI's own process, auto-clearing); it never reads the clipboard back and never touches the vault. |
 | keepassxc-cli                | Trusted dependency (official KeePassXC binary) — all kdbx crypto and writes. |
 | Local malware / other apps   | Same-OS-user code can read anything the user can read (config, staging file, keylogger the password you type). Out of scope; nothing this tool does makes that worse. |
 
@@ -52,9 +52,10 @@ from that.
     returns title/username/URL/UUID/notes/attachment names. The password field is never
     printable through this path: keepassxc-cli `show` masks it as `PROTECTED`, and no
     read tool asks for it — see "Field visibility" below for the full contract. A vault
-    secret value enters model context only through a flow
-    that marks it as such (`vault_stage_value value:` tags `seen-by-model`; F5-style
-    reveal is not built yet). Generation (`vault_generate`, `keepassxc-mcp generate`),
+    secret value never enters model context at all: the only way a value gets there is an
+    ingest you chose (`vault_stage_value value:` tags it `seen-by-model`) — a value the agent
+    already had, never one read back out of the vault. There is no reveal verb and none is
+    planned (SPEC.md section C). Generation (`vault_generate`, `keepassxc-mcp generate`),
     piped ingest (`keepassxc-mcp stage`) and file ingest (`vault_stage_value valueFile:`,
     `keepassxc-mcp stage --file`) put values into staging without ever printing them.
 11. **Exposure tracking holds no secrets.** `provenance.json` records paths/UUIDs, origin
@@ -64,6 +65,41 @@ from that.
     disposable by design: `keepassxc-mcp audit`/`vault_audit` list what was exposed, and
     if the file is gone the fallback is simply "rotate manually". Tool descriptions make
     the end-of-task `vault_audit` call part of the contract.
+12. **The clipboard is write-only (SPEC.md INV-F).** `vault_copy` asks keepassxc-cli to put an
+    entry's password on the desktop clipboard *inside keepassxc-cli's own process*; the value
+    never travels the reader's file protocol, never appears in a tool result, and nothing in this
+    program ever reads the clipboard back. The agent must not read it either — not with a vault
+    tool, not with a shell command, not at the user's request — because a clipboard read would
+    put a value in model context with no provenance record and no rotation prompt, and this
+    project's guarantee is that exposure is *recorded* (invariant 11). There is deliberately no
+    clipboard-read tool, and the tool-list test in `McpSecretToolsTests` fails if one ever
+    appears. Nor is there a flow that hands a vault value to the model some other way: there is no
+    reveal verb, and none is planned (SPEC.md section C). The clipboard is the only output a
+    password has. If a task genuinely needs the value itself rather than a paste, the agent says so
+    and asks you — reading it out in the KeePassXC GUI is your action, not the agent's.
+    The value clears itself after a fixed short TTL (10 s today), and the reader window logs every
+    copy and every expiry so a human can see whether the paste landed in time. Closing the session
+    ends a copy that is still counting down: the reader stops the timer and clears the value before
+    it exits, so no password is left on your desktop by a process you can no longer see.
+13. **A copy needs your permission for that entry (SPEC.md INV-G).** The reader session makes a
+    copy *possible*; only you make it *allowed*. `vault_copy_allow(entryPath)` asks once per entry,
+    in your reader window — one key: `y` for that entry once, `a` for that entry for the rest of the
+    session, `n` for no; **no other key answers anything**, so a stray Enter or Esc cannot refuse an
+    entry by accident (the prompt says the key was not an answer and waits). `vault_copy` checks that
+    answer instead of asking: it never
+    prompts, never waits, and refuses with the reason. There is **no** permission for "any entry",
+    and never will be: one entry, one decision. **Your answer is final for what it covers.** A no
+    stands for the whole session; only you can re-open it, by asking again on purpose
+    (`again: true`). A one-time yes is used up by the one copy it allowed, and asking for another
+    copy is a new question. A session yes is never asked about again — not by the agent, not with
+    `again: true` — so the only way to take a session permission back is to close the window. When
+    a question does come back, it names the answer it replaces, so it never looks like a fresh
+    request. Every grant is held in the reader's memory only — never written to disk, never valid in
+    another session. Why this exists alongside the logging: putting a password on the clipboard
+    **replaces what you had there**, and invariant 12 means nothing in this program can put it back.
+    The log tells you afterwards; this asks you first. The window still records every ask, grant,
+    refusal, copy and expiry, and the close summary counts copies per entry — the gate is not a
+    replacement for being told, it is the step before it.
 
 ## The approver window: who launches vs who types
 
@@ -103,7 +139,7 @@ and simple:
 | What                                   | At rest (kdbx) | To the agent, through our tools |
 | -------------------------------------- | -------------- | ------------------------------- |
 | Main vault master password             | required to open | **never** — typed at a keyboard into another process (invariant 1) |
-| Entry **password field**               | encrypted | **never** — `show` reports it as `PROTECTED`; no tool requests it; flows that move values (generate/stage/rotate) print only length + fingerprint |
+| Entry **password field**               | encrypted | **never** — `show` reports it as `PROTECTED`; no tool requests it; flows that move values (generate/stage/rotate) print only length + fingerprint. `vault_copy` may place it on **your** clipboard for ~10 s so a human or a paste keystroke can use it — a channel to you, not to the agent, and never read back (invariant 12) |
 | Attachment **contents**                | encrypted | **never fetched** — tools handle only name, size and sha256 (integrity receipts). Note: a sha256 of a tiny, guessable file is a commitment; contents stay unseen, but don't attach 20-byte "secret" text files as if they were passwords |
 | Entry paths / groups / titles          | encrypted | visible — these are the labels the design is built to expose |
 | Username, URL, notes                   | encrypted | visible — treat any text you stage or any notes you write as agent-readable |
@@ -130,6 +166,11 @@ the only value that stays invisible is the one in the password field.**
   fingerprints and lengths — never values.
 - Read main-vault entry **paths and metadata only** (`vault_search`, `vault_get`), and only
   while a human-typed reader session is open. Secret values never travel this path.
+- Put one entry's password on the user's **clipboard** for ~10 s (`vault_copy`) so that it can be
+  *pasted* into a login box, a web form or a human's hands. keepassxc-cli writes it; the agent
+  never receives it and may not read the clipboard afterwards (invariant 12). Needs the same
+  reader session as the reads, **and your permission for that exact entry** (`vault_copy_allow`,
+  invariant 13) — no permission, no copy. Every ask, grant, copy and clear is logged in that window.
 - Read/write `provenance.json` (and `pending-request.json`, `state.json`) — non-secret
   metadata files, agent-visible by design.
 
@@ -141,6 +182,12 @@ the only value that stays invisible is the one in the password field.**
 - Ever read or hear the master password: both the approver's and the reader's prompts are
   keyboard input to other processes' consoles; the reader's file protocol carries commands
   and metadata results, never the password.
+- Read the clipboard back. `vault_copy` **writes** it; no tool in this server reads it, no
+  clipboard-read tool may ever exist (the tool-list test enforces that), and the agent is
+  obligated not to read it by any other route either. That last part is contractual — the harness
+  still has a shell, and `Get-Clipboard` is its tool, not ours — so the honest statement is: this
+  program never creates that path, and an agent that goes looking for one is breaking the contract
+  in its tool description and invariant 12.
 - Merge, promote, or delete anything in the main vault. Only the terminal approver can.
 - Target vaults other than the configured ones.
 - Persist anything to the vault without an explicit `y` + master password from a human
@@ -167,6 +214,17 @@ the only value that stays invisible is the one in the password field.**
   to pop a password prompt (`vault_reader_open`); the human still types, should verify the
   identity banner, and should close the session when done (`vault_reader_close`) instead
   of letting it idle out. Reads it enables are metadata-only regardless.
+- **The clipboard is shared with your OS and other apps — and that risk is yours, unchanged by
+  this tool.** `vault_copy` opens no new trust boundary: you typed the master key yourself into a
+  window the agent cannot read, and the value lands on the same system clipboard a manual Ctrl+C
+  in the KeePassXC desktop app would have used. Whatever else reads that clipboard (clipboard
+  history, cloud sync, another app) is the exposure you already accept when you copy a password by
+  hand. The differences are that ours clears itself in ~10 s, logs every copy and every expiry in
+  the reader window, and never reads it back (invariant 12).
+- **Pasting can bring a value back through a side door.** If the agent pastes into a field that
+  renders as plaintext, and a browser tool then returns page text or a screenshot of it, the value
+  is in model context — recorded nowhere. The tool description therefore limits the paste to
+  masked/password inputs and forbids reading back that part of the page afterwards.
 - A compromised *terminal* (keylogger) or a human who approves without reading the
   dry-run diff defeats the flow — that is the human gate's trust, by definition.
 - keepassxc-cli bugs, KeePassXC format weaknesses, and OS-level credential theft are out
