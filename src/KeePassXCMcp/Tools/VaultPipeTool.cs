@@ -48,7 +48,7 @@ public static class VaultPipeTool
         "the answer. Keep the command simple and read-only where you can; you are running it as the " +
         "user at the reader window, on this machine.")]
     public static async Task<string> PipeAsync(
-        [Description("Exact entry path in the main vault, e.g. 'Services/infra/docker-ui'. Its PASSWORD field is what the command receives.")] string entryPath,
+        [Description("Exact entry path in the main vault, e.g. 'Network/router-admin'. Its PASSWORD field is what the command receives.")] string entryPath,
         [Description("The program to run — must be identical to the one you were given permission for (no shell wrapper).")] string command,
         [Description("The command's arguments, one array element each — identical to what vault_pipe_allow showed the human. The secret is not among them.")] string[]? args = null,
         [Description("How long the command may run, in seconds (default 30, maximum 300). Only raise it for work you expect to be slow; the reader answers one request at a time.")] int timeoutSeconds = 0)

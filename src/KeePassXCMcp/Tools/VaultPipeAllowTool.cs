@@ -31,7 +31,7 @@ public static class VaultPipeAllowTool
         "history and in error messages. If you do not have the value (you should not), this is the " +
         "flow that gives it to a program without giving it to you.")]
     public static async Task<string> AllowAsync(
-        [Description("Exact entry path in the main vault, e.g. 'Services/infra/docker-ui'. Its PASSWORD field is what would be handed to the command.")] string entryPath,
+        [Description("Exact entry path in the main vault, e.g. 'Network/router-admin'. Its PASSWORD field is what would be handed to the command.")] string entryPath,
         [Description("The program to run, e.g. 'ssh' or 'docker'. No shell is involved, so this is a real executable name — the human sees it verbatim before agreeing.")] string command,
         [Description("The command's arguments, one array element each, exactly as you would type them (they are not re-parsed by a shell). The secret is NOT one of them; vault_pipe writes it on the command's stdin.")] string[]? args = null,
         [Description("true = deliberately revisit a decision that CAN change: a refusal, or a one-run permission whose run has happened. A yes that still stands is never re-asked — the existing answer is returned and the human is not interrupted. Default false.")] bool again = false)

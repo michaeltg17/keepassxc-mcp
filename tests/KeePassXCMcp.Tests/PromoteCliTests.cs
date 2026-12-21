@@ -214,13 +214,15 @@ public class PromoteCliTests
         await window.PressCtrlCAsync();
 
         if (!await window.WaitUntilShownOrEndAsync("Aborted (Ctrl+C)", "the window taking the interrupt", 20))
-            // Not every terminal hands an interrupt to the program in a way a program can read. Writing
-            // 0x03 into a Windows ConPTY reaches the child as neither a key nor a console signal
-            // (verified against a probe: the child sees nothing at all), so there is no keystroke here
-            // for the app to act on — while a POSIX pty with ISIG delivers it as SIGINT, which is why
-            // the Linux half of the gate really does run this. And what a real terminal emulator sends
-            // is MANUAL_TEST.md step 8's question. Passing here would be a lie and failing would blame
-            // the app for its terminal, so the test says which platform could not perform the gesture.
+            // Not every terminal hands an interrupt to the program in a way a program can read. On this
+            // machine's Windows console host, writing 0x03 into the ConPTY reaches the child as neither
+            // a key nor a console signal (measured with a probe: the child sees nothing at all), so
+            // there is no keystroke here for the app to act on — while a POSIX pty with ISIG delivers it
+            // as SIGINT, and so does the ConPTY of the CI windows runner, whose leg runs this test and
+            // passes it. The skip is about the host, never about "Windows". And what a real terminal
+            // emulator sends is MANUAL_TEST.md step 8's question.
+            // Passing here would be a lie and failing would blame the app for its terminal, so the test
+            // says which host could not perform the gesture.
             Assert.Skip("this host's pty does not deliver Ctrl+C to the child: nothing arrived to be answered");
 
         // then: a clean no-op abort with an honest explanation; everything stays put

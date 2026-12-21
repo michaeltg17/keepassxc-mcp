@@ -120,6 +120,36 @@ public class PipeFlowTests
     }
 
     [RequiresPipeFact]
+    public async Task AnEntryPathWithASpaceAndNoGroup_IsTheSameFlow()
+    {
+        // Real vaults name entries like people, not like identifiers: this vault's own entry for this
+        // task sits at the top level and is called "Docker UI". The path travels as ONE argv element
+        // to keepassxc-cli (`show -q -s -a Password`) and as one JSON string over the reader protocol,
+        // so a space and an empty group must be ordinary — and a flow that only works for `a/b/c`
+        // would fail the first real entry the operator reaches for.
+        using var h = await VaultHarness.CreateAsync();
+        var secret = "pipe-space-" + Guid.NewGuid().ToString("n");
+        var added = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+            "Docker UI", new Secret(secret), "root-level entry, spaced name", "svc-user", "https://example.test");
+        Assert.True(added.Success, added.FailureSummary);
+
+        using var reader = ClipboardHarness.StartReader(h, ["a"]);
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+        await using var client = await ClipboardHarness.ConnectAsync(h);
+
+        const string path = "Docker UI";
+        var allow = Text(await client.CallToolAsync("vault_pipe_allow", Args(path, StdinEchoProbe.Command, StdinEchoProbe.Args)));
+        allow.Should().Contain("Allowed for this session").And.Contain(path);
+
+        var ran = Text(await client.CallToolAsync("vault_pipe", Args(path, StdinEchoProbe.Command, StdinEchoProbe.Args)));
+        ran.Should().Contain("exited with code 0").And.Contain(Redact.Marker).And.NotContain(secret);
+
+        // The entry was found by that name: a missing entry answers as a missing entry, and this did not.
+        await ClipboardHarness.CloseAndKillAsync(h, reader);
+        ReaderProtocolFilesTests.AssertNoSecretBytes(h.Paths, secret);
+    }
+
+    [RequiresPipeFact]
     public async Task CommandThatDoesNotExist_IsAnsweredHonestly()
     {
         // This one goes through the reader protocol directly rather than MCP because the claim is
