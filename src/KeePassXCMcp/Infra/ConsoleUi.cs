@@ -250,7 +250,11 @@ public sealed class ConsoleUi
 
     /// <summary>A titled group of content, drawn as one square-cornered card on the rich
     /// path; plain: writes nothing — the rows alone are today's whole output. Disposing
-    /// closes the card.</summary>
+    /// closes the card and hands the pen back to the card it was opened inside, so a card
+    /// inside a card nests: the inner one becomes a child of the outer one, and the rows
+    /// written after it stay inside the outer card. No shipped surface nests today, but the
+    /// API accepts it, and an accepted call that renders in the wrong order is the kind of
+    /// defect that never announces itself.</summary>
     public SectionScope Section(string title) => new(this, title);
 
     public sealed class SectionScope : IDisposable
@@ -259,11 +263,18 @@ public sealed class ConsoleUi
         private readonly string _title;
         private readonly List<IRenderable>? _children;
 
+        /// <summary>The card this one was opened inside (null at the top level). Captured because
+        /// Dispose must resume that one, not clear the collection: dropping it to null printed every
+        /// later row loose — below the inner card, outside both — and drew the outer card last,
+        /// holding only what came before the inner one.</summary>
+        private readonly List<IRenderable>? _outer;
+
         internal SectionScope(ConsoleUi ui, string title)
         {
             _ui = ui;
             _title = title;
-            if (ui._ansi is null) return;
+            if (ui._ansi is null) return; // plain path: no children, nothing collected, not one byte moves
+            _outer = ui._collecting;
             _children = [];
             ui._collecting = _children;
         }
@@ -276,7 +287,9 @@ public sealed class ConsoleUi
         public void Dispose()
         {
             if (_children is null) return;
-            _ui._collecting = null;
+            // Back to the enclosing card BEFORE drawing this one: that is what makes the panel a child
+            // of the outer card instead of a block printed after it.
+            _ui._collecting = _outer;
             var panel = new Panel(new Rows(_children))
             {
                 Header = new PanelHeader(_ui.Tint(_title, Tone.AccentStructural)),

@@ -63,6 +63,11 @@ public class ConsoleUiTests
     private static string Content(string s) =>
         System.Text.RegularExpressions.Regex.Replace(s, @"\u001b\[[0-9;]*m", "");
 
+    /// <summary>How many vertical card borders one line carries. In this console a card draws one left
+    /// and one right border on every row it contains, so the count says how many cards a row is inside —
+    /// which is what "nested" has to mean before the word means anything.</summary>
+    private static int Borders(string line) => line.Count(c => c == '│');
+
     [RequiresCliFact]
     public async Task RichStatus_SectionsAsCards_AndRedaction_NoSecrets()
     {
@@ -82,6 +87,69 @@ public class ConsoleUiTests
         text.Should().Contain("┌").And.Contain("Setup").And.Contain("Staging").And.Contain("Sessions")
             .And.Contain("Inbox/RichEntry").And.Contain("[REDACTED");
         text.Should().NotContain(VaultHarness.StagingPassword);     // redaction is content, not color
+    }
+
+    [RequiresCliFact]
+    public async Task NestedSections_NestAsOneCard_AndTheRowAfterTheInnerCardStaysInside()
+    {
+        //Given the probe mode (#46): a card opened inside another card, with a row before the inner
+        // card, one inside it, and one after it. Nothing shipped nests today, so this is the only way
+        // the case runs in a real process — and the defect it pins renders in the wrong ORDER rather
+        // than throwing, which is exactly how it survived review: the inner card printed, then the
+        // later row printed loose below it, then the outer card printed LAST holding only the first row.
+        using var h = await VaultHarness.CreateAsync();
+
+        //When the probe runs forced-rich on piped stdio
+        var (exit, stdout, _) = await RunAsync(h, rich: true, "console-probe");
+        exit.Should().Be(0);
+        stdout.Should().Contain("\u001b[");
+        var text = Content(stdout);
+
+        //Then: both cards exist and the outer one CONTAINS the inner — the outer card's title comes
+        // first and its bottom border comes last, with the inner card entirely between them.
+        var outerTitle = text.IndexOf("OuterCard", StringComparison.Ordinal);
+        var innerTitle = text.IndexOf("InnerCard", StringComparison.Ordinal);
+        var innerBottom = text.IndexOf('└', innerTitle);
+        var outerBottom = text.LastIndexOf('└');
+        outerTitle.Should().BeGreaterThan(-1, "the outer card is drawn");
+        innerTitle.Should().BeGreaterThan(outerTitle, "the inner card is drawn inside it, not before it");
+        innerBottom.Should().BeInRange(innerTitle, outerBottom);
+        outerBottom.Should().BeGreaterThan(innerBottom);
+
+        //Then: the row written after the inner card closed is BACK inside the outer card — that is the
+        // reattaching half of the fix. Its line carries the outer card's border (left and right: exactly
+        // one card's worth) and it sits between the inner card's bottom border and the outer card's.
+        // Before the fix this row printed loose, with no border at all, after the inner card.
+        var afterRow = text.Split('\n').Single(l => l.Contains("row-reattached"));
+        afterRow.TrimStart().Should().StartWith("│", "inside the outer card, not loose output");
+        Borders(afterRow).Should().Be(2, "one card's worth of border — the inner card is closed");
+        text.IndexOf("row-reattached", StringComparison.Ordinal).Should().BeInRange(innerBottom, outerBottom);
+
+        //Then: the nested row really is inside both cards — two cards' worth of border on its line — so
+        // nesting is containment, not two cards printed one after the other.
+        var nestedRow = text.Split('\n').Single(l => l.Contains("row-nested"));
+        Borders(nestedRow).Should().Be(4, "the outer card's border and the inner card's border");
+
+        //Then: nothing was lost on the way — every row that was written is present (SPEC/SECURITY:
+        // decoration may degrade, content may not).
+        text.Should().Contain("row-outside").And.Contain("row-nested").And.Contain("row-reattached");
+    }
+
+    [RequiresCliFact]
+    public async Task NestedSections_PlainPath_DrawsNoCards_MovesNotOneByte()
+    {
+        //Given the same probe, run the way every machine consumer runs it: piped stdio, no force flag
+        using var h = await VaultHarness.CreateAsync();
+
+        //When the probe runs plainly
+        var (exit, stdout, _) = await RunAsync(h, rich: false, "console-probe");
+
+        //Then: byte for byte, the rows alone — the exact `key<pad>: value` alignment of the plain path,
+        // no box drawing, no escapes. `_collecting` stays null here, so a fix to nesting may not reach
+        // this stream at all.
+        exit.Should().Be(0);
+        stdout.ReplaceLineEndings("\n").Should().Be(
+            "before  : row-outside\ninside  : row-nested\nafter   : row-reattached\n");
     }
 
     [RequiresCliFact]

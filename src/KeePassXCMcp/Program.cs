@@ -29,6 +29,8 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
         return RunAuditVerb();
     case "status":
         return RunStatus();
+    case "console-probe":
+        return RunConsoleProbe();
     case "version" or "--version" or "-v":
         Console.WriteLine($"keepassxc-mcp {AppInfo.Version}");
         return 0;
@@ -450,6 +452,27 @@ static int RunStatus()
     }
 
     ui.Line("main vault password: never in config, never on disk, never in this process — only the interactive `promote` mode reads it from you.", Tone.Faint);
+    return 0;
+}
+
+/// <summary>A card inside a card, with a row before the inner card, one inside it, and one after it.
+/// Test hook (issue #46): no shipped surface nests today, so without this the nesting case could only
+/// be exercised from inside the assembly — and the bug it pins renders in the wrong ORDER rather than
+/// throwing, which is how it stayed invisible. Deliberately absent from PrintUsage and deliberately
+/// config-free: like the KEEPASSXC_MCP_RICH / KEEPASSXC_MCP_WIDTH hooks it runs under, it is a probe of
+/// the renderer, not a command a person is meant to type.</summary>
+static int RunConsoleProbe()
+{
+    var ui = ConsoleUi.ForStdout();
+    using (var outer = ui.Section("OuterCard"))
+    {
+        outer.Kv("before", "row-outside", 8);
+        using (var inner = ui.Section("InnerCard"))
+        {
+            inner.Kv("inside", "row-nested", 8);
+        }
+        outer.Kv("after", "row-reattached", 8);
+    }
     return 0;
 }
 
