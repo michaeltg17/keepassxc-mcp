@@ -112,7 +112,9 @@ from that.
     rotating a credential repeats — and a command that differs by one argument is a new question. The
     stricter scope is because the exposure is different: a paste lands in a field you are looking at,
     while a command can send the value to another machine, write it into a file, or transform it.
-    The value is handed to that command on **standard input** only — never as an argument (arguments
+    The value is handed to that command on **standard input** only — the value and one line feed, nothing
+    else, never a carriage return, so a program that reads a line gets exactly the value and not the
+    platform's line break — never as an argument (arguments
     are visible in the process list, in shell history, in crash dumps, and in any error that echoes the
     command line) and never in its environment (readable for the child's whole lifetime by anything that
     can read its `/proc/<pid>/environ`, and `ps e` shows it). The reader reads the password out of the

@@ -34,6 +34,15 @@ public static class ValuePipe
     /// receive, and a long output is where an unmasked value would hide.</summary>
     public const int MaxOutputChars = 4_000;
 
+    /// <summary>The exact bytes a value-injecting child receives on its standard input: the value,
+    /// then ONE line feed. Named because it is a contract, not a formatting detail — it is what a tool
+    /// reading a secret from stdin (this project's own `stage`, `docker login --password-stdin`, a
+    /// script's `read`) parses, and it has to be the same on every platform. Never `WriteLine`:
+    /// `Environment.NewLine` is CRLF on Windows, and a consumer that reads a line keeps the carriage
+    /// return (measured on the first real use: a command built a JSON body from the value and the API
+    /// answered 400, because a raw CR is not legal inside a JSON string).</summary>
+    public static string StdinPayload(string value) => value + "\n";
+
     public static async Task<PipeOutcome> RunAsync(
         string command, IReadOnlyList<string> args, string value, TimeSpan timeout,
         IReadOnlyList<string> otherSecrets, CancellationToken ct = default)
@@ -74,12 +83,13 @@ public static class ValuePipe
         var stderrTask = proc.StandardError.ReadToEndAsync(ct);
 
         // One line, then the pipe closes — the same stdin contract as `keepassxc-mcp stage`
-        // (SPEC.md F2.1), so a tool that reads a secret from stdin reads ours too.
+        // (SPEC.md F2.1), so a tool that reads a secret from stdin reads ours too. The contract is
+        // StdinPayload, named and tested on every platform: a raw echo (`cat`) exists only where a
+        // line ending is already LF, so a child alone cannot witness the Windows half of it.
         string? stdinError = null;
         try
         {
-            await proc.StandardInput.WriteAsync(value.AsMemory(), ct);
-            await proc.StandardInput.WriteLineAsync(ct);
+            await proc.StandardInput.WriteAsync(StdinPayload(value).AsMemory(), ct);
             await proc.StandardInput.FlushAsync(ct);
             proc.StandardInput.Close();
         }

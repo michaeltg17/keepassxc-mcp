@@ -20,6 +20,11 @@ public static class StdinEchoProbe
     public static string Command => Cached.Value.Command;
     public static string[] Args => Cached.Value.Args;
 
+    /// <summary>Is the witness a raw byte echo rather than a line reader? `cat` writes back exactly
+    /// the bytes it was given; `findstr` reads LINES and writes its own terminator, so it cannot
+    /// tell one line ending from another. Only the first can witness a line-ending contract.</summary>
+    public static bool IsRawEcho => string.Equals(Command, "cat", StringComparison.Ordinal);
+
     /// <summary>How it would be named in a skip message, so a future reader learns what the
     /// environment lacked rather than being told a platform.</summary>
     public static string Why => Available
@@ -89,5 +94,21 @@ public sealed class RequiresPipeFactAttribute : FactAttribute
             Skip = "no pseudo-terminal available on this host (ConPTY on Windows, pty on Linux)";
         else if (!StdinEchoProbe.Available)
             Skip = StdinEchoProbe.Why;
+    }
+}
+
+/// <summary>For the one claim that needs a byte-exact witness: what the child received on stdin,
+/// verbatim. A line reader like `findstr` re-terminates the line itself and cannot tell LF from
+/// CRLF, so this skips where only a line reader exists — the difference is what is being asserted.</summary>
+public sealed class RequiresRawEchoFactAttribute : FactAttribute
+{
+    public RequiresRawEchoFactAttribute(
+        [CallerFilePath] string? sourceFilePath = null,
+        [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
+    {
+        if (!StdinEchoProbe.IsRawEcho)
+            Skip = "no command here echoes its standard input byte for byte " +
+                   $"(this host has: {(StdinEchoProbe.Available ? StdinEchoProbe.Command : "nothing that reads stdin")})";
     }
 }

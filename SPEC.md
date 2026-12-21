@@ -198,6 +198,14 @@ human-promote gate for all vault writes.
     put on the clipboard, and not held after the run.
   - **Masking happens in the reader**, because only the process that injected the value can mask for it
     (INV-E). The server never sees the value, so it could not do this on the way past.
+  - **The stdin contract is bytes: the value, one line feed, then the pipe closes.** Not `WriteLine` —
+    `Environment.NewLine` is CRLF on Windows, and a consumer that reads a line keeps the carriage
+    return. The first real use caught it: the value was piped over ssh into a command that built a JSON
+    body from what it read, and the endpoint answered **400**, because a raw CR is not legal inside a
+    JSON string. The one consumer that had worked did so by accident (`--hash-password` trims trailing
+    newlines itself). A byte-exact test holds the contract; it needs a raw byte echo (`cat`), so the
+    Linux leg is the one that can run it — a line reader like `findstr` writes its own terminator and
+    cannot tell LF from CRLF, which is the whole difference.
   - Both output pipes are drained from the start — a child that writes more than the OS pipe buffer
     would otherwise sit blocked in a write and look exactly like a timeout — and the output is capped
     (`ValuePipe.MaxOutputChars`), because a long output is where an unmasked value would hide.

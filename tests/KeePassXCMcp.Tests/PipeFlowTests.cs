@@ -179,4 +179,41 @@ public class PipeFlowTests
 
         await ClipboardHarness.CloseAndKillAsync(h, reader);
     }
+
+    [Fact]
+    public void ThePayloadIsTheValueAndOneLineFeed_OnEveryPlatform()
+    {
+        // The first real use of F13 found the bug this pins. The value was piped over ssh into a
+        // command that read stdin and built a JSON body with it; the endpoint answered 400 — a raw CR
+        // is not legal inside a JSON string, and `WriteLine` puts Environment.NewLine there, which on
+        // Windows is CRLF. The consumer that had worked did so by accident: `--hash-password` trims
+        // trailing newlines itself.
+        //
+        // This is asserted here, and not only through a child, because the child witness that sees a
+        // line ending at all is a raw echo (`cat`), which exists on the leg where the line ending was
+        // already LF. Windows is where the defect lived and has no such witness, so the contract is
+        // named (ValuePipe.StdinPayload) and checked where it is written.
+        var value = "pipe-payload-" + Guid.NewGuid().ToString("n");
+        var payload = ValuePipe.StdinPayload(value);
+
+        payload.Should().Be(value + "\n");
+        payload.Should().NotContain("\r");
+        payload.Length.Should().Be(value.Length + 1); // one byte of framing: the line feed, nothing else
+    }
+
+    [RequiresRawEchoFact]
+    public async Task TheChildReceivesTheValueThenOneLineFeed_NotThePlatformsLineBreak()
+    {
+        // The same contract through a real process: cat's output IS its input, byte for byte, so after
+        // masking exactly one marker and one newline may come back. Where only a line reader exists
+        // (findstr writes its own terminator and cannot tell LF from CRLF) this skips — the platform
+        // half is covered by the payload test above.
+        var secret = "pipe-bytes-" + Guid.NewGuid().ToString("n");
+        var outcome = await ValuePipe.RunAsync("cat", [], secret, TimeSpan.FromSeconds(30), []);
+
+        outcome.Ran.Should().BeTrue(outcome.StdinError ?? "the child took the value");
+        outcome.ExitCode.Should().Be(0);
+        outcome.StdOut.Should().Be(Redact.Marker + "\n");
+        outcome.StdErr.Should().BeEmpty();
+    }
 }
