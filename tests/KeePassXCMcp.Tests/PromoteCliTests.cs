@@ -230,7 +230,7 @@ public class PromoteCliTests
             // there is no keystroke here for the app to act on — while a POSIX pty with ISIG delivers it
             // as SIGINT, and so does the ConPTY of the CI windows runner, whose leg runs this test and
             // passes it. The skip is about the host, never about "Windows". And what a real terminal
-            // emulator sends is MANUAL_TEST.md step 8's question.
+            // emulator sends is MANUAL_TEST.md's Ctrl+C probe.
             // Passing here would be a lie and failing would blame the app for its terminal, so the test
             // says which host could not perform the gesture.
             Assert.Skip("this host's pty does not deliver Ctrl+C to the child: nothing arrived to be answered");

@@ -51,7 +51,7 @@ Read before making changes in this repo.
   skips — while the GitHub `windows-latest` runner's ConPTY **does** deliver it, and the Windows leg of
   the gate runs that test and passes it (measured: that leg reports 0 skipped, and reported 0 at 77/77
   back on Dec 17). So never write "it skips on Windows" — name the host. What a real terminal emulator
-  sends is MANUAL_TEST.md step 8 and stays there.
+  sends is MANUAL_TEST.md's closing-the-window step and stays there.
 - `reader` and `promote` have ONE way to answer: a keystroke in a real terminal
   (`ApproverConsole`), and they refuse a piped stdin up front. Do not add a line-reading fallback
   back: it would be a second flow no human uses, and it would let a script type a master password

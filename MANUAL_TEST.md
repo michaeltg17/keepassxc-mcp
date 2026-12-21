@@ -1,29 +1,20 @@
 # Manual verification against a real vault
 
-The automated suite (see `AGENTS.md`) fakes nothing, but it runs against throwaway test
-vaults — never the user's real one, and never a real human typing a real password into a
-real terminal window. This drill covers exactly that residue. Run it:
+The automated suite fakes nothing (see `AGENTS.md`), but it runs against throwaway test vaults, in a
+test terminal, on a build output — never your vault, never your terminal, never the binary you
+installed. This file is only what that cannot prove. Everything else it used to ask a human to walk
+is listed at the bottom with the test that proves it, so nobody re-adds a manual step that is already
+covered.
 
-- after each release (PR merged, release published) and after updating the installed binary;
-- whenever `promote`, the merge/verification flow, or the approver-window launcher changes;
-- whenever the `reader` mode, its file protocol, the provenance sidecar, or the
-  generate/stage/rotate flows change (Part B below);
-- whenever the console rendering changes (Part C below).
+Run it after each release (PR merged, release published) and after updating the installed binary, and
+whenever the window launcher, the keystroke/terminal handling, or the console rendering changes.
 
-What the automated suite proves by itself, so this drill does not spend a human re-checking it: every
-window flow is driven by real keystrokes in a real pseudo-terminal (`tests/KeePassXCMcp.Tests/
-PtyTerminal.cs`, see `AGENTS.md`) — opening a reader by typing the master password, the one-key copy
-prompts (`y`/`a`/`n` with no Enter) and keys that are not answers, the approve/deny gate and the
-three password attempts in `promote`, a window that goes away mid-question, and a window that is
-refused when its stdin is a pipe. What only this drill can do is the human half: whether the prompt
-reads as intended, whether the paste really landed on your desktop, and what a REAL terminal
-emulator does with Ctrl+C — a test pty is not one: the Windows one was measured not to deliver that
-interrupt at all, which is exactly why step 8 exists — and what your real vault looks like
-afterwards.
+Two rules hold throughout:
 
-Rules that hold throughout: the main vault password is typed only by the human, only into
-the window — never shown here, never in any tool the agent uses. The window banner is the
-proof of WHICH binary you are testing.
+- The main vault password is typed only by the human, only into the window — never shown in a doc,
+  never in a tool the agent uses.
+- The window's identity banner is the proof of WHICH binary you are testing. Everything below assumes
+  that check passed.
 
 ## Setup
 
@@ -31,7 +22,7 @@ proof of WHICH binary you are testing.
    Confirm it is the release under test: `keepassxc-mcp version`, and `status` shows
    `app version` + a reachable `keepassxc-cli`. (For pre-release verification, install a
    Beta first: `KEEPASSXC_MCP_PRERELEASE=1` before the installer; `version` then reports
-   `0.3.0-beta.N` and the prerelease page names the exact target commit.
+   `<version>-beta.N` and the prerelease page names the exact target commit.
    On Windows the installer only needs the `keepassxc-mcp` process stopped: disabling the
    MCP server in the agent's settings is enough (no need to close the agent); re-enabling
    it starts the new binary.)
@@ -41,263 +32,144 @@ proof of WHICH binary you are testing.
    it is a test entry, safe to delete. Pick a small file with NO secret in it as the
    attachment, and precompute its hash: `Get-FileHash -Algorithm SHA256 <file>`.
 
-## Part A — the promote flow drill
+## 1. Which binary you are actually testing
 
-1. `vault_stage_entry` the marker entry + attachment → the receipt's sha256/size must
-   match the precomputed hash.
-2. `vault_list_staged` → entry path and attachment name/size/sha256 shown.
-3. `vault_promote` → "Promotion request recorded"; nothing merged (main vault untouched).
-4. Ask the human for consent, then `vault_open_approver` → a real window opens.
-   **Verify the banner**: `this executable : <installed path> (v<version>)` and its sha256
-   match `Get-FileHash` of the installed exe. This step is the whole point of the drill —
-   it proves the human is about to type the password into the binary you released.
-5. In the window, walk the flow deliberately:
-   Enter → manifest matches what was staged → `y` →
-   **a wrong password on purpose** → must print `Attempt failed: …` and re-prompt
-   `attempt 2/3` with NOTHING written →
-   **empty Enter** → must print `Empty password — not tried…` and re-prompt `attempt 3/3` →
-   the real password → live `merge --dry-run` diff → `y` → merge + `Verifying promoted
-   entries…` → `OK: 1 entries promoted … staging flushed; pending request cleared.`
-   Exit code of the window process: 0.
+Stage the marker entry (`vault_stage_entry`) and record a promotion request (`vault_promote`), then
+open **both** decision windows — the approver (`vault_open_approver`, or `keepassxc-mcp
+promote-window`) and a reader (`vault_reader_open`, or `keepassxc-mcp reader-window`) — and compare
+each banner against the installed file:
 
-## Success checklist
+- `this executable : <path> (v<version>)` names `%LOCALAPPDATA%\Programs\keepassxc-mcp\…` and the
+  version under test, not a build directory;
+- `its sha256    : …` equals `Get-FileHash -Algorithm SHA256` of that installed `.exe` — computed
+  separately, not read from the app.
 
-- [ ] banner path/version/sha256 = the installed release binary
-- [ ] wrong + empty password consumed attempts, wrote nothing, re-prompted correctly
-- [ ] promote ended `OK`, its own post-merge verification passed (that IS the byte-check —
-      it re-exports and compares hashes inside the flow)
-- [ ] `keepassxc-mcp status`: `staged entries: 0`, `pending request : none`,
-      `last promote` updated to now
-- [ ] with removed staged entries present (e.g. Part B cleanups via `vault_staged_remove`):
-      promote prints the `Excluded removed (Recycle Bin) copies` line and the dry-run diff
-      shows ONLY manifest entries — no `Recycle Bin` lines; after promote the main vault
-      has no Recycle Bin group and no entries under one
-- [ ] the human sees the marker entry in the vault GUI (optional but convincing)
+This is the point of the drill: it is the only check that the human is about to type a real password
+into the binary you released. Every automated test runs the build output, so no test can ever make
+this claim. Do it in **both** windows: each one is where a human types the main vault's master
+password.
+
+## 2. The human path, walked once
+
+For feel, not for measurement. In the approver window: Enter → the manifest matches what was staged →
+`y` → the master-password prompt draws a star per key, never the characters → the live `merge
+--dry-run` diff reads as `+`/`-` lines you can follow → `y` → merge, `Verifying promoted entries…`,
+then `OK: 1 entries promoted …`. Ask yourself only: would a person know what to press, and would they
+trust the diff?
+
+The mechanics of that flow — attempt counting, exit codes, denial, the post-merge verification, the
+staging flush, the Recycle-Bin exclusion — are `PromoteCliTests`' job, not yours. Do not re-check them
+here.
+
+## 3. The paste, on your own desktop
+
+Open a reader for an entry you could actually log in with, let the agent ask (`vault_copy_allow`),
+press `y`, then paste somewhere you can look — Notepad, or a real login box. The value is there, it
+appeared nowhere the agent can read (not the tool result, not the window, not `status`), and it clears
+itself after ~10 s. Then copy a second entry and close the reader while that copy is still counting
+down: the window says it is ending the copy rather than leaving a timer running, and pasting afterwards
+gives nothing.
+
+The whole permission contract is `CopyConsentTests`/`ConsentKeystrokeTests`' job (`y`/`a`/`n`, keys
+that are not answers, a standing yes never re-asked, silence granting nothing), and the clipboard
+mechanics are `ClipboardCopyTests`'. What only you can do is confirm the value landed on **your**
+desktop and disappeared — and do the looking yourself: the agent must not read the clipboard to verify
+its own copy (SECURITY.md invariant 12).
+
+## 4. Your eyes in the vault GUI
+
+Open the real vault in KeePassXC. The marker entry (and any test values you staged along the way) is
+there with a real password you have never seen and the agent never had. After a promote, the main vault
+has **no Recycle Bin group** and no entries under one — a removed staged copy must not follow the
+entry home.
+
+## 5. Closing the window
+
+Close a reader both ways, and close an approver window mid-flow: each route owes something different.
+
+- **A reader closed politely** (`vault_reader_close`, or the reader's own close): the summary must be
+  honest — `vault writes : 0`, the copy and command counts matching what actually happened, and the line
+  saying it never read the clipboard;
+- **A reader window closed by closing the window/tab** (the OS-level route, which is what an
+  agent-launched window always is): no summary is expected, but nothing may be left that looks like a
+  live session — `status` afterwards says `reader session  : none`, and the next read answers plainly
+  instead of waiting out its caller's deadline.
+- **The approver window, closed mid-flow** (before you answered `y` or typed a password): it must answer
+  nothing — staging and the pending request stay exactly as they were, and `keepassxc-mcp status` still
+  shows both.
+
+- **A second reader while one is live**: with a reader window open, run `keepassxc-mcp reader` in a
+  terminal you opened. It must refuse **before** asking for a password, name the other window's pid, and
+  say how to close it: one config, one reader. (The suite proves the other half — a window that died
+  never keeps refusing new ones — but nothing proves this refusal yet, so it is yours to look at.)
+
+**Closing the window is the fallback to reach for first**, and the thing to name in any help text: an
+agent-launched or elevated terminal delivers no Ctrl+C to any process at all (measured in the 0.5.0
+beta drill), so "press Ctrl+C" is not a promise you can make about someone else's window.
+
+Ctrl+C stays as a probe, in **a terminal you opened yourself** — not merely a detached window:
+
+- at a `promote` prompt: `Aborted (Ctrl+C). Staging and vault untouched.` — nothing changes, and
+  staging and the pending request are still there afterwards;
+- in a `reader` window: the window closes. Afterwards `status` must say `reader session  : none`, and
+  the next read must answer plainly that no session is open — a reader that ends in any way must leave
+  nothing that could be mistaken for a live one.
+
+If Ctrl+C does nothing at all, that is the terminal, not the app: an embedded pane, an elevated console,
+or a Windows desktop ConPTY (measured) may not deliver the interrupt, and the suite says the same thing
+about its own hosts. So the reader's Ctrl+C exit is one of the few things only you can see: whether it
+still prints an honest session summary, and whether any line it prints ("Nothing was ever read or
+written") is actually true of the session you just had. If you served reads before pressing it, that
+sentence deserves a sceptical look.
+
+## 6. How it looks, in a real terminal
+
+Run `keepassxc-mcp status`, `audit`, `help` with no pipe, in Windows Terminal and in conhost. Every
+section is a titled square-cornered card; card titles purple, borders grey, keys dim, `[REDACTED`
+orange-red, errors red; box glyphs render as boxes, and nowhere do you see literal `[38;2;` text or
+mojibake. There is one rendering and no theme setting — an old `"consoleTheme"` key in a config is
+simply ignored.
+
+The decision windows in a real window (`keepassxc-mcp promote-window`, `keepassxc-mcp reader-window`)
+must put each prompt in a visible box with its key hints and the emphasized `verify before typing any
+password` — and the boxes must not change how input is read: the password is still masked, closing the
+window still ends it cleanly. `NO_COLOR=1` at your own terminal gives plain aligned text with no
+escape sequences at all; that is the one spelling a person can use to ask for no colour, and it wins
+over anything else that is set.
+
+The CONTENT of all of this — section titles, entry paths, redaction markers, hints, and that a pipe
+gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are looking for pixels only.
+
+## Checklist
+
+- [ ] both windows' banner path/version/sha256 = the installed release binary, sha verified with an
+      independent `Get-FileHash`
+- [ ] the flow reads to a person: manifest, `y`, masked password, a diff that reads as `+`/`-`
+- [ ] a copied value reached your desktop, appeared nowhere else, and cleared itself; closing mid
+      countdown ended the copy
+- [ ] the marker entry is in the real vault with a password that never appeared in the conversation; no
+      Recycle Bin group after a promote
+- [ ] every close route was answered honestly: a polite reader close prints a true summary, a killed
+      window leaves nothing that looks like a session, a mid-flow approver close changes nothing; the
+      Ctrl+C probe was run in a terminal you opened
+- [ ] cards, colors and glyphs look right in Windows Terminal and conhost; no literal escape text
 - [ ] no vault paths, secrets, or machine-specific values were written to the repo
 
-## Failure probes (rotate one per release — they exercise the exit contract)
+## Do not test these by hand — the suite asserts them
 
-| probe | expected |
+| you might re-check | already proven by |
 |---|---|
-| 3 wrong passwords at the prompt | `3 password attempts failed…`, exit 1, staging+request kept |
-| `n` at the confirm prompt | `Denied.`, exit 2, nothing changed |
-| Ctrl+C in the window | `Aborted (Ctrl+C).`, exit 130, nothing changed |
-| delete the pending request, rerun promote | refuses with "No pending promotion request", exit 1 |
-
-## Part B — the secret-flow drill (reader, generate, ingest, clipboard, audit)
-
-Run this instead of/in addition to Part A when the reader or secret flows changed.
-The whole part is about one fact: **no secret value ever appears in the agent's
-conversation or in any tool output** — you verify that with your own eyes in the vault GUI.
-The clipboard step is the other half of the same fact: a value CAN reach your desktop and still
-never reach the conversation, and the agent must not go looking for it there.
-
-1. `vault_generate` a marker secret, e.g. `ManualTest-<version>-gen` (length 20).
-   Receipt shows path/UUID/fingerprint/length — and no value. `keepassxc-mcp audit`
-   (or `vault_audit`) shows it as `generated`, exposed: 0.
-2. Piped ingest: `'piped-test-value' | keepassxc-mcp stage --label ManualTest-<version>-piped`.
-   The value must never appear in the command's output. Audit shows it as `piped`.
-3. File ingest: put a one-line throwaway value in a temp file (e.g.
-    `'file-test-value' | Out-File $env:TEMP\mt.key`), then `vault_stage_value` with label
-    `ManualTest-<version>-file` and ONLY `valueFile` → receipt tags `imported-from-file`,
-    the value appears nowhere in the output, the file stays untouched on disk. Audit keeps
-    exposed: 0. (CLI form: `keepassxc-mcp stage --label … --file …` — same tag, no stdin.)
-    Remove/re-stage follow-up (the 0.4.0 parked-copy fix): `vault_staged_remove` that entry
-    → receipt says RECYCLED and `vault_list_staged` no longer lists it; then re-stage the
-    same label with the same `--file`/`valueFile` → it must succeed AND the entry must
-    appear in the listing again — a live entry, no GUI restore, no ghost under Recycle Bin.
-    AND it must SAY so: the text names the superseded copy (`ReplacedRecycledCopy: true` plus the
-    sentence about it). Until 0.5.0 the value flows did the right thing and stayed silent about it
-    (0.4.0-beta.7 drill) — a silent success is how a re-created entry read like an updated one.
-4. `vault_stage_value` with an obvious throwaway value → tagged `seen-by-model`;
-   `vault_audit` now flags it `<-- ROTATE or dismiss`. Then `vault_rotate` that entry →
-   audit is clean again (old fingerprint retired). Open the vault GUI: the entries exist
-   with real passwords you never saw.
-5. Ask the human for consent, then `vault_reader_open` → a reader window opens.
-   **Verify the banner** (path/version/sha256 = the installed binary, same as Part A step 4).
-   In the window: Enter → **a wrong password on purpose** → `Attempt failed`, re-prompt
-   `attempt 2/3` → the real password → `Reader session open`.
-6. `vault_search <term>` → entry PATHS only. `vault_get` on the marker entry → title/
-   username/URL/UUID/notes and `Provenance:` — there is **no password line at all**: the output
-   ends with `The password value is intentionally absent — this tool cannot expose it.` and
-   names `vault_copy_allow`/`vault_copy` as the way to get the value to a paste. The real value
-   appears nowhere. `status` shows `reader session : OPEN (pid …)`.
-7. Clipboard copy (F6, `vault_copy_allow` + `vault_copy`, INV-G). Use a real entry you could log in
-   with — open it in the GUI first so you know the value you are about to see **only** on the
-   clipboard. Ask the agent to copy it, and check the four rules in the **reader window**:
-   - **No ask, no copy.** Before you are asked, a `vault_copy` must be refused: the receipt says
-     there is no permission and names `vault_copy_allow`; the window logs
-     `clipboard NO   : <path> — no permission …`. Nothing lands on the clipboard.
-   - **The keys are y / a / n.** The prompt names the entry, says it replaces your clipboard and
-     clears in ~10 s, and lists them. Press `y` → `clipboard allow: '<path>' — allowed: this entry,
-     one copy`. The copy works once; a second copy of the same path is refused and the window says
-     the permission is spent.
-   - **a = this entry, for the session.** Ask about another entry and press `a` → `allowed: this
-     entry, for the whole session`. Now several copies in a row work with **no further prompt** — and
-     `vault_copy_allow` on a decided entry answers without interrupting you (`clipboard check:` in the
-     window).
-   - **n = no — and no other key answers anything.** The refusal sticks: a copy is refused with "the
-     human said no", and asking again does not prompt you; only a deliberate `again:true` re-opens
-     it. Try a stray key at a prompt (Enter, Esc, any other letter): it must say
-     `'<key>' is not an answer — nothing was recorded`, re-show the key line, and leave the question
-     open. Nothing may be granted or refused by accident.
-   - **A yes that still stands is never asked again.** After `a`, ask about that entry again with
-     `again:true`, and do the same for an entry whose one-copy grant has not been used: **no prompt
-     may appear at all**. The answer comes back unchanged and the window records the attempt:
-     `clipboard check: <path> — allowed: … (asked again — your earlier answer stands)`. A session
-     permission ends when the window ends, never by re-asking.
-   - **A re-ask that IS asked names what it replaces.** Only two cases come back to you: a no you
-     are reconsidering, and a one-time permission whose copy is spent. That prompt opens with
-     `you said no to this entry earlier in this session — this answer replaces it` (or `the one copy
-     you allowed … has been used`), and the window logs `clipboard ask  : <path> — re-ask: …`. A
-     first ask never says "re-ask".
-   - **Silence at a prompt decides nothing.** Ignore one and let it time out (the prompt states how
-     long it waits). Re-ask a refusal with `again:true` and stay away from the window: it logs
-     `clipboard none : <path> — nobody answered: your earlier answer still stands (you refused this
-     entry for this session)` — no `clipboard allow` line, nothing granted — and the refusal is still
-     sticky, so a copy is still refused and asking again does not prompt you. A question you never saw
-     must not undo a decision you made, and the agent must be told you were not there rather than that
-     you reconsidered. The same rule holds for `vault_pipe_allow` (`pipe silent  : …`).
-   Then the F6 mechanics, as before: the receipt names the path and the ~10 s deadline and carries
-   no value; in the window you see `clipboard copy : <path> → your clipboard (clears in 10 s)` and
-   about ten seconds later `clipboard clear: <path> — the 10 s timer ended`. Paste somewhere you can
-   look (Ctrl+V into Notepad, or a login box): the real password is there, and it goes away by
-   itself. Confirm the value appeared nowhere else — not in the tool result, not in the window, not
-   in `status`. Then copy a second entry immediately after: the **second** value must still be on
-   the clipboard past the first copy's timeout (the newest copy owns the timer), then clear on its
-   own. Doing this checking is *your* job, not the agent's: it must not read the clipboard to
-   verify its own copy (SECURITY.md invariant 12) — that is exactly what this step is testing.
-7b. One reader at a time (new since the 0.5.0-beta.1 drill, where two open windows made an allowed
-   entry look un-permitted): with a reader session already open, run `keepassxc-mcp reader` in a
-   real terminal. It must refuse *before* asking for a password, name the other pid, and tell you
-   how to close it.
-7c. Pipe to a command (F13, `vault_pipe_allow` + `vault_pipe`, INV-H). Pick a throwaway command that
-   echoes its standard input — `cat` on a POSIX box, `findstr /r .` on Windows — and check this flow's
-   rules in the **reader window**:
-   - **No ask, no run.** A `vault_pipe` before you are asked must be refused, and the window logs
-     `pipe NO      : <path> → <command> — no permission …`. Nothing ran.
-   - **The prompt shows the whole command line**, not just the entry: `command  : cat`, plus the lines
-     saying the password goes on that command's standard input only and its output comes back masked.
-     Press `y` → `pipe allow   : '<path>' → cat — allowed: this command, one run`; `a` instead gives
-     `allowed: this command, for the whole session`.
-   - **The value reached the command, and the mask held.** The receipt must show `exited with code 0`
-     and a `stdout` section where your password reads `[REDACTED]` — the echo proves the child really was
-     handed it, the marker proves it was masked. The password appears nowhere else: not in the receipt,
-     not in the window, not in `status`, not in the reader's protocol files. (Check the output really is
-     the masked echo rather than an empty result — an empty `stdout` would pass the same check by
-     accident.)
-   - **The permission is for that exact command.** With a session grant for `cat`, ask the agent to run
-     `cat` with one extra argument: it must be refused, and the reason must name the command you did
-     allow and say this is a different one. A permission that widened itself is the bug this checks.
-   - **A run spends the permission, and a bad command is answered honestly.** After `y`, a second run is
-     refused with the one-time permission spent. A program that does not exist comes back as
-     `could not start '<name>'` with a non-zero exit — an ordinary answer, not a crash.
-   - Then close the window and read the summary: `pipe asks : N` and `commands run : N` must be
-     truthful and counted **apart from** `copy asks` / `clipboard copies`.
-8. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
-   path once: run `keepassxc-mcp reader` yourself in a real terminal, close with Ctrl+C.
-   (Ctrl+C must be tested in a REAL terminal: an embedded terminal — an agent pane, an xterm/conpty host, or the
-   test suite's own Windows ConPTY, which was measured not to pass that interrupt on at
-   all — may not deliver the interrupt to the app; that is the host,
-   not the reader. Seen in the 0.3.0 beta drill.) The close summary must state
-   `vault writes : 0` and `clipboard copies : N` (and, if you ran one, `commands run : N`) honestly,
-   and say it never read the clipboard.
-    **Close it while a copy is still counting down** (copy an entry, then close within its 10 s): the
-    window must print `clipboard      : this session is ending — clearing that copy now, instead of
-    leaving a timer running`, the reader must exit within a second or two, and pasting afterwards must
-    give nothing. A copy left standing on your desktop — or being cleared minutes later by a process
-    you can no longer see — is the bug this checks.
-9. The idle close, at a timeout **you chose** — the case the built-in 10 minutes hides. Put
-   `"readerIdleMinutes": 1` in the config, open a reader window (step 5), ask for one read so you know it works,
-   then ask it for **nothing** for a minute. Then:
-   - the window's banner said `idle timeout 1 min` when it started — the number you wrote, not the default 10 — and
-     `status`, while no session was open, named that same number;
-   - after the quiet minute the window says it is closing itself and exits: your main-vault password leaves memory
-     without anyone pressing Ctrl+C;
-   - the next read answers plainly (no session is open) instead of hanging, and `status` agrees;
-   - remove the key and the window says `idle timeout 10 min` again; write a number outside 1-240 (say `0`) and the
-     config is **refused**, with the range named — not quietly corrected.
-
-   Until 0.5.0 this step could not be run at all: the timeout was fixed and no test could wait out 10 minutes, so
-   the whole path — banner, timer, close, the read afterwards — had never been seen by anything.
-10. End the task the way the tool contract demands: `vault_audit`, and confirm you would
-   surface anything flagged. Then `keepassxc-mcp status`: provenance summary consistent
-   with the audit (tracked = 4, exposed = 0 after the rotate).
-
-Part B checklist:
-
-- [ ] reader banner path/version/sha256 = the installed release binary
-- [ ] wrong password in the reader window consumed an attempt, opened nothing
-- [ ] no secret VALUE appeared in any tool result, window output, or `status`
-- [ ] `vault_generate` + rotate kept provenance straight (generated/piped/imported-from-file/
-      seen-by-model, rotate clears exposure)
-- [ ] reader closes by request, by Ctrl+C, and disappears from `status`
-- [ ] no copy happened without a permission you gave in the window: refusal before asking; `y` =
-      exactly one copy; `a` = that entry for the session with no further prompts; `n` = refused
-      without a new prompt; `again:true` re-opens a no
-- [ ] a key that is not y/a/n decided nothing: the window said "is not an answer", re-showed the key
-      line, and the same question stayed open (no second `clipboard ask` for it)
-- [ ] a standing yes was never re-asked: `again:true` on it produced no prompt and the window logged
-      "your earlier answer stands"; the only re-asks that appeared were a no being reconsidered and a
-      spent one-time permission, and each named the answer it replaced
-- [ ] the prompt named the entry and warned it replaces your clipboard; a wrong path never produced
-      a prompt
-- [ ] `vault_copy` put the real password on the clipboard and cleared it by itself; the reader
-      window logged the ask, the grant, the copy AND the timer end; no value appeared in any tool
-      result, window line or `status`
-- [ ] two copies in a row: the newer value survived the older copy's timeout, then cleared on its
-      own (the newest copy owns the clear-timer)
-- [ ] closing the reader while a copy was still counting down ended that copy: the window said
-      "this session is ending — clearing that copy now", the reader exited at once, and pasting
-      afterwards gave nothing
-- [ ] a second `reader` window refuses to open while one is live, naming the pid
-- [ ] no command ran without a permission you gave for **that command**: refusal before asking; the
-       prompt showed the full command line; `y` = one run; `a` = that command for the session
-- [ ] `vault_pipe` ran the command and returned its exit code and output with the value masked
-       (`[REDACTED]` where the echo of your password should be); the real value appeared nowhere
-- [ ] a session permission did not widen: the same command with one extra argument was refused, with a
-       reason naming the command you had allowed
-- [ ] an unknown program came back as an honest `could not start '<name>'` with a non-zero exit, not a
-       crash
-- [ ] the close summary says `vault writes : 0`, `copy asks : N`, `clipboard copies : N` and
-       `commands run : N` with the per-entry and per-command lines, and says it never read the clipboard
-- [ ] remove → re-stage: the entry vanished from the listing, then came back live (the
-       re-stage receipt reports it superseded the discarded copy; nothing parked remains)
-- [ ] clean up: remove the four `ManualTest-…-gen/piped/file/seen` entries from staging before
-      promoting anything for real (or promote one on purpose and delete it in the GUI)
-
-## Part C — the console-rendering drill (issue #24)
-
-Run this when the console rendering changed. The automated suite proves the CONTENT of the
-rich path; this part is the part no test can do — how a real terminal LOOKS, and that a
-pipe still gets today's exact plain bytes. There is exactly one console theme: every
-section and every decision prompt is a titled square-corner card. There is no theme
-setting — an old config that still carries a `"consoleTheme"` key simply has it ignored.
-
-1. Plain path first (the machine contract): `keepassxc-mcp status | Out-File check.txt`,
-   and with `$env:NO_COLOR="1"` / `$env:CI="1"` set. All of these must show the same
-   aligned plain text as before — no ANSI junk, no boxes, no glyphs. (MCP stdio mode is
-   untouched either way: its stdout is JSON-RPC.)
-2. Real terminal: run `keepassxc-mcp status`, `audit`, `help` directly (no pipe) in
-   Windows Terminal / conhost. Expect: each section in its own titled card (┌─ corners),
-   purple card titles, grey borders, dim keys, values readable, `[REDACTED` orange-red,
-   warnings orange-red, errors red. Nothing may look garbled (box glyphs = the terminal
-   is fine; literal `[38;2;` text = it is not).
-3. The decision windows, in a real window: `keepassxc-mcp promote-window` (with a staged
-   request) and `keepassxc-mcp reader-window`. Prompts must sit in visible boxes with key
-   hints (`y merge · n keep staging · ctrl+c abort`), the identity banner must emphasize
-   `verify before typing any password`, and the dry-run diff must read as `+`/`-` lines.
-   The reader window's close must show the honest session summary (duration, reads served,
-   writes: 0). Type `y` + a password exactly as in Part A — the boxes must NOT change how
-   input is read (masked password, Ctrl+C still aborts cleanly).
-
-Part C checklist:
-
-- [ ] piped / NO_COLOR / CI output is byte-identical plain text (no escapes at all)
-- [ ] one rendering in a real terminal: sections and prompts as square-corner cards,
-      correctly colored, no literal escape sequences or garbling
-- [ ] prompts, diff colors and hints are decoration: the flow works exactly as in Part A/B
-- [ ] no secret value appears in any themed surface
+| stage/list/promote receipts, the manifest, the dry-run diff, merge + post-merge verification, the staging flush, the exit contract (3 wrong passwords, `n` at the confirm, no pending request, Ctrl+C as a no-op), external-edit warnings, entry UUIDs surviving a promote | `PromoteCliTests`, `McpE2ETests`, `MergeUuidStabilityTests` |
+| remove → re-stage: the entry really vanishes and comes back live, nothing parked under Recycle Bin, the receipt naming the superseded copy | `StagedRemoveTests` |
+| the four ingest origins and their provenance tags, generate/rotate, exposure counts, `audit` and its dismiss | `SecretFlowsTests`, `McpSecretToolsTests` |
+| the reader session: search returning paths only, no password line, protocol files value-free, the three password attempts, the identity banner, a window killed at the OS level leaving a stale session file, that a dead window never blocks a new one, the idle timeout and an out-of-range `readerIdleMinutes` | `ReaderTests`, `ReaderProtocolFilesTests`, `WindowVerbTests`, `ConsentKeystrokeTests` |
+| the copy and pipe permission contract at the prompt: no ask no copy, `y`/`a`/`n`, keys that are not answers, a standing yes never re-asked, a re-ask naming what it replaces, silence deciding nothing | `CopyConsentTests`, `ConsentKeystrokeTests` |
+| the clipboard mechanics: the value on the real clipboard and nowhere the agent can read, the newest copy owning the clear timer, a close ending a running copy | `ClipboardCopyTests` |
+| the pipe flow: permission for that exact command, the value masked in the child's output, a run spending a one-time permission, an unknown program answered honestly | `PipeFlowTests` |
+| `status` and `audit` text, including `status` after a successful promote, and the staging password never being printed | `StatusModeTests`, `ConsoleUiTests` |
+| the CONTENT of the rendered surfaces — cards, titles, redaction markers, hints — plain bytes on a pipe, `NO_COLOR` beating every force flag, a stale `consoleTheme` key ignored | `ConsoleUiTests` |
+| the window-launching verbs: a window or the reason it could not open, never a silent success; a window opening consuming no request and faking no session | `WindowVerbTests`, `ApproverWindowTests` |
+| `reader`/`promote` refusing a piped stdin instead of answering themselves | `TerminalRequirementTests` |
 
 ## Leave-behinds
 

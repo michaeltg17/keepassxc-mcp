@@ -2,8 +2,8 @@ using KeePassXCMcp.Infra;
 
 namespace KeePassXCMcp.Tests;
 
-/// <summary>The keystroke half of INV-G, asserted at the prompt itself (SPEC.md INV-G,
-/// MANUAL_TEST.md Part B step 7). This is not a second, parallel way to drive the flow: the app has
+/// <summary>The keystroke half of INV-G, asserted at the prompt itself (SPEC.md INV-G; the human half
+/// of it is MANUAL_TEST.md's desktop-paste step). This is not a second, parallel way to drive the flow: the app has
 /// one way to answer a prompt — <c>ReadKey</c> + <c>KeyAvailable</c>, one key with no Enter, masked
 /// password entry — and <c>Console.IsInputRedirected</c> follows the real stdin handle, so a pty is
 /// the only way any test can reach it. What this file adds on top of CopyConsentTests is the claim
