@@ -66,15 +66,16 @@ public class ConsoleUiTests
     [RequiresCliFact]
     public async Task RichStatus_SectionsAsCards_AndRedaction_NoSecrets()
     {
-        // given: a harness with staged content — there is one console theme now, no
+        //Given a harness with staged content — there is one console theme now, no
         // setting picks it and nothing selects anything else.
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "RichEntry", "themed status probe");
 
-        // when: `status` runs forced-rich on piped stdio, then: the same truths arrive —
-        // sections as square-cornered cards, entry paths, the redaction marker — with
-        // ANSI color in place.
+        //When `status` runs forced-rich on piped stdio
         var (exit, stdout, _) = await RunAsync(h, rich: true, "status");
+
+        //Then: the same truths arrive — sections as square-cornered cards, entry paths, the
+        // redaction marker — with ANSI color in place.
         exit.Should().Be(0);
         stdout.Should().Contain("\u001b[");                          // themed rendering is on
         var text = Content(stdout);                                 // then the content it carries
@@ -86,7 +87,7 @@ public class ConsoleUiTests
     [RequiresCliFact]
     public async Task StaleConsoleThemeKeyInConfig_IsParsedAway_SingleThemeStillRenders()
     {
-        // given: a config.json from an older install that still carries the removed
+        //Given a config.json from an older install that still carries the removed
         // "consoleTheme" setting — an existing install must keep working: the key is
         // ignored quietly (no error, no warning), and the one theme renders as always.
         using var h = await VaultHarness.CreateAsync();
@@ -105,11 +106,15 @@ public class ConsoleUiTests
     [RequiresCliFact]
     public async Task NoForceNoTerminal_PlainBytesWin_EscapesNeverAppear()
     {
-        // given/when: `status` runs exactly as every other test runs a child (piped,
-        // no forced rich, NO env override), then: the byte shape is today's — aligned
-        // plain keys, no ANSI anywhere — the theme never reaches a machine consumer.
+        //Given a child run exactly the way every other test in this suite runs one: piped stdio, no
+        // forced rich, no env override.
         using var h = await VaultHarness.CreateAsync();
+
+        //When `status` runs that way
         var (exit, stdout, _) = await RunAsync(h, rich: false, "status");
+
+        //Then: the byte shape is today's — aligned plain keys, no ANSI anywhere — the theme never reaches
+        // a machine consumer.
         exit.Should().Be(0);
         stdout.Should().Contain("app version   : " + AppInfo.Version) // exact plain alignment
             .And.NotContain("\u001b[");
@@ -118,45 +123,52 @@ public class ConsoleUiTests
     [RequiresCliFact]
     public async Task NoColorWinsOverForcedRich_PlainBytesExactly_McpStdioStaysJsonRpc()
     {
-        // given: content the themed path would render as cards…
+        //Given content the themed path would render as cards…
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "NoColorEntry", "no-color probe");
 
-        // when: BOTH the harness's force flag and NO_COLOR are set — the one combination nothing set
+        //When BOTH the harness's force flag and NO_COLOR are set — the one combination nothing set
         // before, which is exactly how "NO_COLOR always wins" stayed a docstring claim with an
-        // unreachable branch — then: the human's request wins. Not "fewer colours": plain bytes, with
-        // zero escapes and no box drawing at all, in the exact plain alignment.
+        // unreachable branch
         var (exit, stdout, _) = await RunAsync(h, rich: true, "status", noColor: "1");
+
+        //Then: the human's request wins. Not "fewer colours": plain bytes, with zero escapes and no box
+        // drawing at all, in the exact plain alignment.
         exit.Should().Be(0);
         stdout.Should().Contain("app version   : " + AppInfo.Version)
             .And.Contain("Inbox/NoColor")                       // the same truths, plainly
             .And.NotContain("\u001b[").And.NotContain("┌");
 
-        // and: NO_COLOR's value does not matter, only that it is set (the no-color.org contract) — a
-        // machine consumer that sets it to something odd still gets plain bytes.
+        //When NO_COLOR is set to "0" instead — a value a human would never write
         var (oddExit, oddOut, _) = await RunAsync(h, rich: true, "status", noColor: "0");
+
+        //Then: still plain bytes. Only the presence of the variable matters (the no-color.org contract),
+        // so a machine consumer that sets it to something odd is answered the same way.
         oddExit.Should().Be(0);
         oddOut.Should().NotContain("\u001b[");
 
-        // and: the protocol channel is clean either way. The theme is a presentation for a person at a
-        // terminal; nothing it draws may ever reach the MCP stdout. The SDK client is the strict reader
-        // here — a banner written where JSON belongs breaks the call rather than passing quietly — and it
-        // connects with BOTH flags set, because that combination is where a stray decoration would hide.
+        //When an MCP client connects with BOTH flags set — that combination is where a stray
+        // decoration would hide, and the SDK client is the strict reader here: a banner written where
+        // JSON belongs breaks the call rather than passing quietly
         await using (var both = await ClipboardHarness.ConnectAsync(h, new Dictionary<string, string?>
                    { ["KEEPASSXC_MCP_RICH"] = "1", ["NO_COLOR"] = "1" }))
         {
             var listed = ClipboardHarness.Text(await both.CallToolAsync("vault_list_staged",
                 new Dictionary<string, object?>()));
+
+            //Then: the protocol answer carries the content and nothing the theme draws
             listed.Should().Contain("Inbox/NoColorEntry"); // the same content as the plain CLI, no decoration
         }
 
-        // and once more with the theme actually forced on, so "clean" is not the same as "the theme never
-        // loaded": the protocol answer must be identical under either rendering.
+        //When it connects with the theme actually forced on — so "clean" is not the same as "the theme
+        // never loaded"
         await using (var forced = await ClipboardHarness.ConnectAsync(h, new Dictionary<string, string?>
                      { ["KEEPASSXC_MCP_RICH"] = "1" }))
         {
             var listed = ClipboardHarness.Text(await forced.CallToolAsync("vault_list_staged",
                 new Dictionary<string, object?>()));
+
+            //Then: the answer is identical under either rendering
             listed.Should().Contain("Inbox/NoColorEntry");
         }
     }
@@ -164,15 +176,17 @@ public class ConsoleUiTests
     [RequiresCliFact]
     public async Task RichAudit_ExposedRowsAndRemedy_NoSecretValues()
     {
-        // given: one seen-by-model record (the audit's reason to exist)
+        //Given one seen-by-model record (the audit's reason to exist)
         using var h = await VaultHarness.CreateAsync();
         var prov = ProvenanceStore.Load(h.Paths);
         prov.Upsert("Svcs/Exposed", null, Origin.SeenByModel, "fp1");
         prov.Save(h.Paths);
 
-        // when: `audit` runs forced-rich, then: the table carries the path, the origin,
-        // and the remedy wording — content-level only, never secret values.
+        //When `audit` runs forced-rich
         var (exit, stdout, _) = await RunAsync(h, rich: true, "audit");
+
+        //Then: the table carries the path, the origin,
+        // and the remedy wording — content-level only, never secret values.
         exit.Should().Be(0);
         Content(stdout).Should().Contain("tracked secrets: 1")
             .And.Contain("Svcs/Exposed").And.Contain(Origin.SeenByModel).And.Contain("rotate or dismiss");
@@ -181,32 +195,36 @@ public class ConsoleUiTests
     [RequiresPtyFact]
     public async Task RichPromote_DecisionHintsAndDiff_FullFlowStillWorks()
     {
-        // given: staged content and a recorded request
+        //Given staged content and a recorded request
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "ThemedPromote", "rich approver probe");
         await h.RecordPromotionRequestAsync();
 
-        // when: the human flow runs in a real terminal — which is where the themed path actually
-        // happens now, a pipe being refused outright by anything that prompts — then: it merges,
-        // and the decision chrome (identity line, key hints, manifest) is present. The window is
-        // forced rich so this is the same test here and on a CI runner.
+        //When the human flow runs in a real terminal — which is where the themed path actually happens
+        // now, a pipe being refused outright by anything that prompts. The window is forced rich so this
+        // is the same test here and on a CI runner.
         using var window = await PtyTerminal.StartAsync(h, "promote", PtyTerminal.Render.Rich);
         await window.OpenPromoteSessionAsync(h, approve: true);
+
+        //Then: the merge still works end to end
         window.WaitForExit(120_000).Should().BeTrue();
         window.ExitCode.Should().Be((int)Promoter.Exit.Ok);
+        (await h.MainHasEntryAsync("Inbox/ThemedPromote")).Should().BeTrue();
+        (await h.StagedEntryPathsAsync()).Should().BeEmpty();
+
+        //Then: the decision chrome is present — the diff still says what moved, the entry is named, the
+        // identity emphasis and the decision-step key hint are there.
         var joined = Content(await window.LogAtExitAsync());
         joined.Should().MatchRegex("Added:|Creating missing")             // the diff still says what moved
             .And.Contain("ThemedPromote")
             .And.Contain("verify before typing any password")             // identity banner emphasis
             .And.Contain("y merge · n keep staging · ctrl+c abort");     // the decision-step key hint
-        (await h.MainHasEntryAsync("Inbox/ThemedPromote")).Should().BeTrue();
-        (await h.StagedEntryPathsAsync()).Should().BeEmpty();
     }
 
     [RequiresPtyFact]
     public async Task RichReader_ReadsOnlyChrome_AndHonestCloseSummary()
     {
-        // given: a reader forced-rich, started against a dead server pid so the orphan
+        //Given a reader forced-rich, started against a dead server pid so the orphan
         // guard closes it right after unlock
         using var h = await VaultHarness.CreateAsync();
         using var window = await PtyTerminal.StartAsync(h, "reader", PtyTerminal.Render.Rich,
@@ -217,7 +235,7 @@ public class ConsoleUiTests
         await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt), "the master-password prompt", 60);
         await window.PressAsync(VaultHarness.MainPassword + "\r");
 
-        // then: the READ-session identity is unmistakable, the password prompt explains
+        //Then: the READ-session identity is unmistakable, the password prompt explains
         // itself, the close says why — and the summary states duration/reads honestly.
         window.WaitForExit(60_000).Should().BeTrue("the orphan guard closes the window");
         window.ExitCode.Should().Be(0);
@@ -228,11 +246,12 @@ public class ConsoleUiTests
     [RequiresCliFact]
     public async Task RichUnknownMode_ErrorAndUsageAreThemedButTextual()
     {
-        // given/when: an unknown mode forced-rich, then: same usage block as plain —
-        // the mode list is complete — with the error honestly red (content, not color,
-        // is what we can assert).
+        //Given /when: an unknown mode forced-rich
         using var h = await VaultHarness.CreateAsync();
         var (exit, _, stderr) = await RunAsync(h, rich: true, "frobnicate");
+
+        //Then: same usage block as plain — the mode list is complete — with the error honestly
+        // red (content, not color, is what we can assert).
         exit.Should().Be(2);
         Content(stderr).Should().Contain("Unknown mode: frobnicate")
             .And.Contain("keepassxc-mcp promote").And.Contain("usage:");

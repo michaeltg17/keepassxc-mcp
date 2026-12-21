@@ -11,18 +11,18 @@ public class KeePassCliTests
     [RequiresCliFact]
     public async Task DbCreate_Then_ListAndAddEntry_ShowRoundTrip()
     {
-        // given: a freshly created staging database with no entries at all
+        //Given a freshly created staging database with no entries at all
         using var h = await VaultHarness.CreateAsync();
         (await h.StagedEntryPathsAsync()).Should().BeEmpty();
 
-        // when: a nested group and an entry with multi-line notes are created through
+        //When a nested group and an entry with multi-line notes are created through
         // the CLI wrapper (password on stdin, never on the command line)
         await h.Staging.EnsureStagingAsync();
         await h.Cli.EnsureGroupAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Nested");
         var add = await h.Cli.AddEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Nested/Alpha", "line one\nline two");
         Assert.True(add.Success, add.FailureSummary);
 
-        // then: the flat recursive listing finds it…
+        //Then: the flat recursive listing finds it…
         var entries = await h.StagedEntryPathsAsync();
         entries.Should().Contain("Inbox/Nested/Alpha");
 
@@ -36,14 +36,15 @@ public class KeePassCliTests
     [RequiresCliFact]
     public async Task AttachmentRoundTrip_HashMatchesStored()
     {
-        // given: a 4 KiB file and its independently computed sha256
+        //Given a 4 KiB file and its independently computed sha256
         using var h = await VaultHarness.CreateAsync();
         var source = h.CreateAttachmentFile("report.bin", 4096);
         var sourceSha = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(source)));
 
-        // when: an entry with that attachment is staged into the sandbox, then: the
-        // receipt states exactly the file that went in — name, size, and content hash
+        //When an entry with that attachment is staged into the sandbox
         var (entry, attachments) = await h.StageAsync("Inbox", "WithFile", "notes body", source);
+
+        //Then: the receipt states exactly the file that went in — name, size, and content hash
         entry.Should().Be("Inbox/WithFile");
         var a = Assert.Single(attachments);
         a.Name.Should().Be("report.bin");
@@ -54,14 +55,15 @@ public class KeePassCliTests
     [RequiresCliFact]
     public async Task MergeDryRun_PredictsAdds_WithoutTouchingMain()
     {
-        // given: staged content (entry + attachment) awaiting promotion
+        //Given staged content (entry + attachment) awaiting promotion
         using var h = await VaultHarness.CreateAsync();
         var source = h.CreateAttachmentFile("payload.txt", 256);
         await h.StageAsync("Inbox", "ToMerge", "body", source);
 
-        // when: merge --dry-run is asked what it WOULD do, then: the diff predicts the
-        // add (wording varies by CLI version)…
+        //When merge --dry-run is asked what it WOULD do
         var dry = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword, null, h.StagingPath, VaultHarness.StagingPassword, dryRun: true);
+
+        //Then: the diff predicts the add (wording varies by CLI version)…
         Assert.True(dry.Success, dry.FailureSummary);
         dry.StdOut.Should().MatchRegex("Added:|Creating missing");
 
@@ -74,17 +76,17 @@ public class KeePassCliTests
     [InlineData(true)]
     public async Task Merge_Then_VerifyAttachments(bool mainWithKeyfile)
     {
-        // given: a staged PDF, and a main vault that is password-only or password+keyfile
+        //Given a staged PDF, and a main vault that is password-only or password+keyfile
         using var h = await VaultHarness.CreateAsync(mainWithKeyfile);
         var source = h.CreateAttachmentFile("doc.pdf", 2048);
         var (entry, attachments) = await h.StageAsync("Reports/Q1", "Doc", "pdf body", source);
 
-        // when: the merge runs for real (the keyfile variant must work in one invocation)
+        //When the merge runs for real (the keyfile variant must work in one invocation)
         var merge = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword, h.MainHasKeyfile ? h.KeyfilePath : null,
             h.StagingPath, VaultHarness.StagingPassword, dryRun: false);
         Assert.True(merge.Success, merge.FailureSummary);
 
-        // then: main holds the entry, its attachment is intact — exactly one, right name —
+        //Then: main holds the entry, its attachment is intact — exactly one, right name —
         // and re-hashing what is STORED in main matches the hash staged promised
         (await h.MainHasEntryAsync(entry)).Should().BeTrue();
         var show = ShowParser.Parse(await h.ShowMainAsync(entry));
@@ -99,23 +101,26 @@ public class KeePassCliTests
     [RequiresCliFact]
     public async Task KeyfileVault_RequiresBothCredentialsInOneInvocation()
     {
-        // given: a main vault protected by password AND keyfile
+        //Given a main vault protected by password AND keyfile
         using var h = await VaultHarness.CreateAsync(mainWithKeyfile: true);
 
-        // when: it is opened with the password only (no -k), then: it cannot be opened
+        //When it is opened with the password only (no -k)
         var noKeyfile = await h.Cli.ShowRawAsync(h.MainPath, VaultHarness.MainPassword, null, "anything");
+
+        //Then: it cannot be opened
         noKeyfile.Success.Should().BeFalse();
 
-        // when: both credentials arrive in ONE invocation, then: it opens — the empty
-        // listing succeeds and really is empty
+        //When both credentials arrive in ONE invocation
         var ls = await h.Cli.ListEntryPathsAsync(h.MainPath, VaultHarness.MainPassword, h.KeyfilePath);
+
+        //Then: it opens — the empty listing succeeds and really is empty
         ls.Should().BeEmpty();
     }
 
     [RequiresCliFact]
     public async Task ListEntryPaths_SkipsEmptyGroupSentinels()
     {
-        // given: a database with one entry, one empty group — so keepassxc-cli's
+        //Given a database with one entry, one empty group — so keepassxc-cli's
         // "[empty]" sentinel appears in the listing (bare for a wholly empty db,
         // prefixed "Group/[empty]" otherwise; neither is an entry. Regression: 0.3.0
         // beta parsed "Recycle Bin/[empty]" as a staged entry)
@@ -125,17 +130,18 @@ public class KeePassCliTests
         Assert.True(add.Success, add.FailureSummary);
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "EmptyGroup");
 
-        // when: the flat recursive listing is parsed, then: the real entry is there and
-        // no sentinel ever looks like an entry
+        //When the flat recursive listing is parsed
         var paths = await h.Cli.ListEntryPathsAsync(h.MainPath, VaultHarness.MainPassword, null);
+
+        //Then: the real entry is there and no sentinel ever looks like an entry
         paths.Should().Contain("Keep/Me").And.NotContain(p => p.Contains("[empty]"));
     }
 
     [Fact]
     public void ShowParser_ParsesMultiLineNotesAndAttachments()
     {
-        // given: real `keepassxc-cli show` output with multi-line notes and two attachments
-        var parsed = ShowParser.Parse("""
+        //Given real `keepassxc-cli show` output with multi-line notes and two attachments
+        var raw = """
             Title: Note
             UserName:
             Password: PROTECTED
@@ -148,10 +154,13 @@ public class KeePassCliTests
             Attachments:
               payload.txt (16 B)
               big.bin (1.5 KiB)
-            """);
+            """;
 
-        // when: it is parsed, then: the title is exact, the notes keep their lines and
-        // indentation, and both attachments survive in order with their sizes
+        //When it is parsed
+        var parsed = ShowParser.Parse(raw);
+
+        //Then: the title is exact, the notes keep their lines and indentation, and both attachments
+        // survive in order with their sizes
         parsed.Title.Should().Be("Note");
         parsed.Notes.Should().Be("first line\n  second line");
         parsed.Attachments.Should().HaveCount(2);

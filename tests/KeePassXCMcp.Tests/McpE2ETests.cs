@@ -15,7 +15,7 @@ public class McpE2ETests
     [RequiresCliFact]
     public async Task Initialize_ListTools_Stage_List_Promote()
     {
-        // given: a throwaway main+staging pair and a real MCP server on stdio
+        //Given a throwaway main+staging pair and a real MCP server on stdio
         using var harness = await VaultHarness.CreateAsync();
         var attachment = harness.CreateAttachmentFile("note.md", 900);
 
@@ -28,14 +28,15 @@ public class McpE2ETests
         });
         await using var client = await McpClient.CreateAsync(transport);
 
-        // when: the agent asks what tools exist, then: the four staging-flow tools are
-        // live (the exact full surface is asserted in McpSecretToolsTests)
+        //When the agent asks what tools exist
         var tools = await client.ListToolsAsync();
+
+        //Then: the four staging-flow tools are live (the exact full surface is asserted in
+        // McpSecretToolsTests)
         tools.Select(t => t.Name).Should()
             .Contain("vault_stage_entry", "vault_list_staged", "vault_promote", "vault_open_approver");
 
-        // when: an entry with an attachment is staged over MCP, then: the receipt carries
-        // its sha256 and size
+        //When an entry with an attachment is staged over MCP
         var stage = await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>
         {
             ["group"] = "Inbox/Mcp",
@@ -45,15 +46,21 @@ public class McpE2ETests
         });
         var stageText = Text(stage);
         var expectedSha = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(attachment)));
+
+        //Then: the receipt carries its sha256 and size
         stageText.Should().Contain("Staged into sandbox").And.Contain(expectedSha).And.Contain("900");
 
-        // when: staged content is listed, then: the entry and its attachment appear
+        //When staged content is listed
         var list = await client.CallToolAsync("vault_list_staged", new Dictionary<string, object?>());
+
+        //Then: the entry and its attachment appear
         Text(list).Should().Contain("Inbox/Mcp/McpEntry").And.Contain("note.md");
 
-        // when: vault_promote records the request, then: it promises review — and merges
-        // nothing itself, with the manifest holding exactly the staged content
+        //When vault_promote records the request
         var promote = await client.CallToolAsync("vault_promote", new Dictionary<string, object?>());
+
+        //Then: it promises review — and merges nothing itself, with the manifest holding exactly the
+        // staged content
         Text(promote).Should().Contain("Promotion request recorded").And.Contain("can never merge");
 
         var pending = PendingRequest.TryLoad(harness.Paths);
@@ -65,23 +72,24 @@ public class McpE2ETests
         att.SizeBytes.Should().Be(900);
         att.Sha256.Should().Be(expectedSha);
 
-        // then: the main vault is still untouched — approval is a separate terminal process
+        //Then: the main vault is still untouched — approval is a separate terminal process
         (await harness.MainHasEntryAsync("Inbox/Mcp/McpEntry")).Should().BeFalse();
     }
 
     [RequiresCliFact]
     public async Task StageEntry_BadTitle_ReturnsError_NotCrash()
     {
-        // given: a connected MCP server
+        //Given a connected MCP server
         using var harness = await VaultHarness.CreateAsync();
         await using var client = await ConnectAsync(harness);
 
-        // when: an agent stages an entry whose title contains a path separator,
-        // then: a clean tool error over the protocol — not a crash
+        //When an agent stages an entry whose title contains a path separator
         var result = await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>
         {
             ["title"] = "Evil/Path",
         });
+
+        //Then: the answer is a clean tool error over the protocol — not a crash
         Text(result).Should().Contain("Error");
     }
 
@@ -91,33 +99,34 @@ public class McpE2ETests
     [RequiresCliFact]
     public async Task OpenApprover_Stdio_RefusalsAndLaunchAttempt()
     {
-        // given: a harness with no pending request, then one with a request, under three
-        // configurations — each: when the agent asks to open the approver, then an
-        // honest answer and the request never consumed.
+        //Given a throwaway vault pair and three configurations of the same tool: no request, a request
+        // with the tool disabled, and a request with it enabled.
         using var harness = await VaultHarness.CreateAsync();
 
-        // (a) when: no pending request exists, then: refusal over the real protocol
+        //When (a) the agent asks with no pending request at all
         {
             await using var client = await ConnectAsync(harness);
             var reply = Text(await client.CallToolAsync("vault_open_approver", new Dictionary<string, object?>()));
+
+            //Then: the refusal arrives over the real protocol
             reply.Should().Contain("no pending promotion request");
         }
 
         await harness.StageAsync("Inbox", "Windowed", "body");
         await harness.RecordPromotionRequestAsync();
 
-        // (b) when: a request exists but allowAgentApproverWindow=false, then: refusal —
-        // and the request survives it
+        //When (b) a request exists but the config disables the tool
         harness.WriteConfigFile(harness.Config with { AllowAgentApproverWindow = false });
         {
             await using var client = await ConnectAsync(harness);
             var reply = Text(await client.CallToolAsync("vault_open_approver", new Dictionary<string, object?>()));
+
+            //Then: it refuses, naming the setting — and the request survives the refusal
             reply.Should().Contain("allowAgentApproverWindow is false");
             PendingRequest.TryLoad(harness.Paths).Should().NotBeNull(); // refusal never consumes the request
         }
 
-        // (c) when: the tool is enabled with a request pending, then: a real window or
-        // the honest manual fallback — never a silent nothing
+        //When (c) the tool is enabled and a request is pending
         harness.WriteConfigFile();
         string enabledReply;
         {
@@ -126,6 +135,9 @@ public class McpE2ETests
             if (enabledReply.Contains("opened via"))
                 await ApproverWindowCloser.CloseOpenedWindowAsync(VaultHarness.ServerExePath, TestContext.Current.CancellationToken);
         }
+
+        //Then: a real window or the honest manual fallback — never a silent nothing — and the launcher
+        // never consumed the request it was only opening a window about
         enabledReply.Should().MatchRegex("Approver window opened via|Could not open an approver window",
             "expected a launched window or the honest manual fallback");
         PendingRequest.TryLoad(harness.Paths).Should().NotBeNull(); // the launcher never consumes the request

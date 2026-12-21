@@ -21,7 +21,7 @@ public class TerminalRequirementTests
                 """);
             try
             {
-                // when: the mode is started with its stdin fed from a pipe — a script trying to
+                //When the mode is started with its stdin fed from a pipe — a script trying to
                 // answer the prompts on a human's behalf
                 var psi = new System.Diagnostics.ProcessStartInfo
                 {
@@ -42,8 +42,8 @@ public class TerminalRequirementTests
                 var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
                 await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
 
-                // then: it says what is required, in the verb the human typed, and stops: a usage
-                // exit, no session, no merge attempted, and no pretend-answer taken from the pipe.
+                //Then: it says what is required, in the verb the human typed, and stops: a usage exit, no
+                // session, no merge attempted, and no pretend-answer taken from the pipe.
                 proc.ExitCode.Should().Be(2, $"`{verb}` with a piped stdin must fail as a usage error");
                 stderr.Should().Contain($"keepassxc-mcp {verb}")
                     .And.Contain("real terminal")

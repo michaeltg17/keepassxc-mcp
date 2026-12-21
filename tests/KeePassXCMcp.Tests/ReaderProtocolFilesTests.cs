@@ -45,7 +45,7 @@ public class ReaderProtocolFilesTests
     [RequiresPtyFact]
     public async Task ReaderProtocolFiles_NeverContainSecrets()
     {
-        // given: a main vault with three entries sharing one secret value — one leaked
+        //Given a main vault with three entries sharing one secret value — one leaked
         // byte in any protocol file is enough to fail the scan.
         using var h = await VaultHarness.CreateAsync();
         const string secret = "protocol-file-bytes-77";
@@ -57,28 +57,28 @@ public class ReaderProtocolFilesTests
             Assert.True(add.Success, add.FailureSummary);
         }
 
-        // and: control — raw keepassxc-cli sees the whole flow (search finds every entry
-        // by path, the attribute read prints the value itself), so the protocol-file
-        // absence below is the protocol's doing, not an empty vault.
+        //Then: as a control, raw keepassxc-cli sees the whole flow — search finds every entry by path,
+        // the attribute read prints the value itself — so the protocol-file absence below is the
+        // protocol's doing, not an empty vault.
         var rawSearch = await h.Cli.SearchAsync(h.MainPath, VaultHarness.MainPassword, null, "Secret");
         Assert.True(rawSearch.Success, rawSearch.FailureSummary);
         rawSearch.StdOut.Should().Contain("Inbox/SecretAlpha").And.Contain("Inbox/SecretBeta").And.Contain("Inbox/SecretGamma");
         var rawValue = await h.Cli.ReadAttributeAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/SecretBeta", "Password");
         rawValue.Should().Be(secret);
 
-        // when: a real reader window runs over the exact file protocol the tools use — the
+        //When a real reader window runs over the exact file protocol the tools use — the
         // master password typed at its prompt, as a human types it
         using var window = await PtyTerminal.StartAsync(h, "reader");
         await window.OpenReaderSessionAsync(h);
 
-        // then: tool-style search answers with paths only, and a scan of every file in
+        //Then: tool-style search answers with paths only, and a scan of every file in
         // the config dir (session + command files are live here) holds no value bytes
         var search = await ReaderClient.SendAsync(h.Paths, "search", "Secret", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(search.Ok, search.Error);
         search.Output.Should().Contain("Inbox/SecretAlpha").And.NotContain(secret);
         AssertNoSecretBytes(h.Paths, secret); // mid-session: session + command files on disk
 
-        // when: one exchange is performed RAW so the result file's own bytes can be
+        //When one exchange is performed RAW so the result file's own bytes can be
         // inspected while it is still on disk (ReaderClient deletes it the moment it parses)
         ReaderProtocol.WriteAtomic(h.Paths.ReaderCommandFile, new ReaderCommand { Id = "raw-bytes-probe", Op = "get", Arg = "Inbox/SecretBeta" });
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
@@ -94,9 +94,11 @@ public class ReaderProtocolFilesTests
         Assert.False(ContainsSequence(onDisk, Encoding.UTF8.GetBytes(secret)), "the on-disk result file held the value"); // …never did.
         File.Delete(h.Paths.ReaderResultFile);
 
-        // when: the session is closed, then: clean exit and — after teardown — no file
-        // in the config dir holds the value in any encoding.
+        //When the session is closed
         var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        //Then: clean exit and — after teardown — no file
+        // in the config dir holds the value in any encoding.
         Assert.True(close.Ok, close.Error);
         window.WaitForExit(30_000).Should().BeTrue();
         window.ExitCode.Should().Be(0);

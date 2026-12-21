@@ -61,17 +61,17 @@ public class PromoteCliTests
     [RequiresPtyFact]
     public async Task Approve_MergesVerifiesFlushesAndClearsRequest()
     {
-        // given: a staged entry with a 3 KiB attachment and a recorded promotion request
+        //Given a staged entry with a 3 KiB attachment and a recorded promotion request
         using var h = await VaultHarness.CreateAsync();
         var source = h.CreateAttachmentFile("contract.pdf", 3072);
         await h.StageAsync("Inbox/Legal", "Contract", "signed copy", source);
         var request = await h.RecordPromotionRequestAsync();
         var expectedSha = Assert.Single(request.Attachments).Sha256;
 
-        // when: the human approves ("y") and types the main password once at the prompt
+        //When the human approves ("y") and types the main password once at the prompt
         var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
-        // then: success — the dry-run diff was printed for review (the human's actual
+        //Then: success — the dry-run diff was printed for review (the human's actual
         // review surface), the entry and attachment are in MAIN with a matching hash…
         exit.Should().Be(Promoter.Exit.Ok);
         // the dry-run diff names the entry on the one screen the human reads:
@@ -93,7 +93,7 @@ public class PromoteCliTests
         state.LastPromotedUtc.Should().NotBeNull();
         state.LastMainMtimeUtc.Should().NotBeNull();
 
-        // and: the human's own view agrees with what the flow claims. This is the screen they are told to
+        //Then: the human's own view agrees with what the flow claims. This is the screen they are told to
         // check after a promote ("run status"), so an empty staging, a cleared request and a dated
         // last-promote line have to be TRUE there — a promote that only reports success inside the window
         // and leaves the state page saying otherwise is not finished.
@@ -114,7 +114,8 @@ public class PromoteCliTests
         // source structure wholesale, and the 0.4.0 field run carried a dirty staging
         // bin (group + copies) straight into the main vault. Promote clears the bin
         // after the y and before the dry-run.
-        // given: two staged entries, then one is removed straight from staging with
+
+        //Given two staged entries, then one is removed straight from staging with
         // keepassxc-cli rm (a human tidying up) — which parks it in the Recycle Bin.
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "Keeper", "survives");
@@ -124,7 +125,7 @@ public class PromoteCliTests
         var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Undone");
         Assert.True(rm.Success, rm.FailureSummary);
 
-        // then: listings show exactly the survivor — no Recycle Bin entries, no sentinels;
+        //Then: listings show exactly the survivor — no Recycle Bin entries, no sentinels;
         // the request promises only it; and the merge delivers only it
         var listed = await h.StagedEntryPathsAsync();
         listed.Should().Equal("Inbox/Keeper"); // exact ordered listing
@@ -155,16 +156,16 @@ public class PromoteCliTests
     [RequiresPtyFact]
     public async Task Approve_WithKeyfileVault()
     {
-        // given: a main vault whose protection needs password AND keyfile
+        //Given a main vault whose protection needs password AND keyfile
         using var h = await VaultHarness.CreateAsync(mainWithKeyfile: true);
         var source = h.CreateAttachmentFile("keynote.txt", 128);
         await h.StageAsync("Inbox", "WithKeyfile", "main vault uses keyfile", source);
         await h.RecordPromotionRequestAsync();
 
-        // when: the human approves with the password (the keyfile comes from config)
+        //When the human approves with the password (the keyfile comes from config)
         var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
-        // then: the merge works with the combined credentials, and the flow completes
+        //Then: the merge works with the combined credentials, and the flow completes
         exit.Should().Be(Promoter.Exit.Ok);
         window.Should().MatchRegex("Added:|Creating missing");
         (await h.MainHasEntryAsync("Inbox/WithKeyfile")).Should().BeTrue();
@@ -174,15 +175,15 @@ public class PromoteCliTests
     [RequiresPtyFact]
     public async Task Deny_IsNoOp()
     {
-        // given: a staged entry (with attachment) and a recorded request
+        //Given a staged entry (with attachment) and a recorded request
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "DeniedEntry", "should never merge", h.CreateAttachmentFile("x.bin", 64));
         await h.RecordPromotionRequestAsync();
 
-        // when: the human says no
+        //When the human says no
         var (exit, window) = await RunPromoteAsync(h, "n");
 
-        // then: a pure no-op — nothing moved anywhere, the request survives for a later retry
+        //Then: a pure no-op — nothing moved anywhere, the request survives for a later retry
         exit.Should().Be(Promoter.Exit.Denied);
         window.Should().Contain("Denied");
         (await h.MainHasEntryAsync("Inbox/DeniedEntry")).Should().BeFalse();
@@ -193,11 +194,11 @@ public class PromoteCliTests
     [RequiresPtyFact]
     public async Task NoPendingRequest_Refuses()
     {
-        // when: promote is invoked with no pending request at all
+        //When promote is invoked with no pending request at all
         using var h = await VaultHarness.CreateAsync();
         var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
-        // then: it refuses clearly instead of prompting into a void
+        //Then: it refuses clearly instead of prompting into a void
         exit.Should().Be(Promoter.Exit.Error);
         window.Should().Contain("No pending promotion request");
     }
@@ -205,7 +206,7 @@ public class PromoteCliTests
     [RequiresPtyFact]
     public async Task GivingUpAtThePasswordPrompt_CtrlCAbortsAsNoOp()
     {
-        // given: a staged entry and a recorded request
+        //Given a staged entry and a recorded request
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "Protected", "body", h.CreateAttachmentFile("y.bin", 64));
         await h.RecordPromotionRequestAsync();
@@ -216,7 +217,7 @@ public class PromoteCliTests
         await window.WaitUntilShownAsync(PtyTerminal.MergeQuestion, "the merge question", 60);
         await window.PressAsync("y");
 
-        // when: one password is wrong, so the window is standing at attempt 2/3, and the human decides
+        //When one password is wrong, so the window is standing at attempt 2/3, and the human decides
         // to stop there: Ctrl+C in the window.
         await window.WaitUntilShownAsync("attempt 1/3", "the first password prompt", 60);
         await window.PressAsync("totally-wrong-password\r");
@@ -235,7 +236,7 @@ public class PromoteCliTests
             // says which host could not perform the gesture.
             Assert.Skip("this host's pty does not deliver Ctrl+C to the child: nothing arrived to be answered");
 
-        // then: a clean no-op abort with an honest explanation; everything stays put
+        //Then: a clean no-op abort with an honest explanation; everything stays put
         window.WaitForExit(30_000).Should().BeTrue("a window whose human gave up ends");
         window.ExitCode.Should().Be((int)Promoter.Exit.Cancelled);
         (await window.LogAtExitAsync()).Should().Contain("Attempt failed").And.Contain("Aborted (Ctrl+C)");
@@ -247,15 +248,15 @@ public class PromoteCliTests
     [RequiresPtyFact]
     public async Task WrongThenEmptyThenCorrect_MergesOnThirdAttempt()
     {
-        // given: a staged entry and a recorded request
+        //Given a staged entry and a recorded request
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "Retryable", "body", h.CreateAttachmentFile("z.bin", 64));
         await h.RecordPromotionRequestAsync();
 
-        // when: attempt 1 is wrong, attempt 2 is empty, attempt 3 is right
+        //When attempt 1 is wrong, attempt 2 is empty, attempt 3 is right
         var (exit, window) = await RunPromoteAsync(h, "y", "wrong-one", "", VaultHarness.MainPassword);
 
-        // then: it still merges — and the failures are reported honestly, attempt by attempt
+        //Then: it still merges — and the failures are reported honestly, attempt by attempt
         exit.Should().Be(Promoter.Exit.Ok);
         window.Should().Contain("attempt 1/3").And.Contain("Empty password");
         window.Should().MatchRegex("Added:|Creating missing");
@@ -267,15 +268,15 @@ public class PromoteCliTests
     [RequiresPtyFact]
     public async Task ThreeFailedAttempts_StopsCleanly_KeepsEverything()
     {
-        // given: a staged entry and a recorded request
+        //Given a staged entry and a recorded request
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "Guarded", "body", h.CreateAttachmentFile("w.bin", 64));
         await h.RecordPromotionRequestAsync();
 
-        // when: all three password attempts are wrong
+        //When all three password attempts are wrong
         var (exit, window) = await RunPromoteAsync(h, "y", "wrong-1", "wrong-2", "wrong-3");
 
-        // then: it stops cleanly after the third try, counts them honestly, and keeps
+        //Then: it stops cleanly after the third try, counts them honestly, and keeps
         // staging + request exactly as they were
         exit.Should().Be(Promoter.Exit.Error);
         window.Should().Contain("attempt 3/3").And.Contain("3 password attempts failed");
@@ -287,7 +288,7 @@ public class PromoteCliTests
     [RequiresPtyFact]
     public async Task MtimeWarning_AppearsWhenMainChangedOutsideFlow()
     {
-        // given: a previous promote that recorded an older mtime, then the main vault
+        //Given a previous promote that recorded an older mtime, then the main vault
         // file changed outside the flow — the next merge might miss someone else's edits
         using var h = await VaultHarness.CreateAsync();
         new PromoterState { LastPromotedUtc = DateTimeOffset.UtcNow.AddDays(-1), LastMainMtimeUtc = File.GetLastWriteTimeUtc(h.MainPath).AddMinutes(-30) }.Save(h.Paths);
@@ -296,16 +297,18 @@ public class PromoteCliTests
         await h.StageAsync("Inbox", "MtimeEntry", "body");
         await h.RecordPromotionRequestAsync();
 
-        // when: the human approves anyway, then: the warning is in front of them —
-        // the decision stays theirs, but it is never made blind
+        //When the human approves anyway
         var (_, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+
+        //Then: the warning is in front of them —
+        // the decision stays theirs, but it is never made blind
         window.Should().Contain("WARNING: main vault file changed");
     }
 
     [RequiresPtyFact]
     public async Task VerificationFailure_WhenStagingChangedAfterRequest_KeepsEverything()
     {
-        // given: a request that promises "promote Inbox/Vanishing", but between
+        //Given a request that promises "promote Inbox/Vanishing", but between
         // vault_promote and the approval someone removes the staged entry directly
         // (keepassxc-cli rm → parked in the Recycle Bin). The merge will deliver nothing.
         using var h = await VaultHarness.CreateAsync();
@@ -315,11 +318,11 @@ public class PromoteCliTests
         var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Vanishing");
         Assert.True(rm.Success, rm.FailureSummary);
 
-        // when: the human approves and the merge silently delivers nothing, then:
-        // post-merge verification CATCHES the gap — and staging + request stay exactly
-        // as they are, so the flow can be re-run after the surprise is understood
+        //When the human approves and the merge silently delivers nothing
         var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
+        //Then: post-merge verification CATCHES the gap — and staging + request stay exactly as
+        // they are, so the flow can be re-run after the surprise is understood
         exit.Should().Be(Promoter.Exit.Error);
         window.Should().Contain("verification FAILED")
             .And.Contain("entry not found after merge: Inbox/Vanishing")
@@ -333,8 +336,7 @@ public class PromoteCliTests
     [RequiresPtyFact]
     public async Task SecondPromote_WarnsOnExternalEdits_AndKeepsThem()
     {
-        // given/when: the multi-day case — first promote (no prior state → the honest
-        // note), then the user edits the main vault outside this flow ("GUI")
+        //Given the multi-day case: a first promote with no prior state, which must say so honestly…
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "First", "original");
         await h.RecordPromotionRequestAsync();
@@ -342,18 +344,20 @@ public class PromoteCliTests
         exit1.Should().Be(Promoter.Exit.Ok);
         window1.Should().Contain("no previous promote is recorded");
 
+        //When the user then edits that entry in the main vault, outside this flow ("in the GUI")
         var edit = await h.Cli.EditNotesAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/First", "edited in the GUI after promote");
         Assert.True(edit.Success, edit.FailureSummary);
 
-        // when: new content is staged and a second promote runs, then: the approver is
-        // warned about the external edits, the merge is safe, and BOTH survive —
-        // the GUI edit and the newly promoted entry
+        //When new content is staged and a second promote runs
         await h.StageAsync("Inbox", "Second", "new content");
         await h.RecordPromotionRequestAsync();
         var (exit2, window2) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
+        //Then: the approver is warned that the main vault changed outside the flow
         window2.Should().Contain("main vault file changed since the last promote");
         exit2.Should().Be(Promoter.Exit.Ok);
+
+        //Then: the merge is safe and BOTH survive — the GUI edit and the newly promoted entry
         var show = ShowParser.Parse(await h.ShowMainAsync("Inbox/First"));
         show.Notes.Should().Contain("edited in the GUI after promote");   // external edit survives the merge
         (await h.MainHasEntryAsync("Inbox/Second")).Should().BeTrue();    // and the new content landed

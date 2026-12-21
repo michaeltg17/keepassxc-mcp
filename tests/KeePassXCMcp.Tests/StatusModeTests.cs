@@ -19,9 +19,11 @@ public class StatusModeTests
         };
         psi.ArgumentList.Add("--version");
 
-        // when: the executable is asked for its version, then: exit 0 and a semver banner
+        //When the executable is asked for its version
         using var proc = Process.Start(psi)!;
         var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+
+        //Then: exit 0 and a semver banner
         await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
 
         proc.ExitCode.Should().Be(0);
@@ -30,15 +32,16 @@ public class StatusModeTests
     [RequiresCliFact]
     public async Task Status_PrintsRedactedConfigAndStagingState()
     {
-        // given: one staged entry, one recorded promotion request, and a real config
+        //Given one staged entry, one recorded promotion request, and a real config
         using var harness = await VaultHarness.CreateAsync();
         await harness.StageAsync("Inbox", "StatusEntry", "body");
         await harness.RecordPromotionRequestAsync();
 
-        // when: `status` runs, then: it shows the human state — version, staged content,
-        // pending request — with the staging password REDACTED, never printed…
+        //When `status` runs
         var (exit, stdout, _) = await harness.RunVerbAsync("status");
 
+        //Then: it shows the human state — version, staged content,
+        // pending request — with the staging password REDACTED, never printed…
         exit.Should().Be(0);
         stdout.Should().Contain("app version   : " + AppInfo.Version)
             .And.Contain("staged entries: 1").And.Contain("StatusEntry")

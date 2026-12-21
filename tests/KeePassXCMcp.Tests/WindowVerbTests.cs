@@ -16,7 +16,7 @@ public class WindowVerbTests
     [RequiresCliFact]
     public async Task PromoteWindow_EitherAWindowOrTheReason_NeverConsumesTheRequest()
     {
-        // given: a staged entry and a real promotion request — the thing the window exists to ask about
+        //Given a staged entry and a real promotion request — the thing the window exists to ask about
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "WindowVerb", "body");
         await h.RecordPromotionRequestAsync();
@@ -27,7 +27,7 @@ public class WindowVerbTests
             var (exit, stdout, stderr) = await h.RunVerbCapturingPidAsync(pid => verbPid = pid, "promote-window");
             if (exit == 0)
             {
-                // then: it says a window is open, in words the human can act on — the typing happens
+                //Then: it says a window is open, in words the human can act on — the typing happens
                 // THERE, and this process never sees the password.
                 stdout.Should().Contain("Approver window opened")
                     .And.Contain("type the master password in that window");
@@ -46,9 +46,9 @@ public class WindowVerbTests
                 await ApproverWindowCloser.CloseWindowOpenedByAsync(pid, TestContext.Current.CancellationToken);
         }
 
-        // and: neither outcome touched the request or staging. This verb only opens a window; the yes and
-        // the master password are given in that window, so the request must still be waiting for the flow
-        // that actually consumes it.
+        //Then: neither outcome touched the request or staging. This verb only opens a window; the yes and
+        // the master password are given in that window, so the request must still be waiting for the
+        // flow that actually consumes it.
         PendingRequest.TryLoad(h.Paths).Should().NotBeNull("opening a window is not an answer");
         (await h.StagedEntryPathsAsync()).Should().ContainSingle();
     }
@@ -56,7 +56,7 @@ public class WindowVerbTests
     [RequiresCliFact]
     public async Task ReaderWindow_EitherAWindowOrTheReason_AndNoSessionWithoutAPassword()
     {
-        // given: a real config with a real main vault, and no reader open
+        //Given a real config with a real main vault, and no reader open
         using var h = await VaultHarness.CreateAsync();
         ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse();
 
@@ -79,12 +79,12 @@ public class WindowVerbTests
                 await ApproverWindowCloser.CloseWindowOpenedByAsync(pid, TestContext.Current.CancellationToken);
         }
 
-        // and: a window nobody typed a password into is not a read session — no session file is left for
+        //Then: a window nobody typed a password into is not a read session — no session file is left for
         // the agent to mistake for one, and the one-reader-per-config rule must not be blocked by a ghost.
         ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse();
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse("no password was ever typed");
 
-        // and: the human-facing view agrees (a stale file and a lying status line would be the same bug
+        //Then: the human-facing view agrees (a stale file and a lying status line would be the same bug
         // seen from the other side).
         var (statusExit, statusOut, _) = await h.RunVerbAsync("status");
         statusExit.Should().Be(0);

@@ -18,7 +18,7 @@ public class ClipboardCopyTests
     [RequiresClipboardFact]
     public async Task VaultCopy_PutsTheValueOnTheClipboard_AndNothingTheAgentReadsCarriesIt()
     {
-        // given: a main vault entry whose password only ever travels to the clipboard
+        //Given a main vault entry whose password only ever travels to the clipboard
         using var h = await VaultHarness.CreateAsync();
         var secret = "clipboard-flow-" + Guid.NewGuid().ToString("n");
         await ClipboardHarness.AddMainEntryAsync(h, "Inbox/LoginEntry", secret);
@@ -26,33 +26,36 @@ public class ClipboardCopyTests
         using var reader = ClipboardHarness.StartReader(h, ["a"]); // the human allows this entry, for the session
         await ClipboardHarness.WaitSessionOpenAsync(h);
 
-        // and: permission for that entry, asked the way the agent asks
+        //When the agent asks for permission through the tool it really calls
         await using var client = await ClipboardHarness.ConnectAsync(h);
         var allow = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow",
             new Dictionary<string, object?> { ["entryPath"] = "Inbox/LoginEntry" }));
+
+        //Then: the entry is allowed for the session, and the receipt never carries the value
         allow.Should().Contain("Allowed for this session").And.NotContain(secret);
 
-        // when: the agent calls vault_copy through real MCP, then: the receipt explains the
-        // flow and its deadline — and never contains the value.
+        //When the agent calls vault_copy through real MCP
         var reply = ClipboardHarness.Text(await client.CallToolAsync("vault_copy", new Dictionary<string, object?>
         {
             ["entryPath"] = "Inbox/LoginEntry",
         }));
+
+        //Then: the receipt explains the flow and its deadline — and never contains the value.
         reply.Should().Contain("on the user's clipboard")
             .And.Contain(ReaderProtocol.DefaultClipboardTtlSeconds.ToString())
             .And.NotContain(secret);
 
-        // then: the value really landed on the desktop — and the reader protocol files, which
+        //Then: the value really landed on the desktop — and the reader protocol files, which
         // carry the whole exchange, still hold none of its bytes.
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
             "the copied password (probe says: " + ClipboardProbe.Why + ")", 5);
         ReaderProtocolFilesTests.AssertNoSecretBytes(h.Paths, secret);
 
-        // then: the timer really ends it — the hygiene guarantee, asserted, not documented.
+        //Then: the timer really ends it — the hygiene guarantee, asserted, not documented.
         await Task.Delay(TimeSpan.FromSeconds(ReaderProtocol.DefaultClipboardTtlSeconds + 3), TestContext.Current.CancellationToken);
         ClipboardProbe.ReadTextOrNull().Should().NotBe(secret);
 
-        // then: close it and read the window's own log. It shows what happened to the desktop
+        //Then: close it and read the window's own log. It shows what happened to the desktop
         // (so a human can tell whether a paste landed in time) and never prints the value.
         await client.CallToolAsync("vault_reader_close", new Dictionary<string, object?>());
         await reader.WaitForExitAsync(TestContext.Current.CancellationToken);
@@ -63,7 +66,7 @@ public class ClipboardCopyTests
     [RequiresClipboardFact]
     public async Task CopyTwice_TheNewestCopyOwnsTheClearTimer()
     {
-        // given: two entries, both allowed for the session, and a copy of the first counting down
+        //Given two entries, both allowed for the session, and a copy of the first counting down
         using var h = await VaultHarness.CreateAsync();
         var firstValue = "clipboard-first-" + Guid.NewGuid().ToString("n");
         var secondValue = "clipboard-second-" + Guid.NewGuid().ToString("n");
@@ -75,10 +78,12 @@ public class ClipboardCopyTests
         Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CopyA")).Output == "session");
         Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CopyB")).Output == "session");
 
-        // when: a second copy is requested while the first is still live, then: the reader stops
-        // the first child — otherwise the older timer would clear the NEWER value early, which is
-        // exactly the failure a user would experience as "the box went empty for no reason".
+        //When a second copy is requested while the first is still live
         var first = await ClipboardHarness.CopyAsync(h, "Inbox/CopyA", ttlSeconds: 3);
+
+        //Then: the reader stops the first child — otherwise the older timer would clear the
+        // NEWER value early, which is exactly the failure a user would experience as "the
+        // box went empty for no reason".
         Assert.True(first.Ok, first.Error);
         first.Output.Should().Be("3"); // the applied TTL is reported truthfully, not assumed
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == firstValue, "the first copy", 5);
@@ -87,7 +92,7 @@ public class ClipboardCopyTests
         Assert.True(second.Ok, second.Error);
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secondValue, "the second copy", 5);
 
-        // then: well past the first copy's 3 s deadline, the second value is still there…
+        //Then: well past the first copy's 3 s deadline, the second value is still there…
         await Task.Delay(TimeSpan.FromSeconds(4.5), TestContext.Current.CancellationToken);
         ClipboardProbe.ReadTextOrNull().Should().Be(secondValue);
 
@@ -101,7 +106,7 @@ public class ClipboardCopyTests
     [RequiresClipboardFact]
     public async Task Close_WhileACopyIsStillCounting_EndsThatCopy_LeavingNothingRunningAfterwards()
     {
-        // given: a copy with a 30 s deadline — far longer than anything in this test takes, so a
+        //Given a copy with a 30 s deadline — far longer than anything in this test takes, so a
         // clipboard that goes empty here was cleared by the close, not by a timer that expired.
         using var h = await VaultHarness.CreateAsync();
         var secret = "clipboard-close-" + Guid.NewGuid().ToString("n");
@@ -118,18 +123,17 @@ public class ClipboardCopyTests
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
             "the copy that is still counting down", 5);
 
-        // when: the human closes the session while that copy is still counting down. Then the session
-        // AND everything it started must be finished: not waiting out the 30 s deadline it just
-        // cancelled, and not leaving a copy child behind to do it later.
-        //
-        // Both halves are asserted on their own terms now. A terminal window does not proxy its
-        // children the way redirected output pipes used to (a copy child inherits the terminal handle,
-        // but the window's exit is its own process ending), so the children are waited for explicitly
-        // below rather than inferred from the reader's exit — which is the honest way to state the
-        // claim anyway. That old implicit wait is also why Windows never showed the defect this came
-        // from: an abandoned copy child was invisible until after the next test had begun — and on
-        // Linux keepassxc-cli hands the value to a separate clipping helper and exits, so nothing was
-        // held open and the abandoned timer cleared the desktop inside the NEXT test's assertion window.
+        //When the human closes the session while that copy is still counting down. Then the session AND
+        // everything it started must be finished: not waiting out the 30 s deadline it just
+        // cancelled, and not leaving a copy child behind to do it later. Both halves are asserted on
+        // their own terms now. A terminal window does not proxy its children the way redirected
+        // output pipes used to (a copy child inherits the terminal handle, but the window's exit is
+        // its own process ending), so the children are waited for explicitly below rather than
+        // inferred from the reader's exit — which is the honest way to state the claim anyway. That
+        // old implicit wait is also why Windows never showed the defect this came from: an abandoned
+        // copy child was invisible until after the next test had begun — and on Linux keepassxc-cli
+        // hands the value to a separate clipping helper and exits, so nothing was held open and the
+        // abandoned timer cleared the desktop inside the NEXT test's assertion window.
         await ClipboardHarness.CloseAsync(h);
         using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
         {
@@ -141,7 +145,7 @@ public class ClipboardCopyTests
             }
         }
 
-        // then: the value is gone. The deadline is honoured by the session that made the copy, and the
+        //Then: the value is gone. The deadline is honoured by the session that made the copy, and the
         // desktop is left empty rather than holding a password nobody owns any more.
         (await ClipboardHarness.WaitClipboardAsync(t => t != secret, 10))
             .Should().BeTrue("a copy must not outlive the session that started it");
@@ -160,7 +164,7 @@ public class ClipboardCopyTests
     [RequiresPtyFact]
     public async Task Copy_MissingEntry_FailsHonestly_AndTheSessionStaysUsable()
     {
-        // given: an open reader session (this case needs no clipboard — the path is rejected
+        //Given an open reader session (this case needs no clipboard — the path is rejected
         // before any desktop is touched — so it runs everywhere the rest of the suite does)
         using var h = await VaultHarness.CreateAsync();
         var secret = "clipboard-keepalive-" + Guid.NewGuid().ToString("n");
@@ -170,8 +174,10 @@ public class ClipboardCopyTests
         await ClipboardHarness.WaitSessionOpenAsync(h);
         Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CopyTarget")).Ok, "the allow should have been granted");
 
-        // when: the agent asks for a path that does not exist, then: a clean error…
+        //When the agent asks for a path that does not exist
         var missing = await ClipboardHarness.CopyAsync(h, "Inbox/NoSuchEntry");
+
+        //Then: a clean error…
         missing.Ok.Should().BeFalse();
         string.IsNullOrEmpty(missing.Error).Should().BeFalse("an error with no reason is not a real failure");
 
@@ -197,7 +203,7 @@ public class ClipboardCopyTests
         }));
         noSession.Should().Contain("No reader session is open");
 
-        // and the same for the permission ask — an agent must never be told "granted" by silence
+        //Then: the same for the permission ask — an agent must never be told "granted" by silence
         var noSessionAsk = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>
         {
             ["entryPath"] = "Inbox/Whatever",

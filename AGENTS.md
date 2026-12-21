@@ -85,6 +85,24 @@ The publish job copies the `## Changes` section into the release notes verbatim
 in a release PR). Write bullets for users, not for the diff: "wrong vault password
 no longer flushes staging", not "fix Promoter.cs exit path".
 
+## Test comments: `//Given` → `//When` → one `//Then:` per checked claim
+
+Every test body is narrated in one dialect — the one Template.Api uses, whose canonical example is
+`tests/IntegrationTests/Tests/Api/Endpoints/Products/CreateProductEndpointTests.cs:26-73` in that repo:
+`//Given` sets up the state, `//When` performs the one action, and every independently checked claim
+starts its own `//Then: <short label>` group. A block that asserts three things is three `//Then:`
+groups: the label is what a reader scanning a failing test is looking for, and it is what makes a
+20-assertion test reviewable at all. Text may follow a marker on the same line — comments here say
+*why* a fact is worth holding, not only what it checks — but one line never carries two phases, and
+`// and:` / `// but` are prose continuations inside a group, never phase markers: a new claim gets a
+new `//Then:`. One blank line separates a group from what comes before it; the marker itself sits
+directly on the code it describes (that is the reference file's spacing — follow it, do not re-space).
+
+*Why this is written down:* the first attempt at the convention (#21) cited a reference repo that does
+not use these markers and shipped a look-alike dialect; the very next commit invented a second one. A
+convention nobody can point at gets re-invented per file, so it is pointed at here. If a test body has
+no phase to name (a probe, a guard), it gets no marker rather than a decorative one.
+
 ## Automatic dev cycle
 
 Applies only when the user asks to start the automatic dev cycle.
