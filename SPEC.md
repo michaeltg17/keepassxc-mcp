@@ -472,8 +472,9 @@ human reads the command first, and the permission is for that command.
 ## Open questions
 
 1. ~~UUID stability across staging→promote merge~~ **Resolved:** merge preserves entry
-   UUIDs (verified by hand and by the `MergeUuidStabilityTests` e2e test) — the sidecar's
-   UUID corroboration is sound.
+   UUIDs (verified by hand, by the `MergeUuidStabilityTests` e2e test, and by
+   `ProvenanceRecordUuidMatchesMainVaultEntry`, which asserts the ledger record itself still
+   names the merged main-vault entry) — the sidecar's UUID corroboration is sound.
 2. Reader vs. Promoter process sharing one password window vs. two prompts when both are
    pending in one session (prefer one shared reader the Promoter also uses? tests the
    "who types" invariant — decide at design review).

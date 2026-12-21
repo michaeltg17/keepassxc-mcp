@@ -25,7 +25,7 @@ public static class Origin
 public sealed class ProvenanceRecord
 {
     public string Path { get; set; } = "";             // entry path, the label (stable across promote)
-    public string? Uuid { get; set; }                  // preserved by merge (verified) — corroborates renames
+    public string? Uuid { get; set; }                  // preserved by merge (pinned by ProvenanceRecordUuidMatchesMainVaultEntry) — corroborates renames
     public string Origin { get; set; } = "";
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset LastChangedUtc { get; set; }
