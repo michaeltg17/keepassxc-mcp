@@ -115,6 +115,12 @@ public static class ReaderProtocol
 {
     public const int DefaultIdleMinutes = 10;
 
+    /// <summary>The range `readerIdleMinutes` may set (SPEC.md E1). 1 minute is the smallest useful ask
+    /// — and the shortest wait a test can honestly sit through; 240 keeps a forgotten window from holding
+    /// an unlocked main vault past a working day. Anything outside the range is a config refusal.</summary>
+    public const int MinIdleMinutes = 1;
+    public const int MaxIdleMinutes = 240;
+
     /// <summary>Protocol names for <see cref="CopyGrant"/> (also the tool-facing wording).</summary>
     public static string GrantName(CopyGrant g) => g switch
     {

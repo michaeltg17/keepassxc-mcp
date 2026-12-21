@@ -109,4 +109,99 @@ public class ReaderTests
         (await window.LogAtExitAsync()).Should().Contain("orphan guard");
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
+
+    /// <summary>The idle close — and the setting that makes it reachable (readerIdleMinutes). This path
+    /// had no coverage at all before: the timeout was a parameter nothing ever passed, so the only value
+    /// that ever ran was 10, and no test could wait for it. Deliberately ONE case: it is the slowest
+    /// test in the suite because it waits the real minutes out, and there is no test-only knob to
+    /// shorten it (a knob only tests can see would leave the real path untested and be a second source
+    /// of truth next to the config).</summary>
+    [RequiresPtyFact]
+    public async Task IdleTimeout_SetInConfig_ClosesTheWindow_AndEveryLaterReadSaysSo()
+    {
+        // given: a main vault with one entry, and a reader window whose idle timeout is 1 minute,
+        // set the way a user sets it — in config
+        const int configuredIdleMinutes = 1;
+        using var h = await VaultHarness.CreateAsync();
+        const string secret = "idle-window-secret-11";
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
+        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+            "Inbox/IdleEntry", new Secret(secret), "idle notes", "svc-user", null)).Success);
+        h.WriteConfigFile(h.Config with { ReaderIdleMinutes = configuredIdleMinutes });
+
+        using var window = await PtyTerminal.StartReaderAsync(h);
+        await window.OpenReaderSessionAsync(h);
+
+        // then: the number the window advertises is the one the config said, not the built-in default…
+        window.Text.Should().Contain($"idle timeout {configuredIdleMinutes} min");
+        // …and the same number is what `status` will read out of the session file
+        ReaderProtocol.TryGetLiveSession(h.Paths, out var session).Should().BeTrue();
+        session.IdleMinutes.Should().Be(configuredIdleMinutes);
+
+        // and: while it stands, reads work (and stay value-free)
+        var get = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/IdleEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        Assert.True(get.Ok, get.Error);
+        get.Output.Should().Contain("IdleEntry").And.NotContain(secret);
+
+        // when: nobody asks it anything, then: it closes itself, says why, and leaves no session behind
+        await window.WaitUntilShownAsync("closing the reader session", "the idle close", 150);
+        window.WaitForExit(30_000).Should().BeTrue("the idle close ends the window process");
+        window.ExitCode.Should().Be(0);
+        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("the session went with the window");
+
+        // and: the next read answers honestly instead of hanging — the downstream half of the same path,
+        // which until this setting existed no test had ever produced
+        var after = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/IdleEntry", TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        after.Ok.Should().BeFalse("a closed reader is not asked again");
+        after.Error.Should().Contain("No reader session is open").And.Contain("vault_reader_open");
+
+        // and: `status` tells the human the same thing (the label column is padded - this is the
+        // exact line, as StatusModeTests pins the others), and it names the configured number rather
+        // than the built-in default, so the two places that advertise the timeout cannot disagree
+        var (exit, stdout, _) = await RunVerbAsync(h, "status");
+        exit.Should().Be(0);
+        stdout.Should().Contain("reader session  : none")
+            .And.Contain($"it waits {configuredIdleMinutes} min between reads")
+            .And.NotContain($"it waits {ReaderProtocol.DefaultIdleMinutes} min between reads");
+    }
+
+    [RequiresCliFact]
+    public async Task IdleTimeout_OutOfRange_IsAConfigRefusal_NotASilentDefault()
+    {
+        // A wrong value is REFUSED, never corrected. A silent clamp would put a number in the window
+        // banner and in `status` that the user never wrote — the exact disagreement this setting exists
+        // to remove. The range (1..240 min) is the lifetime of a process holding the main-vault password.
+        using var h = await VaultHarness.CreateAsync();
+        foreach (var bad in new[] { 0, -5, ReaderProtocol.MaxIdleMinutes + 1 })
+        {
+            h.WriteConfigFile(h.Config with { ReaderIdleMinutes = bad });
+            var (exit, _, stderr) = await RunVerbAsync(h, "status");
+            exit.Should().Be(2, $"readerIdleMinutes {bad} must not be accepted");
+            stderr.Should().Contain("readerIdleMinutes").And.Contain($"got {bad}");
+        }
+
+        // and: the ends of the range are accepted — 1 is what the idle test above runs with
+        h.WriteConfigFile(h.Config with { ReaderIdleMinutes = ReaderProtocol.MinIdleMinutes });
+        (await RunVerbAsync(h, "status")).Exit.Should().Be(0);
+    }
+
+    private static async Task<(int Exit, string StdOut, string StdErr)> RunVerbAsync(VaultHarness h, params string[] argv)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = VaultHarness.ServerExePath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var a in argv) psi.ArgumentList.Add(a);
+        psi.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
+
+        using var proc = System.Diagnostics.Process.Start(psi)!;
+        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        return (proc.ExitCode, stdout, stderr);
+    }
 }

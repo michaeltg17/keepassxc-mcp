@@ -11,7 +11,8 @@ public sealed record VaultConfig(
     string StagingVaultPath,
     string StagingPassword,
     string KeepassxcCliPath,
-    bool? AllowAgentApproverWindow = null)
+    bool? AllowAgentApproverWindow = null,
+    int? ReaderIdleMinutes = null)
     // (No console-theme setting: there is exactly one console theme. A config that still
     // carries an old "consoleTheme" key has it parsed-and-ignored, no error.)
 {
@@ -22,6 +23,14 @@ public sealed record VaultConfig(
     /// promote-window). Default true; set "allowAgentApproverWindow": false in config to
     /// restore strict human-launches-everything mode.</summary>
     public bool AllowApproverWindow => AllowAgentApproverWindow ?? true;
+
+    /// <summary>How long a reader window waits for the next read before it closes itself and lets
+    /// the main-vault password go (SPEC.md E1). This is a setting because it is the lifetime of a
+    /// process holding that password, and because the window's banner and `status` already advertise
+    /// the number — a number nobody can change is a number nobody agreed to. The default is
+    /// ReaderProtocol.DefaultIdleMinutes; an out-of-range value is a config REFUSAL
+    /// (see ConfigLoader), never a quiet fall back to the default.</summary>
+    public int ReaderIdleTimeoutMinutes => ReaderIdleMinutes ?? ReaderProtocol.DefaultIdleMinutes;
 
     /// <summary>Secrets this config holds, for the redaction filter. The main vault
     /// password is deliberately NOT part of this record — it never exists in config.</summary>
@@ -104,6 +113,11 @@ public static class ConfigLoader
             errors.Add("stagingPassword is required (kdbx format-mandatory; it is not a security boundary).");
         if (string.IsNullOrWhiteSpace(cfg.KeepassxcCliPath))
             cfg = cfg with { KeepassxcCliPath = "keepassxc-cli" };
+        // readerIdleMinutes is REFUSED, not corrected: a silent clamp would make the number the reader
+        // banner and `status` print disagree with the number the user wrote, which is exactly the
+        // disagreement this setting exists to remove.
+        if (cfg.ReaderIdleMinutes is { } idle && (idle < ReaderProtocol.MinIdleMinutes || idle > ReaderProtocol.MaxIdleMinutes))
+            errors.Add($"readerIdleMinutes must be {ReaderProtocol.MinIdleMinutes}-{ReaderProtocol.MaxIdleMinutes} minutes (got {idle}) — the reader holds the main-vault password for that long, so the range is deliberate.");
         if (errors.Count > 0)
             throw new ConfigException(string.Join(' ', errors));
 

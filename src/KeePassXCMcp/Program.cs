@@ -176,7 +176,10 @@ static async Task<int> RunReaderAsync(string[] args)
         Environment.Exit(0);
     };
 
-    return await ReaderRunner.RunAsync(cfg, paths, new KeePassCli(cfg.KeepassxcCliPath), serverPid);
+    // The idle timeout comes from config: the window that advertises "idle timeout N min" is then the
+    // window that closes after N minutes. The reader-window paths (vault_reader_open, reader-window)
+    // need nothing extra — that window is a new process which reads the same config.
+    return await ReaderRunner.RunAsync(cfg, paths, new KeePassCli(cfg.KeepassxcCliPath), serverPid, cfg.ReaderIdleTimeoutMinutes);
 }
 
 static int RunReaderWindow()
@@ -423,7 +426,8 @@ static int RunStatus()
         if (ReaderProtocol.TryGetLiveSession(paths, out var reader))
             ui.Kv("reader session", $"OPEN (pid {reader.Pid} since {reader.OpenedAtUtc:O}, idle {reader.IdleMinutes} min) — reads only; a clipboard copy needs your OK for that entry", 16, Tone.Success);
         else
-            ui.Kv("reader session", "none (start with `keepassxc-mcp reader` — a main-vault READ session)", 16, Tone.Muted);
+            ui.Kv("reader session", $"none (start with `keepassxc-mcp reader` — a main-vault READ session; it waits " +
+                $"{cfg.ReaderIdleTimeoutMinutes} min between reads, then closes itself — readerIdleMinutes)", 16, Tone.Muted);
     }
 
     var provenance = ProvenanceStore.Load(paths);

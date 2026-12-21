@@ -13,14 +13,16 @@ public static class VaultReaderTools
         "terminal window where the human types the master password ONCE (input hidden; the " +
         "server can never see it). The reader process services main-vault reads (vault_search, " +
         "vault_get) until it is closed, hits its idle timeout, or this server exits (orphan " +
-        "guard). READS ONLY — it never writes the main vault; writes still go through " +
+        "guard) — the timeout it will use is named in the result (the user's readerIdleMinutes " +
+        "setting, so the human can be told how long the window waits). READS ONLY — it never " +
+        "writes the main vault; writes still go through " +
         "staging + vault_promote. (vault_copy is the one outbound flow: it puts a value the human " +
         "allowed, entry by entry, on the user's clipboard for a paste — and the clipboard is never " +
         "read back.) Ask the user in chat before opening a password prompt.")]
     public static string Open()
     {
         if (ReaderProtocol.TryGetLiveSession(VaultContext.Paths, out var existing))
-            return $"A reader session is already open (pid {existing.Pid}, since {existing.OpenedAtUtc:O}). " +
+            return $"A reader session is already open (pid {existing.Pid}, since {existing.OpenedAtUtc:O}, idle {existing.IdleMinutes} min). " +
                    "Use vault_search / vault_get, or vault_reader_close to end it.";
 
         var result = ApproverLauncher.TryOpenReaderWindow(Environment.ProcessId);
@@ -33,7 +35,8 @@ public static class VaultReaderTools
             "The human must press Enter, verify the identity banner, and type the master password " +
             "IN THAT WINDOW (max 3 attempts). This server cannot see the password or the prompt. " +
             "Then vault_search / vault_get work against the MAIN vault until the session closes " +
-            "(idle timeout or vault_reader_close). If the window did not appear, have the human " +
+            $"(idle {VaultContext.Config.ReaderIdleTimeoutMinutes} min — the readerIdleMinutes setting — " +
+            "or vault_reader_close). If the window did not appear, have the human " +
             "run `keepassxc-mcp reader` manually.";
     }
 
