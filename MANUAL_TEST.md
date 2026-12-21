@@ -106,6 +106,9 @@ never reach the conversation, and the agent must not go looking for it there.
     → receipt says RECYCLED and `vault_list_staged` no longer lists it; then re-stage the
     same label with the same `--file`/`valueFile` → it must succeed AND the entry must
     appear in the listing again — a live entry, no GUI restore, no ghost under Recycle Bin.
+    AND it must SAY so: the text names the superseded copy (`ReplacedRecycledCopy: true` plus the
+    sentence about it). Until 0.5.0 the value flows did the right thing and stayed silent about it
+    (0.4.0-beta.7 drill) — a silent success is how a re-created entry read like an updated one.
 4. `vault_stage_value` with an obvious throwaway value → tagged `seen-by-model`;
    `vault_audit` now flags it `<-- ROTATE or dismiss`. Then `vault_rotate` that entry →
    audit is clean again (old fingerprint retired). Open the vault GUI: the entries exist
@@ -115,8 +118,10 @@ never reach the conversation, and the agent must not go looking for it there.
    In the window: Enter → **a wrong password on purpose** → `Attempt failed`, re-prompt
    `attempt 2/3` → the real password → `Reader session open`.
 6. `vault_search <term>` → entry PATHS only. `vault_get` on the marker entry → title/
-   username/URL/UUID/notes and `Provenance:` — the password line is `PROTECTED`, and the
-   real value appears nowhere. `status` shows `reader session : OPEN (pid …)`.
+   username/URL/UUID/notes and `Provenance:` — there is **no password line at all**: the output
+   ends with `The password value is intentionally absent — this tool cannot expose it.` and
+   names `vault_copy_allow`/`vault_copy` as the way to get the value to a paste. The real value
+   appears nowhere. `status` shows `reader session : OPEN (pid …)`.
 7. Clipboard copy (F6, `vault_copy_allow` + `vault_copy`, INV-G). Use a real entry you could log in
    with — open it in the GUI first so you know the value you are about to see **only** on the
    clipboard. Ask the agent to copy it, and check the four rules in the **reader window**:

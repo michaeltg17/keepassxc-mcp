@@ -299,7 +299,10 @@ not assumed away.
   a success receipt. Field anomaly this fixes: stage → remove → re-stage reported two
   successes but the entry stayed parked, because every check used `show`, which resolved
   the invisible copy. Re-staging a removed path now recreates it live and the receipt
-  says so (`ReplacedRecycledCopy: true`). *(Added in 0.4.0.)*
+  says so (`ReplacedRecycledCopy: true`) — on every write listed above, the value flows
+  included, and the human-facing line says it in words too, not only as the JSON flag: the flag
+  alone left a caller unable to tell a re-created entry from an updated one. *(Added in 0.4.0; the
+  value-ingest receipts and that wording closed in 0.5.0, found in this release's beta drill.)*
 
 ## E. Enablers (mechanisms, not flows)
 
