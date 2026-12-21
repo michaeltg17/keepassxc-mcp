@@ -122,46 +122,54 @@ public static class Promoter
             if (await ClearRecycleBinAsync(cli, cfg, mergeSource, ct))
                 ui.Line("Excluded removed (Recycle Bin) copies from the merge — real staging untouched, they are not part of the promotion.", Tone.Muted);
 
-            // Password attempts: the dry-run doubles as a READ-ONLY credential probe —
-            // nothing is written to the main vault until a password has passed it.
-            // A wrong or empty password consumes an attempt and re-prompts (max 3).
-            // EOF at this password prompt cannot be re-read, so it aborts as a clean no-op.
-            const int MaxPasswordAttempts = 3;
-            var password = string.Empty;
-            CliResult? dry = null;
-            for (var attempt = 1; attempt <= MaxPasswordAttempts; attempt++)
+            // ─── main-vault password scope ───────────────────────────────────────────────
+            // The password name exists inside this block and nowhere after it. It is read by the
+            // attempts loop, used by the dry-run, the merge and the verification, and then it cannot
+            // be written again: handing the main password to a staging call (which must use
+            // cfg.StagingPassword) stops being a convention to remember and becomes a compile error.
+            // A bare block is the whole mechanism — it costs nothing and cannot drift out of sync the
+            // way a `finally { password = string.Empty; }` did: that store was a no-op dressed as a
+            // security measure. .NET strings are immutable, and the value had already been copied into
+            // the stdin write path of every CLI child, so nothing here ever erased anything.
             {
-                var passwordPrompt = $"Master password for the main vault (attempt {attempt}/{MaxPasswordAttempts}, input hidden): ";
-                ui.PromptBox(passwordPrompt, "typed here only · nothing is written until it passes");
-                var entered = ApproverConsole.ReadPassword(ui.Rich ? "" : passwordPrompt);
-                if (entered is null)
+                // Password attempts: the dry-run doubles as a READ-ONLY credential probe —
+                // nothing is written to the main vault until a password has passed it.
+                // A wrong or empty password consumes an attempt and re-prompts (max 3).
+                // EOF at this password prompt cannot be re-read, so it aborts as a clean no-op.
+                const int MaxPasswordAttempts = 3;
+                var password = string.Empty;
+                CliResult? dry = null;
+                for (var attempt = 1; attempt <= MaxPasswordAttempts; attempt++)
                 {
-                    ui.Line("The terminal went away at the password prompt — aborting. Nothing changed.", Tone.Warning);
-                    return Exit.Denied;
+                    var passwordPrompt = $"Master password for the main vault (attempt {attempt}/{MaxPasswordAttempts}, input hidden): ";
+                    ui.PromptBox(passwordPrompt, "typed here only · nothing is written until it passes");
+                    var entered = ApproverConsole.ReadPassword(ui.Rich ? "" : passwordPrompt);
+                    if (entered is null)
+                    {
+                        ui.Line("The terminal went away at the password prompt — aborting. Nothing changed.", Tone.Warning);
+                        return Exit.Denied;
+                    }
+                    if (entered.Length == 0)
+                    {
+                        ui.Line("Empty password — not tried against the vault.", Tone.Warning);
+                        continue;
+                    }
+                    password = entered;
+
+                    ui.Line();
+                    ui.Line("merge --dry-run (computed now against the current main vault):", Tone.Muted);
+                    dry = await cli.MergeAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct);
+                    if (dry.Success) break;
+
+                    ui.Line("Attempt failed: " + Redact.Apply(dry.FailureSummary, cfg.KnownSecrets), Tone.Error);
+                    password = string.Empty;
                 }
-                if (entered.Length == 0)
+                if (dry is not { Success: true })
                 {
-                    ui.Line("Empty password — not tried against the vault.", Tone.Warning);
-                    continue;
+                    ui.Line($"{MaxPasswordAttempts} password attempts failed — nothing was written; staging and request kept. Run `keepassxc-mcp promote` again when ready.", Tone.Error);
+                    return Exit.Error;
                 }
-                password = entered;
 
-                ui.Line();
-                ui.Line("merge --dry-run (computed now against the current main vault):", Tone.Muted);
-                dry = await cli.MergeAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct);
-                if (dry.Success) break;
-
-                ui.Line("Attempt failed: " + Redact.Apply(dry.FailureSummary, cfg.KnownSecrets), Tone.Error);
-                password = string.Empty;
-            }
-            if (dry is not { Success: true })
-            {
-                ui.Line($"{MaxPasswordAttempts} password attempts failed — nothing was written; staging and request kept. Run `keepassxc-mcp promote` again when ready.", Tone.Error);
-                return Exit.Error;
-            }
-
-            try
-            {
                 // The dry-run diff itself: stdout, raw bytes when piped; +/- diff colors on a terminal.
                 ConsoleUi.ForStdout().Diff(dry.StdOut
                     .Replace("\r\n", "\n")
@@ -208,11 +216,7 @@ public static class Promoter
                     ui.Line("Staging was NOT flushed and the request is kept — inspect, then re-run promote.", Tone.Warning);
                     return Exit.Error;
                 }
-            }
-            finally
-            {
-                password = string.Empty;
-            }
+            } // ─── end main-vault password scope: `password` cannot be named below this line ───
 
             await staging.FlushAsync(ct);
             state.LastPromotedUtc = DateTimeOffset.UtcNow;

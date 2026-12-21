@@ -42,8 +42,8 @@ public static class VaultReaderTools
 
     [McpServerTool(Name = "vault_reader_close")]
     [Description(
-        "Close the main-vault read session: the reader process zeroes its in-memory password " +
-        "and exits. Call this when read work is done instead of waiting for the idle timeout.")]
+        "Close the main-vault read session: the reader process ends, and the main-vault " +
+        "password lived only in that process's memory. Call this when read work is done instead of waiting for the idle timeout.")]
     public static async Task<string> Close()
     {
         if (!ReaderProtocol.TryGetLiveSession(VaultContext.Paths, out _))

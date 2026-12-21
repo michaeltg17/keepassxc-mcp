@@ -441,7 +441,6 @@ public static class ReaderRunner
                 var owned = ReaderProtocol.TryReadAtomic<ReaderSession>(paths.ReaderSessionFile)?.Pid == Environment.ProcessId;
                 if (owned) File.Delete(paths.ReaderSessionFile);
             }
-            password = string.Empty;
         }
     }
 

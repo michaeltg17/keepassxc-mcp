@@ -46,8 +46,11 @@ from that.
    master password once, masked, in its own terminal window with the same identity banner
    as the approver. The password lives only in that process's memory, is never written to
    a pipe this server owns (reader commands/results travel as files), is redacted from
-   every reader result as belt-and-braces, and is zeroed when the session closes
-   (explicit close, idle timeout, or the orphan guard when its server exits). That idle timeout is the
+   every reader result as belt-and-braces. When the session ends — explicit close, idle
+   timeout, or the orphan guard when its server exits — the process that held the password
+   ends with it. There is no "zeroed on close" claim: a .NET string cannot be erased and
+   the value had already been copied into the CLI child's stdin, so the guarantee is
+   process lifetime, not a memory wipe — which is what the idle timeout bounds. That idle timeout is the
    user's own setting (`readerIdleMinutes`, default 10 minutes, refused outside 1–240): how long a
    process may hold the main vault unlocked is their decision, and the window that prints the number is
    the window that acts on it.
