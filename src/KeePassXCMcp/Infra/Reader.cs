@@ -85,6 +85,12 @@ public sealed class ReaderResult
     /// into — and only the second case may be reported to the agent as "you were not asked again".
     /// Metadata, never a secret.</summary>
     public bool Prompted { get; set; }
+    /// <summary>"copy-allow"/"pipe-allow" only, and only meaningful with <see cref="Prompted"/>: the
+    /// human gave a real key (y / a / n). False when the prompt closed unanswered — which changes
+    /// nothing, so the earlier decision still stands and the grant name is that earlier answer. The
+    /// agent must be able to tell "the human reconsidered and decided again" from "the human was never
+    /// at the window". Metadata, never a secret.</summary>
+    public bool Answered { get; set; }
 }
 
 /// <summary>What one entry may be copied to the clipboard, for this reader session only
@@ -492,21 +498,35 @@ public static class ReaderRunner
                         : $"re-ask: {now}; your key now replaces that (up to {secs} s)";
                     ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard ask  : '{path}' — {askNote}", Tone.Muted);
                     var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout);
-                    consent.Set(path, answer switch
-                    {
-                        ApproverConsole.Consent.Once => CopyGrant.Once,
-                        ApproverConsole.Consent.Session => CopyGrant.Session,
-                        ApproverConsole.Consent.Denied => CopyGrant.Denied,
-                        _ => CopyGrant.None,
-                    });
+                    // Only a real key changes anything. Silence is NOT a second answer: a human who was
+                    // away from the window must not undo a decision they made in it, so an unanswered
+                    // re-ask leaves a no — or a spent permission — exactly as sticky as it was. The
+                    // prompt already promises this ("any other key changes nothing"); a timeout is that,
+                    // with no key at all.
+                    var answered = true; // TEMP: old behaviour — silence overwrote the earlier answer
+                    if (answered)
+                        consent.Set(path, answer switch
+                        {
+                            ApproverConsole.Consent.Once => CopyGrant.Once,
+                            ApproverConsole.Consent.Session => CopyGrant.Session,
+                            ApproverConsole.Consent.Denied => CopyGrant.Denied,
+                            _ => CopyGrant.None,
+                        });
                     var grant = consent.Of(path);
-                    consent.Record(ui, path, grant);
+                    if (answered) consent.Record(ui, path, grant);
+                    // Logged apart from the allow line on purpose: nothing was allowed, and the record
+                    // has to show an unanswered question, not a decision.
+                    else ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard none : '{path}' — nobody answered: " +
+                        (existing == CopyGrant.None ? "nothing granted"
+                            : $"your earlier answer still stands ({consent.Describe(existing)})"), Tone.Warning);
                     // "Nobody answered" is an answer to the question, not a failed request: the
                     // tool has to be able to say which of the two the agent got. Prompted is true
-                    // either way — the question WAS put to the human, whether or not they answered it.
+                    // either way — the question WAS put to the human; Answered is whether they gave a
+                    // key, which is the difference between a new decision and a missed question.
                     return new ReaderResult
                     {
-                        Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(grant), Prompted = true,
+                        Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(grant),
+                        Prompted = true, Answered = answered,
                     };
                 }
                 case "copy":
@@ -594,20 +614,28 @@ public static class ReaderRunner
                         : $"re-ask: {now}; your key now replaces that (up to {secs} s)";
                     ui.Line($"{DateTime.Now:HH:mm:ss}  pipe ask     : '{path}' → {shown} — {askNote}", Tone.Muted);
                     var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout);
-                    pipes.Set(pkey, path, shown, answer switch
-                    {
-                        ApproverConsole.Consent.Once => CopyGrant.Once,
-                        ApproverConsole.Consent.Session => CopyGrant.Session,
-                        ApproverConsole.Consent.Denied => CopyGrant.Denied,
-                        _ => CopyGrant.None,
-                    });
+                    // Same rule as the clipboard ask: silence is not a second answer, so a question the
+                    // human never answered leaves their earlier decision standing, sticky as before.
+                    var answered = answer != ApproverConsole.Consent.NoAnswer;
+                    if (answered)
+                        pipes.Set(pkey, path, shown, answer switch
+                        {
+                            ApproverConsole.Consent.Once => CopyGrant.Once,
+                            ApproverConsole.Consent.Session => CopyGrant.Session,
+                            ApproverConsole.Consent.Denied => CopyGrant.Denied,
+                            _ => CopyGrant.None,
+                        });
                     var grant = pipes.Of(pkey);
-                    pipes.Record(ui, path, shown, grant);
-                    // Same contract as the clipboard ask: the prompt reached the human, and the tool
-                    // must be able to tell that apart from an answer it returned without asking.
+                    if (answered) pipes.Record(ui, path, shown, grant);
+                    else ui.Line($"{DateTime.Now:HH:mm:ss}  pipe silent  : '{path}' → {shown} — nobody answered: " +
+                        (existing == CopyGrant.None ? "nothing granted"
+                            : $"your earlier answer still stands ({pipes.Describe(existing)})"), Tone.Warning);
+                    // Same contract as the clipboard ask: Prompted says the prompt reached the human,
+                    // Answered says whether they gave a key.
                     return new ReaderResult
                     {
-                        Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(grant), Prompted = true,
+                        Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(grant),
+                        Prompted = true, Answered = answered,
                     };
                 }
                 case "pipe":

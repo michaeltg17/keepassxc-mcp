@@ -1,4 +1,5 @@
 using KeePassXCMcp.Infra;
+using ModelContextProtocol.Client;
 
 namespace KeePassXCMcp.Tests;
 
@@ -10,8 +11,9 @@ namespace KeePassXCMcp.Tests;
 /// deliberate re-ask; a key that is none of those three decides nothing; a yes that still stands is
 /// never asked about again; a spent permission can be re-asked, and the prompt says what it
 /// replaces; nobody answering grants nothing; and a human is never asked about something that does
-/// not exist; and the agent's receipt says whether the human was really asked, because the grant name
-/// alone cannot tell a standing answer from a changed one.</summary>
+/// not exist; the agent's receipt says whether the human was really asked, because the grant name
+/// alone cannot tell a standing answer from a changed one; and silence at a prompt is not a second
+/// answer — an unanswered question leaves the earlier decision standing, exactly as sticky.</summary>
 public class CopyConsentTests
 {
     [RequiresClipboardFact]
@@ -312,6 +314,47 @@ public class CopyConsentTests
         await ClipboardHarness.CloseAndKillAsync(h, reader);
         var log = await reader.Window;
         log.Should().Contain("nothing granted");
+    }
+
+    [RequiresPtyFact]
+    public async Task NobodyAnsweringAReAsk_LeavesTheEarlierRefusalStanding()
+    {
+        // Silence is not a second answer. A human who never came to the window must not undo the no
+        // they gave there: the refusal stays sticky, the window records an UNANSWERED question rather
+        // than a decision, and the agent is told the human was asked and absent — not that they
+        // reconsidered. Waits out the product's prompt timeout for the same reason as
+        // NobodyAnswering_GrantsNothing_AndTheSessionSurvives: there is no shorter honest silence.
+        using var h = await VaultHarness.CreateAsync();
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/SilentReAsk", "consent-silent-" + Guid.NewGuid().ToString("n"));
+
+        using var reader = ClipboardHarness.StartReader(h, ["n"]); // one real answer, then nobody is at the window
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+        (await ClipboardHarness.AskAsync(h, "Inbox/SilentReAsk")).Output.Should().Be("denied");
+
+        await using var client = await ClipboardHarness.ConnectAsync(h);
+        var reask = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>
+        {
+            ["entryPath"] = "Inbox/SilentReAsk",
+            ["again"] = true,
+        }));
+        reask.Should().Contain("Nobody answered that prompt")
+            .And.Contain("The user refused")
+            .And.NotContain("Allowed", "an unanswered prompt grants nothing new");
+
+        // and the refusal is exactly as sticky as it was: no copy, and no new prompt for asking.
+        var copy = await ClipboardHarness.CopyAsync(h, "Inbox/SilentReAsk");
+        copy.Ok.Should().BeFalse();
+        copy.Error.Should().Contain("the human said no");
+        (await ClipboardHarness.AskAsync(h, "Inbox/SilentReAsk")).Output.Should().Be("denied");
+
+        await ClipboardHarness.CloseAndKillAsync(h, reader);
+        var log = await reader.Window;
+        Count(log, "clipboard ask").Should().Be(2, "the refusal and the re-ask — nothing else was asked");
+        log.Should().Contain("clipboard none").And.Contain("nobody answered")
+            .And.Contain("your earlier answer still stands",
+                "the window shows an unanswered question, not a decision the human never made");
+        // Only the one refusal is recorded as an answer: silence must not add a second one.
+        Count(log, "  clipboard allow:").Should().Be(1);
     }
 
     private static int Count(string text, string needle) => text.Split(needle).Length - 1;

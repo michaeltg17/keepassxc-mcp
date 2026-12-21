@@ -61,7 +61,16 @@ public static class VaultCopyAllowTool
               "stands, and re-asking cannot change it (it ends when the reader session ends).\n"
             : "";
 
-        return stands + (result.Output switch
+        // An unanswered prompt decides nothing: the reader leaves the earlier answer standing and
+        // returns it. The grant name alone would then read as a fresh decision, so the agent is told
+        // the human was asked and was not there — otherwise it reports a reconsideration that never
+        // happened. ("none" needs no note: that arm already says nobody answered.)
+        var silent = result.Prompted && !result.Answered && result.Output is "denied" or "used"
+            ? "Nobody answered that prompt, so it decided nothing — the answer below is the one the human " +
+              "gave earlier in this session, unchanged. Ask again when they are at the window.\n"
+            : "";
+
+        return stands + silent + (result.Output switch
         {
             "session" => $"Allowed for this session: the password of '{path}' may go on the user's clipboard as often as you need, " +
                          "no further asking. Each copy still clears itself and is logged in the reader window. Copy it with vault_copy.",

@@ -61,7 +61,14 @@ public static class VaultPipeAllowTool
               "stands, and re-asking cannot change it (it ends when the reader session ends).\n"
             : "";
 
-        return stands + (result.Output switch
+        // An unanswered prompt decides nothing — the earlier answer stands, unchanged. Say so, or the
+        // agent reads the standing grant name as a fresh decision the human never made.
+        var silent = result.Prompted && !result.Answered && result.Output is "denied" or "used"
+            ? "Nobody answered that prompt, so it decided nothing — the answer below is the one the human " +
+              "gave earlier in this session, unchanged. Ask again when they are at the window.\n"
+            : "";
+
+        return stands + silent + (result.Output switch
         {
             "session" => $"Allowed for this session: '{commandLine}' may be run with the password of '{path}' as often as you need, " +
                          "no further asking. Each run is still logged in the reader window and its output comes back masked. Run it with vault_pipe.",

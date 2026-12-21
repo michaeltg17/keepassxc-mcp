@@ -1,7 +1,8 @@
 # SPEC.md — secret flows and tool contract
 
-Status: **every flow listed here is implemented** — the 0.3.0 flows, F6 clipboard copy in
-0.5.0, and F13 pipe-to-a-command in 0.6.0. Flows that were considered and are deliberately not
+Status: **every flow listed here is implemented** — the 0.3.0 flows, and F6 clipboard copy plus
+F13 pipe-to-a-command on the 0.5.0 line (F13 first appears in `v0.5.0-beta.6`; no stable 0.5.0 has
+been published yet). Flows that were considered and are deliberately not
 built are listed once, in **section C**, with the reason for each. This file is the complete
 inventory of flows and tools the program handles. The threat model (who may touch what,
 and why) lives in [SECURITY.md](SECURITY.md); the invariants named INV-x below are
@@ -84,7 +85,7 @@ human-promote gate for all vault writes.
   stop. The human's answer is a **keystroke in that window**, and nothing else can give it: the
   prompt modes refuse a piped stdin, so no script, tool or test answers a copy permission on a
   human's behalf (the line-reading fallback for a redirected stdin is gone).
-- **INV-H (new in 0.6.0)** Running a command with a vault value needs the human's permission **for
+- **INV-H (new in 0.5.0, first in `v0.5.0-beta.6`)** Running a command with a vault value needs the human's permission **for
   that entry with that exact command, in that session** — `vault_pipe_allow(entryPath, command, args)`
   asks, `vault_pipe` only ever checks. The state machine is INV-G's (one entry, one keystroke, a
   refusal that sticks, a yes that is final for what it covers, in-memory only, dead with the window);
@@ -173,7 +174,8 @@ human-promote gate for all vault writes.
     held its own permissions — an entry allowed in one reads as "no permission" from the other
     (seen in the 0.5.0-beta.1 drill). `reader` mode now refuses to open while a live session
     exists.
-- **F13 Pipe to a command (stdin injection)** ✅ *(implemented in 0.6.0)* —
+- **F13 Pipe to a command (stdin injection)** ✅ *(implemented on the 0.5.0 line, first in
+  `v0.5.0-beta.6`)* —
   `vault_pipe_allow(entryPath, command, args)` then `vault_pipe(entryPath, command, args)`: the reader
   process reads the entry's password (`keepassxc-cli show -q -s -a Password`), starts that command from
   an argument list (never a shell), writes the password to its **standard input**, closes the pipe, and
@@ -217,7 +219,7 @@ older commits, release notes and wiki pages that cite them still resolve here. T
 sentence: every one of them would need this program to *hold* a vault value first, and that is
 exactly the property F6 and INV-A keep — and no task that actually happened needed them, because
 the clipboard covered every case where a password had to reach an app. One of those cases turned out
-to be real (F13, 0.6.0): it was built as a new, narrower flow rather than by resurrecting F7's number,
+to be real (F13, first in `v0.5.0-beta.6`): it was built as a new, narrower flow rather than by resurrecting F7's number,
 and the "hold a value" property it needs is now bounded and named (see the F13 facts above and INV-H),
 not assumed away.
 
@@ -230,7 +232,7 @@ not assumed away.
   with stdin or `--file`, plus the agent's own shell — and a login that hashes the password
   (a router's `md5(pass + ":" + sid)`) is answered with a paste or by asking the human, not
   with a tool that holds the value.
-  *Superseded in part by F13 (0.6.0), and still cut as designed:* the task that finally needed an
+  *Superseded in part by F13 (0.5.0 line, first in `v0.5.0-beta.6`), and still cut as designed:* the task that finally needed an
   executing flow got a **narrower one** — value on stdin, not in the environment, one command at a
   time, permission per exact command. Env injection specifically remains out: a value in an
   environment block is readable for the child's whole lifetime by anything that can read its
@@ -341,7 +343,7 @@ configurable, by design). Neither is the permission gate: **INV-G is not a setti
 switch an agent could reach for would be a switch an agent could get. It is per-session state in
 the reader process, not config — no key, no file, nothing that outlives the window.
 
-Config changes in 0.6.0: **none** — same rule. `vault_pipe` takes the entry path, the command and its
+Config changes for F13: **none** — same rule. `vault_pipe` takes the entry path, the command and its
 arguments, plus one tunable: how long the command may run (`timeoutSeconds`, defaulting to a code
 constant with a ceiling). There is deliberately **no allow-list of commands** in config: the gate is a
 human reading the exact command line in the reader window, and a list an agent could widen from its
@@ -406,22 +408,23 @@ human reads the command first, and the permission is for that command.
   F12b verify-live writes (the field anomaly: a write the live listing cannot see is an error).
   The flows this line used to promise as plans (exec, file substitution, verify, reveal,
   main-vault delete) were never built and are now listed under Cut.
-- **0.5.0** — ✅ F6 clipboard copy: `vault_copy_allow` + `vault_copy` (reader-side
+- **0.5.0** *(prereleases only so far: `v0.5.0-beta.1` … `v0.5.0-beta.6`; no stable 0.5.0 published)*
+  — ✅ F6 clipboard copy: `vault_copy_allow` + `vault_copy` (reader-side
   `keepassxc-cli clip`, detached timer, newest-copy-wins), INV-F (the clipboard is write-only — no
   read verb exists in this server, and the tool says so) and INV-G (no copy without the human's
   permission for that exact entry, in that session), reader-window logging of every ask, grant,
   copy and expiry, one reader session per config, e2e tests gated by a runtime clipboard probe, CI
   Linux runs under `xvfb-run`. No config keys, no new CLI verb (a human types `keepassxc-cli clip`
   themselves if they want it without the agent).
-- **0.6.0** — ✅ F13 pipe to a command: `vault_pipe_allow` + `vault_pipe` (the reader reads the entry
+  — ✅ F13 pipe to a command (first in `v0.5.0-beta.6`): `vault_pipe_allow` + `vault_pipe` (the reader reads the entry
   password with `show -s -a Password`, runs the approved command with it on **stdin**, and answers with
   the exit code and that command's output masked), INV-H (permission for that entry with that exact
   command, in that session — the INV-G state machine, a narrower scope), reader-window logging of every
   ask/grant/run plus a close summary that counts them apart from copies, output masking as a live
   requirement rather than an aspiration (INV-E), a bounded run with the process tree stopped on timeout,
-  and `Redact.Marker` shared with the tests. No config keys, no new CLI verb, no `<Version>` bump here —
-  this ships as a `-beta.N` prerelease first (the Beta workflow), and the version bump is the owner's
-  decision.
+  and `Redact.Marker` shared with the tests. Again no config keys and no new CLI verb.
+  The `<Version>` in the csproj still says 0.5.0: both flows ship on that one line, and only a real
+  release bumps it (AGENTS.md).
 
 ## Open questions
 
