@@ -146,6 +146,13 @@ never reach the conversation, and the agent must not go looking for it there.
      `you said no to this entry earlier in this session — this answer replaces it` (or `the one copy
      you allowed … has been used`), and the window logs `clipboard ask  : <path> — re-ask: …`. A
      first ask never says "re-ask".
+   - **Silence at a prompt decides nothing.** Ignore one and let it time out (the prompt states how
+     long it waits). Re-ask a refusal with `again:true` and stay away from the window: it logs
+     `clipboard none : <path> — nobody answered: your earlier answer still stands (you refused this
+     entry for this session)` — no `clipboard allow` line, nothing granted — and the refusal is still
+     sticky, so a copy is still refused and asking again does not prompt you. A question you never saw
+     must not undo a decision you made, and the agent must be told you were not there rather than that
+     you reconsidered. The same rule holds for `vault_pipe_allow` (`pipe silent  : …`).
    Then the F6 mechanics, as before: the receipt names the path and the ~10 s deadline and carries
    no value; in the window you see `clipboard copy : <path> → your clipboard (clears in 10 s)` and
    about ten seconds later `clipboard clear: <path> — the 10 s timer ended`. Paste somewhere you can

@@ -76,9 +76,15 @@ human-promote gate for all vault writes.
   grant) is never asked about again at all: `again: true` on it is answered from the earlier
   decision and only logged in the window, because a second prompt could not change the answer
   without asking the human to re-decide what they decided. So a session permission ends when the
-  session ends, never by re-asking. When a re-ask DOES appear, it names the answer it replaces — a
-  prompt identical to the first hides what the key does (found by hand-testing the gate). Why a
-  *gate* on top of the logging: a copy destroys whatever the human already had on their clipboard,
+  session ends, never by re-asking. **Silence is not an answer.** A prompt that closes with no key
+  changes nothing: whatever the human decided earlier keeps standing, exactly as sticky, and the window
+  records an unanswered question rather than a decision — a human must not lose a "no" they gave just
+  because nobody was at the window, and an agent must not be told "nothing is granted" about a question
+  nobody saw. So the reader reports, for each ask, whether it prompted at all and whether a key came;
+  the receipt says which of the three happened (asked and answered, asked and ignored, or answered from
+  the earlier decision without interrupting anyone). When a re-ask DOES appear, it names the answer it
+  replaces — a prompt identical to the first hides what the key does (found by hand-testing the gate).
+  Why a *gate* on top of the logging: a copy destroys whatever the human already had on their clipboard,
   and INV-F means we can never put it back. The ask happens once per entry, at a moment the agent
   chooses, so it costs one interruption and never blocks a plan mid-flight — `vault_copy` itself
   never prompts and never waits. An entry the human has not been asked about cannot be copied, full

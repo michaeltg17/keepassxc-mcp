@@ -503,7 +503,7 @@ public static class ReaderRunner
                     // re-ask leaves a no — or a spent permission — exactly as sticky as it was. The
                     // prompt already promises this ("any other key changes nothing"); a timeout is that,
                     // with no key at all.
-                    var answered = true; // TEMP: old behaviour — silence overwrote the earlier answer
+                    var answered = answer != ApproverConsole.Consent.NoAnswer;
                     if (answered)
                         consent.Set(path, answer switch
                         {
