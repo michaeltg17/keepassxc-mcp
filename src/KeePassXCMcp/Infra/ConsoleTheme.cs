@@ -60,8 +60,7 @@ public sealed record ConsoleTheme(
 
 /// <summary>The ONE theme — grey hierarchy with near-white values, muted keys and faint
 /// hints; purple for structure; warm orange reserved for things the human acts on;
-/// clear orange for warnings and safety notices. A config that still carries an old
-/// "consoleTheme" key simply has it ignored.</summary>
+/// clear orange for warnings and safety notices.</summary>
 public static class Theme
 {
     public static ConsoleTheme Current { get; } = new(

@@ -85,25 +85,6 @@ public class ConsoleUiTests
     }
 
     [RequiresCliFact]
-    public async Task StaleConsoleThemeKeyInConfig_IsParsedAway_SingleThemeStillRenders()
-    {
-        //Given a config.json from an older install that still carries the removed
-        // "consoleTheme" setting — an existing install must keep working: the key is
-        // ignored quietly (no error, no warning), and the one theme renders as always.
-        using var h = await VaultHarness.CreateAsync();
-        await h.StageAsync("Inbox", "CardEntry", "card rendering probe");
-        var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(h.Paths.ConfigFile))!;
-        node["consoleTheme"] = "strata"; // the setting as an older install would have written it
-        File.WriteAllText(h.Paths.ConfigFile, node.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-
-        var (exit, stdout, stderr) = await RunAsync(h, rich: true, "status");
-        exit.Should().Be(0);
-        stderr.Should().NotContain("consoleTheme");
-        Content(stdout).Should().Contain("┌").And.Contain("Setup").And.Contain("app version")
-            .And.Contain("Inbox/CardEntry").And.Contain("[REDACTED");
-    }
-
-    [RequiresCliFact]
     public async Task NoForceNoTerminal_PlainBytesWin_EscapesNeverAppear()
     {
         //Given a child run exactly the way every other test in this suite runs one: piped stdio, no

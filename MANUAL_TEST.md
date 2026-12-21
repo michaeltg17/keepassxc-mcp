@@ -127,8 +127,7 @@ sentence deserves a sceptical look.
 Run `keepassxc-mcp status`, `audit`, `help` with no pipe, in Windows Terminal and in conhost. Every
 section is a titled square-cornered card; card titles purple, borders grey, keys dim, `[REDACTED`
 orange-red, errors red; box glyphs render as boxes, and nowhere do you see literal `[38;2;` text or
-mojibake. There is one rendering and no theme setting — an old `"consoleTheme"` key in a config is
-simply ignored.
+mojibake. There is one rendering and no theme setting.
 
 The decision windows in a real window (`keepassxc-mcp promote-window`, `keepassxc-mcp reader-window`)
 must put each prompt in a visible box with its key hints and the emphasized `verify before typing any
@@ -167,7 +166,7 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
 | the clipboard mechanics: the value on the real clipboard and nowhere the agent can read, the newest copy owning the clear timer, a close ending a running copy | `ClipboardCopyTests` |
 | the pipe flow: permission for that exact command, the value masked in the child's output, a run spending a one-time permission, an unknown program answered honestly | `PipeFlowTests` |
 | `status` and `audit` text, including `status` after a successful promote, and the staging password never being printed | `StatusModeTests`, `ConsoleUiTests` |
-| the CONTENT of the rendered surfaces — cards, titles, redaction markers, hints — plain bytes on a pipe, `NO_COLOR` beating every force flag, a stale `consoleTheme` key ignored | `ConsoleUiTests` |
+| the CONTENT of the rendered surfaces — cards, titles, redaction markers, hints — plain bytes on a pipe, `NO_COLOR` beating every force flag | `ConsoleUiTests` |
 | the window-launching verbs: a window or the reason it could not open, never a silent success; a window opening consuming no request and faking no session | `WindowVerbTests`, `ApproverWindowTests` |
 | `reader`/`promote` refusing a piped stdin instead of answering themselves | `TerminalRequirementTests` |
 
