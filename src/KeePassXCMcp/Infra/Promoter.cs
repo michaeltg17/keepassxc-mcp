@@ -34,24 +34,17 @@ public static class Promoter
         // Every prompt goes through ApproverConsole: one key, masked echo, and a piped stdin was
         // already refused before this point (Program.cs).
         var ui = ConsoleUi.ForStderr();
-        ui.Line("keepassxc-mcp promote - human approval for staged vault changes", Tone.AccentStructural);
-        // Identity banner: whoever opened this window (human or vault_open_approver), the
-        // human can verify WHICH binary is about to prompt for the master password.
-        var self = Environment.ProcessPath ?? "";
-        ui.Line($"this executable : {self} (v{AppInfo.Version})", Tone.Muted);
-        if (self.Length > 0 && File.Exists(self))
-        {
-            var (selfSha, selfSize) = await Hashing.Sha256FileAsync(self, ct);
-            ui.Segments(
-                ($"  its sha256    : {selfSha} ({selfSize} B) — ", Tone.Muted),
-                ("verify before typing any password", Tone.Accent));
-        }
+        // Shared window intro (HumanWindow): who is asking, then which vault it will open. The blank
+        // line stays here rather than inside the helper because this mode prints nothing in between,
+        // while the reader fills that gap with its capability list — the shape each window wants.
+        await HumanWindow.PrintIdentityBannerAsync(
+            ui, "keepassxc-mcp promote - human approval for staged vault changes", ct);
         ui.Line();
-        var enterPrompt = "Press Enter in this window to begin the review (nothing has been read or merged): ";
-        ui.PromptBox(enterPrompt, "nothing happens before you press Enter here");
-        ApproverConsole.WaitEnter(ui.Rich ? "" : enterPrompt);
-        ui.Line($"main vault : {cfg.MainVaultPath}" + (cfg.MainHasKeyfile ? " (+ keyfile)" : " (password only)"), Tone.Muted);
-        ui.Line($"staging    : {cfg.StagingVaultPath}", Tone.Muted);
+        HumanWindow.WaitForGoAhead(
+            ui,
+            "Press Enter in this window to begin the review (nothing has been read or merged): ",
+            "nothing happens before you press Enter here");
+        HumanWindow.ShowVaultIdentity(ui, cfg, includeStaging: true);
 
         var request = PendingRequest.TryLoad(paths);
         if (request is null)

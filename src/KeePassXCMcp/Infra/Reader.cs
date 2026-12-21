@@ -225,17 +225,11 @@ public static class ReaderRunner
     {
         // A reader window is a terminal-only experience; on a pipe this is today's exact text.
         var ui = ConsoleUi.ForStderr();
-        // The one thing this window must make unmistakable: it READS, it never writes.
-        ui.Line("keepassxc-mcp reader — main-vault read session (reads only; a vault write can never happen here)", Tone.AccentStructural);
-        var self = Environment.ProcessPath ?? "";
-        ui.Line($"this executable : {self} (v{AppInfo.Version})", Tone.Muted);
-        if (self.Length > 0 && File.Exists(self))
-        {
-            var (selfSha, selfSize) = await Hashing.Sha256FileAsync(self, ct);
-            ui.Segments(
-                ($"  its sha256    : {selfSha} ({selfSize} B) — ", Tone.Muted),
-                ("verify before typing any password", Tone.Accent));
-        }
+        // The one thing this window must make unmistakable: it READS, it never writes. The identity
+        // banner itself is the shared one (HumanWindow) — same binary, same sha256, same promise — and
+        // this mode's own words are the title line and the capability list that follows it.
+        await HumanWindow.PrintIdentityBannerAsync(ui,
+            "keepassxc-mcp reader — main-vault read session (reads only; a vault write can never happen here)", ct);
         // Honest capability list — the clipboard lines are new with F6/INV-G, so they are stated
         // up front rather than discovered by surprise at the first copy. The pipe lines are new with
         // F13 and stated the same way: a human has to know a command may run before the first ask.
@@ -248,10 +242,11 @@ public static class ReaderRunner
         ui.Line("what it can NEVER do    : write the vault · read your clipboard back · copy any entry you did not allow", Tone.Muted);
         ui.Line("                        · give a password to a command as an argument or an environment variable", Tone.Muted);
         ui.Line();
-        var enterPrompt = "Press Enter in this window to begin (nothing has been read yet): ";
-        ui.PromptBox(enterPrompt, "READ session · reads only · no vault write can happen here");
-        ApproverConsole.WaitEnter(ui.Rich ? "" : enterPrompt);
-        ui.Line($"main vault : {cfg.MainVaultPath}" + (cfg.MainHasKeyfile ? " (+ keyfile)" : " (password only)"), Tone.Muted);
+        HumanWindow.WaitForGoAhead(
+            ui,
+            "Press Enter in this window to begin (nothing has been read yet): ",
+            "READ session · reads only · no vault write can happen here");
+        HumanWindow.ShowVaultIdentity(ui, cfg, includeStaging: false);
 
         if (!File.Exists(cfg.MainVaultPath))
         {
