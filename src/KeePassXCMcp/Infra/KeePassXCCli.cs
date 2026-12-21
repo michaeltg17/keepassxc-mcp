@@ -308,13 +308,22 @@ public sealed class KeePassXCCli(string exePath)
         return RunAsync(WithKeyfile(args, keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct);
     }
 
-    /// <summary>Read ONE entry attribute in clear text (`show -s -a Password`). The value
-    /// lands in this process's memory only — for fingerprinting after generation/rotation.
-    /// The agent never sees it unless a tool result explicitly says so.</summary>
-    public async Task<string> ReadAttributeAsync(string dbPath, string password, string? keyfilePath, string entryPath, string attribute, CancellationToken ct = default)
+    /// <summary>F13 — the entry's PASSWORD in clear text (`show -q -s -a Password`), for one purpose:
+    /// it becomes the standard input of the command the human just approved (SPEC.md F13, INV-A/INV-H).
+    ///
+    /// This is the only clear-text value read in the program. The one that used to sit here existed to
+    /// fingerprint a value for the provenance sidecar, and that is gone (SECURITY.md invariant 11) —
+    /// which is also why there is no general "read any attribute" method any more: a wide reader is an
+    /// invitation to put a value in a place the spec does not allow it. What happens with the string
+    /// this returns is fixed by its one caller: straight into a child's stdin, output masked on the way
+    /// back (ValuePipe), never an argument, never an environment variable, never a tool result.
+    ///
+    /// The signature has no attribute parameter on purpose: no flow here reads any other field in the
+    /// clear, and `show -s` without `-a` would print the whole entry.</summary>
+    public async Task<string> ReadPasswordForPipeAsync(string dbPath, string password, string? keyfilePath, string entryPath, CancellationToken ct = default)
     {
         var result = await RunCheckedAsync(
-            WithKeyfile(["show", "-q", "-s", "-a", attribute], keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct);
+            WithKeyfile(["show", "-q", "-s", "-a", "Password"], keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct);
         return result.StdOut.TrimEnd('\r', '\n');
     }
 

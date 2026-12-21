@@ -7,16 +7,23 @@ namespace KeePassXCMcp.Tools;
 /// rotate). Like <see cref="StageReceipt"/> it reports ReplacedRecycledCopy: the superseding of
 /// a copy an earlier vault_staged_remove parked in the staging Recycle Bin is part of what
 /// happened, and a receipt that stayed silent about it reads like an ordinary update.
-/// No field here ever carries the value itself — only length and fingerprint.</summary>
-public sealed record SecretReceipt(string Entry, string Uuid, string Origin, int Length, string FingerprintSha256, string AtUtc, bool ReplacedRecycledCopy);
+///
+/// Identity and provenance only: entry path, UUID, origin tag, timestamp. Nothing derived from the
+/// value is in it — not the value, not a hash of it, and no length either. The length used to be
+/// `profile.Length` on generate/rotate, an echo of the caller's own `length` argument that confirmed
+/// nothing about the value actually written, and on the `valueFile:` channel it was the one place it
+/// was real — which made it a leak (SECURITY.md invariant 11).</summary>
+public sealed record SecretReceipt(string Entry, string Uuid, string Origin, string AtUtc, bool ReplacedRecycledCopy);
 
 /// <summary>Shared secret-into-vault operations (SPEC.md F1/F2/F3/F10), used by both the
 /// MCP tools and the CLI verbs — same behavior over both entry points.
 ///
 /// Generation always happens INSIDE keepassxc-cli (`add -g` / `edit -g`); values to store
-/// arrive via stdin (`add -p` / `edit -p`). The values do pass through this process's
-/// memory for one purpose only: computing the sha256 fingerprint for the provenance
-/// sidecar. They are never returned in any receipt.</summary>
+/// arrive via stdin (`add -p` / `edit -p`). On the ingest channels the bytes do cross this
+/// process — that is how a value arrives, and the single-line/size rules are checked here before
+/// anything is written — but nothing is ever derived from them: the sha256 fingerprint this used to
+/// compute for the provenance sidecar is gone, because a stored hash of a value was an oracle
+/// nothing could query again (SECURITY.md invariant 11). They are never returned in any receipt.</summary>
 public static class SecretOps
 {
     /// <summary>Cap for the F2.2 value-file channel: the flow stages a single short line,
@@ -68,15 +75,16 @@ public static class SecretOps
         }
 
         superseded |= await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
-        var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
-        RecordProvenance(paths, entryPath, uuid, Origin.Generated, fingerprint, rotated: false);
-        return new SecretReceipt(entryPath, uuid, Origin.Generated, profile.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"), superseded);
+        var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
+        RecordProvenance(paths, entryPath, uuid, Origin.Generated);
+        return new SecretReceipt(entryPath, uuid, Origin.Generated, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
     /// <summary>The F2.2 file channel: read the single-line value from a file on disk
     /// (`vault_stage_value valueFile:` / `stage --file`). Only the path is ever named in
-    /// any message; the bytes travel file → here (for the fingerprint) → keepassxc-cli
-    /// stdin and are never echoed. A trailing newline (LF or CRLF) is stripped; any
+    /// any message; the bytes travel file → here (the single-line and size rules below are
+    /// checked before anything is written) → keepassxc-cli stdin. They are never echoed,
+    /// measured or hashed on the way. A trailing newline (LF or CRLF) is stripped; any
     /// remaining line break rejects the file rather than silently staging a first line
     /// (a whole PEM is the classic mistake — staging its header line would be worse
     /// than an error).</summary>
@@ -117,18 +125,22 @@ public static class SecretOps
         var entryPath = StagingOps.BuildEntryPath(group, title);
 
         var add = await cli.AddWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, ct);
-        bool preexisted;
-        if (add.Success) preexisted = false;
-        else if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase) && add.StdOut.Length == 0)
+        if (!add.Success)
         {
-            preexisted = true;
-            var edit = await cli.EditWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, ct);
-            if (!edit.Success)
-                throw new KeePassXCCliException("edit -p failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
-        }
-        else
-        {
-            throw new KeePassXCCliException("add -p failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
+            // A collision means the staged copy is being updated, not a second entry created — the
+            // same rule the entry flow follows. (It used to be remembered in `preexisted` to mark the
+            // provenance record "rotated"; nothing distinguishes those any more, because the record
+            // holds no value hash to retire.)
+            if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase) && add.StdOut.Length == 0)
+            {
+                var edit = await cli.EditWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, ct);
+                if (!edit.Success)
+                    throw new KeePassXCCliException("edit -p failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
+            }
+            else
+            {
+                throw new KeePassXCCliException("add -p failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
+            }
         }
 
         // Verify-after-write (live listing) + supersede any copy an earlier
@@ -136,14 +148,16 @@ public static class SecretOps
         // a write the listing cannot see is an error, never a success receipt.
         var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
 
-        var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
-        RecordProvenance(paths, entryPath, uuid, origin, fingerprint, rotated: preexisted);
-        return new SecretReceipt(entryPath, uuid, origin, value.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"), superseded);
+        var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
+        RecordProvenance(paths, entryPath, uuid, origin);
+        return new SecretReceipt(entryPath, uuid, origin, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
     /// <summary>F10: rotate a STAGED entry's password (regenerated inside keepassxc-cli).
     /// Main-vault rotation runs through the promote flow: rotate the staged entry, or
-    /// generate a replacement and promote it. Returns the new fingerprint.</summary>
+    /// generate a replacement and promote it. The receipt names the entry and records the new
+    /// value's origin; what a rotation IS in the ledger is that origin flip plus a new
+    /// LastChangedUtc — there is no old value hash to mark retired.</summary>
     public static async Task<SecretReceipt> RotateAsync(
         VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli, StagingMaintenance staging,
         string label, GenProfile profile,
@@ -163,9 +177,9 @@ public static class SecretOps
 
         var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
 
-        var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
-        RecordProvenance(paths, entryPath, uuid, Origin.Generated, fingerprint, rotated: true);
-        return new SecretReceipt(entryPath, uuid, Origin.Generated, profile.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"), superseded);
+        var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
+        RecordProvenance(paths, entryPath, uuid, Origin.Generated);
+        return new SecretReceipt(entryPath, uuid, Origin.Generated, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
     private static async Task PrepareStagingAsync(VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, string? group, CancellationToken ct)
@@ -175,19 +189,26 @@ public static class SecretOps
             await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, group, ct);
     }
 
-    /// <summary>UUID + fingerprint by reading the entry back from STAGING (its password is
-    /// a config secret by design — staging is not a confidentiality boundary, see SECURITY.md).</summary>
-    private static async Task<(string Uuid, string Fingerprint)> FingerprintAsync(VaultConfig cfg, KeePassXCCli cli, string entryPath, CancellationToken ct)
+    /// <summary>The entry's UUID, read back from STAGING with plain <c>show</c> — which masks the
+    /// password, so this read cannot see a value even by accident. The UUID is identity, not content:
+    /// it is what <c>vault_get</c> can match on after a rename, and what shows a promote kept the
+    /// same entry.
+    ///
+    /// This used to ask for the password as well, to hash it for the ledger. That second read is gone,
+    /// and with it the only place in the product that asked keepassxc-cli for a decrypted value on a
+    /// staging write — the hash it produced could never be queried again by anything (SECURITY.md
+    /// invariant 11). The one clear-text value read that remains is the F13 pipe, next door in
+    /// <see cref="KeePassXCCli.ReadPasswordForPipeAsync"/>.</summary>
+    private static async Task<string> EntryUuidAsync(VaultConfig cfg, KeePassXCCli cli, string entryPath, CancellationToken ct)
     {
         var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, showAttachments: false, ct: ct)).StdOut);
-        var secret = new Secret(await cli.ReadAttributeAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, "Password", ct));
-        return (show.Uuid, secret.FingerprintSha256);
+        return show.Uuid;
     }
 
-    private static void RecordProvenance(ConfigPaths paths, string entryPath, string uuid, string origin, string fingerprint, bool rotated)
+    private static void RecordProvenance(ConfigPaths paths, string entryPath, string uuid, string origin)
     {
         var store = ProvenanceStore.Load(paths);
-        store.Upsert(entryPath, string.IsNullOrEmpty(uuid) ? null : uuid, origin, fingerprint, rotated);
+        store.Upsert(entryPath, string.IsNullOrEmpty(uuid) ? null : uuid, origin);
         store.Save(paths);
     }
 

@@ -13,7 +13,8 @@ public static class VaultAuditTool
         "task, call this before finishing and surface the result to the user. Lists every " +
         "tracked secret with its provenance; entries tagged 'seen-by-model' were visible in " +
         "an agent conversation and SHOULD BE ROTATED (vault_rotate) or explicitly dismissed. " +
-        "Reads only a local metadata file (paths + origins + fingerprints — no secret values).")]
+        "Reads only a local metadata file (paths, UUIDs, origin tags, timestamps - nothing about the " +
+        "values themselves).")]
     public static string Audit()
     {
         var store = ProvenanceStore.Load(VaultContext.Paths);

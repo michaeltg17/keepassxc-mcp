@@ -77,7 +77,7 @@ public class StagedRemoveTests
         using var harness = await VaultHarness.CreateAsync();
         await harness.StageAsync("Inbox", "KeepMe", "notes");
         var prov = ProvenanceStore.Load(harness.Paths);
-        prov.Upsert("Inbox/KeepMe", null, Origin.SeenByModel, "fp");
+        prov.Upsert("Inbox/KeepMe", null, Origin.SeenByModel);
         prov.Save(harness.Paths);
         await using var client = await ConnectAsync(harness);
 
@@ -146,14 +146,22 @@ public class StagedRemoveTests
         //Then: the stage succeeds
         restage.Should().Contain("Staged into sandbox");
 
-        //Then: provenance upserts a single fresh record — no stale fingerprint, no retired leftovers from
-        // the old entry
-        var rec = Assert.Single(ProvenanceStore.Load(harness.Paths).Records);
+        //Then: provenance upserts one fresh record for that path — not the old one, carried over. It is
+        // brand new in the only way the record can now say so: created and last changed in the same
+        // instant, with no earlier value's history attached to it. (It used to be proved by the
+        // fingerprint not matching the first value and matching the second; the ledger holds neither.)
+        var prov = ProvenanceStore.Load(harness.Paths);
+        var rec = Assert.Single(prov.Records);
         rec.Path.Should().Be("Inbox/ReStaged");
         rec.Origin.Should().Be(Origin.SeenByModel);
-        rec.RetiredFingerprints.Should().BeEmpty();
-        rec.FingerprintSha256.Should().NotBe(Hashing.Sha256Hex("first-value-aaa"));
-        rec.FingerprintSha256.Should().Be(Hashing.Sha256Hex("second-value-bbb"));
+        rec.CreatedAtUtc.Should().Be(rec.LastChangedUtc,
+            "a record reused from the discarded entry would carry its earlier CreatedAtUtc");
+
+        //Then: the file on disk carries nothing of either value — neither the values themselves nor a
+        // hash of them, which is what used to be written here
+        var sidecar = await File.ReadAllTextAsync(harness.Paths.ProvenanceFile, TestContext.Current.CancellationToken);
+        sidecar.Should().NotContain("first-value-aaa").And.NotContain("second-value-bbb")
+            .And.NotContain("fingerprint").And.NotContain("Sha256");
 
         //Then: the re-staged entry is LIVE — visible in the real listing, and the raw database shows
         // exactly one copy, not parked under Recycle Bin (the field anomaly: a "successful" stage
@@ -252,8 +260,7 @@ public class StagedRemoveTests
         //Then: the entry is genuinely LIVE — in the real listing with the new value, and nothing left
         // parked under Recycle Bin
         (await harness.StagedEntryPathsAsync()).Should().Contain("Inbox/WgKey");
-        (await harness.Cli.ReadAttributeAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/WgKey", "Password"))
-            .TrimEnd('\r', '\n').Should().Be("wireguard-key-v2");
+        (await harness.ReadStagedValueAsync("Inbox/WgKey")).Should().Be("wireguard-key-v2");
         var search = await harness.Cli.SearchAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "WgKey");
         search.StdOut.Should().Contain("Inbox/WgKey").And.NotContain("Recycle Bin");
     }

@@ -685,11 +685,12 @@ public static class ReaderRunner
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = "not allowed: " + why };
                     }
 
-                    // `show -s -a Password`: the entry password in clear text, for this one call. It
-                    // goes to the child's stdin and nowhere else — not the file protocol, not the log,
-                    // not the result. (Verified CLI behaviour, SPEC.md: plain `show` masks it.)
-                    var value = await cli.ReadAttributeAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath,
-                        cmd.Arg, "Password", ct);
+                    // The one clear-text value read in this program (see KeePassXCCli.ReadPasswordForPipeAsync):
+                    // the entry password, for this one call. It goes to the child's stdin and nowhere
+                    // else — not the file protocol, not the log, not the result. (Verified CLI
+                    // behaviour, SPEC.md: plain `show` masks it.)
+                    var value = await cli.ReadPasswordForPipeAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath,
+                        cmd.Arg, ct);
                     if (value.Length == 0)
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = $"'{path}' has no password to give — nothing was run" };
                     if (value.Contains('\n'))

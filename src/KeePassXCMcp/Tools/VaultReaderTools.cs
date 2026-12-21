@@ -102,7 +102,7 @@ public static class VaultReaderTools
             $"UserName: {show.UserName}",
             $"URL: {show.Url}",
             $"UUID: {show.Uuid}",
-            $"Provenance: {(prov is null ? "not tracked (only values written by this tool's flows are tracked)" : $"{prov.Origin}, fingerprint {prov.FingerprintSha256?[..Math.Min(12, prov.FingerprintSha256.Length)]}…")}",
+            $"Provenance: {(prov is null ? "not tracked (only values written by this tool's flows are tracked)" : prov.Origin)}",
             $"Notes:\n{show.Notes}",
         };
         if (show.Attachments.Count > 0)

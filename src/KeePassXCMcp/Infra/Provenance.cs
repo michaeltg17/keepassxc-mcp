@@ -15,6 +15,13 @@ public static class Origin
     public const string SeenByModel = "seen-by-model"; // passed through agent context (F2.3/F3)
 }
 
+/// <summary>One entry: where its value came from and when it last changed.
+///
+/// Nothing value-derived is stored — not the value, not its length, not a hash of it. A stored
+/// `sha256(value)` was an offline dictionary oracle for whoever happened to hold this file (a
+/// backup, a sync folder, a support attachment) and could never be checked again, because nothing
+/// in this program re-reads a password field from the main vault. So a rotation's history is the
+/// origin flip plus `LastChangedUtc`, which is what the audit list and the rotate remedy act on.</summary>
 public sealed class ProvenanceRecord
 {
     public string Path { get; set; } = "";             // entry path, the label (stable across promote)
@@ -22,13 +29,15 @@ public sealed class ProvenanceRecord
     public string Origin { get; set; } = "";
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset LastChangedUtc { get; set; }
-    public string? FingerprintSha256 { get; set; }     // sha256 of the value — never the value itself
-    public List<string> RetiredFingerprints { get; set; } = [];
 }
 
-/// <summary>The exposure sidecar (SPEC.md E3 / INV-D): paths, UUIDs, origins, timestamps
-/// and fingerprints — NEVER secret values. Disposable by design: the user may delete the
-/// file at any time; the worst case is an empty audit list (rotate-manually fallback).</summary>
+/// <summary>The exposure sidecar (SPEC.md E3 / INV-D): paths, UUIDs, origin tags and
+/// timestamps — NEVER anything about the value. Disposable by design: the user may delete the
+/// file at any time; the worst case is an empty audit list (rotate-manually fallback).
+///
+/// Older files may still contain `fingerprintSha256` / `retiredFingerprints` keys. They are
+/// ignored on load and disappear on the next save — no migration and no `Version` bump, because
+/// the fields carried nothing any reader needed.</summary>
 public sealed class ProvenanceStore
 {
     public int Version { get; set; } = 1;
@@ -57,25 +66,23 @@ public sealed class ProvenanceStore
         if (File.Exists(paths.ProvenanceFile)) File.Delete(paths.ProvenanceFile);
     }
 
-    /// <summary>Upsert by entry path. A rotation records the old fingerprint as retired and
-    /// rewrites the origin — a freshly generated value is no longer exposed, which is
-    /// exactly what makes rotation the way to empty the audit list.</summary>
-    public ProvenanceRecord Upsert(string entryPath, string? uuid, string origin, string? fingerprintSha256, bool rotated = false)
+    /// <summary>Upsert by entry path. A rotation rewrites the origin — a freshly generated value is
+    /// no longer exposed, which is exactly what makes rotation the way to empty the audit list — and
+    /// moves `LastChangedUtc`. That pair IS the rotation record: there is no old value hash to
+    /// retire, because nothing here stores one.</summary>
+    public ProvenanceRecord Upsert(string entryPath, string? uuid, string origin)
     {
         var now = DateTimeOffset.UtcNow;
         var existing = Records.FirstOrDefault(r => r.Path == entryPath);
         if (existing is null)
         {
-            var rec = new ProvenanceRecord { Path = entryPath, Uuid = uuid, Origin = origin, CreatedAtUtc = now, LastChangedUtc = now, FingerprintSha256 = fingerprintSha256 };
+            var rec = new ProvenanceRecord { Path = entryPath, Uuid = uuid, Origin = origin, CreatedAtUtc = now, LastChangedUtc = now };
             Records.Add(rec);
             return rec;
         }
-        if (rotated && existing.FingerprintSha256 is { Length: > 0 } old)
-            existing.RetiredFingerprints.Add(old);
         existing.Uuid = uuid ?? existing.Uuid;
         existing.Origin = origin;
         existing.LastChangedUtc = now;
-        if (fingerprintSha256 is not null) existing.FingerprintSha256 = fingerprintSha256;
         return existing;
     }
 

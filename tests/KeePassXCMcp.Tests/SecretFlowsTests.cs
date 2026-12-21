@@ -25,21 +25,23 @@ public class SecretFlowsTests
         // …and the entry really exists in staging with a real 20-char password…
         var staged = await h.StagedEntryPathsAsync();
         staged.Should().Contain("Svcs/generated");
-        var value = (await h.Cli.ReadAttributeAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/generated", "Password")).TrimEnd('\r', '\n');
+        var value = await h.ReadStagedValueAsync("Svcs/generated");
         value.Should().HaveLength(20);
 
-        // …but the value never appears in any output — only path/uuid/fingerprint do,
-        // because keepassxc-cli generated it inside its own process
-        stdout.Should().NotContain(value);
+        // …but nothing about it appears in the output — not the value, not a "Length" key, not a
+        // fingerprint — because keepassxc-cli generated it inside its own process and this program
+        // never asked for it
+        stdout.Should().NotContain(value).And.NotContain("\"Length\"").And.NotContain("\"FingerprintSha256\"");
         stderr.Should().NotContain(value);
 
-        //Then: provenance records it as generated, fingerprint = sha256 of the actual
-        // stored value (the audit can later prove what was never seen)
+        //Then: provenance records it as generated and names the entry by path and UUID only. It used to
+        // store sha256 of this exact value, which proved nothing to anyone who could not re-read the
+        // vault; identity and origin are what the audit actually acts on.
         var prov = ProvenanceStore.Load(h.Paths);
         var rec = Assert.Single(prov.Records);
         rec.Path.Should().Be("Svcs/generated");
         rec.Origin.Should().Be(Origin.Generated);
-        rec.FingerprintSha256.Should().Be(Hashing.Sha256Hex(value));
+        rec.Uuid.Should().NotBeNullOrEmpty();
 
         //Then: the main vault is untouched — staging is the only thing this verb writes
         (await h.MainHasEntryAsync("Svcs/generated")).Should().BeFalse();
@@ -73,19 +75,20 @@ public class SecretFlowsTests
         var (exit, stdout, stderr) = await RunVerbAsync(h, value + "\n", "stage", "--label", "Svcs/piped", "--notes", "from service");
 
         //Then: staging holds exactly that value — and the value is never echoed on stdout or stderr on
-        // the way in
+        // the way in, nor is anything derived from it (no length, no hash)
         exit.Should().Be(0);
-        var stored = await h.Cli.ReadAttributeAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/piped", "Password");
+        var stored = await h.ReadStagedValueAsync("Svcs/piped");
         stored.Should().Be(value);
-        stdout.Should().NotContain(value);
+        stdout.Should().NotContain(value).And.NotContain("\"Length\"").And.NotContain("\"FingerprintSha256\"");
         stderr.Should().NotContain(value);
 
-        //Then: provenance tags the flow honestly as `piped` with the true fingerprint —
-        // no rotation prompt needed, because no model ever saw it
+        //Then: provenance tags the flow honestly as `piped` — no rotation prompt needed, because no
+        // model ever saw it. The tag is the finding; the record keeps no hash of the value to check
+        // against later.
         var prov = ProvenanceStore.Load(h.Paths);
         var rec = Assert.Single(prov.Records);
         rec.Origin.Should().Be(Origin.Piped);
-        rec.FingerprintSha256.Should().Be(Hashing.Sha256Hex(value));
+        rec.Uuid.Should().NotBeNullOrEmpty();
     }
 
     [RequiresCliFact]
@@ -109,8 +112,7 @@ public class SecretFlowsTests
         exit.Should().Be(0);
         stdout.Should().Contain("superseded").And.Contain("\"ReplacedRecycledCopy\": true");
         (await h.StagedEntryPathsAsync()).Should().Contain("Svcs/parked");
-        (await h.Cli.ReadAttributeAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/parked", "Password"))
-            .TrimEnd('\r', '\n').Should().Be(value);
+        (await h.ReadStagedValueAsync("Svcs/parked")).Should().Be(value);
 
         //Then: still value-free output — the sentence names the entry, never the secret
         stdout.Should().NotContain(value);
@@ -155,19 +157,20 @@ public class SecretFlowsTests
             var (exit, stdout, stderr) = await RunVerbAsync(h, null, "stage", "--label", "Svcs/fromfile", "--file", file);
 
             //Then: staging holds exactly the file's bytes — and the value appears in neither stdout nor
-            // stderr
+            // stderr, nor does its length or a hash of it
             exit.Should().Be(0);
-            var stored = await h.Cli.ReadAttributeAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/fromfile", "Password");
+            var stored = await h.ReadStagedValueAsync("Svcs/fromfile");
             stored.Should().Be(value);
-            stdout.Should().NotContain(value);
+            stdout.Should().NotContain(value).And.NotContain("\"Length\"").And.NotContain("\"FingerprintSha256\"");
             stderr.Should().NotContain(value);
 
-            //Then: provenance tags the honest channel with the true fingerprint — and the
-            // user's file is left exactly as it was
+            //Then: provenance tags the honest channel — and the user's file is left exactly as it was.
+            // This is the channel where a length in the receipt used to be REAL (the other two echoed the
+            // caller's own argument), so its absence is asserted on the output above, not here.
             var prov = ProvenanceStore.Load(h.Paths);
             var rec = Assert.Single(prov.Records);
             rec.Origin.Should().Be(Origin.Imported);
-            rec.FingerprintSha256.Should().Be(Hashing.Sha256Hex(value));
+            rec.Uuid.Should().NotBeNullOrEmpty();
             (await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be(value + "\n");
         }
         finally { File.Delete(file); }
@@ -222,7 +225,7 @@ public class SecretFlowsTests
         (await RunVerbAsync(h, "v\n", "stage", "--label", "Svcs/two")).Exit.Should().Be(0);
 
         var prov = ProvenanceStore.Load(h.Paths);
-        prov.Upsert("Svcs/exposed", null, Origin.SeenByModel, "abc");
+        prov.Upsert("Svcs/exposed", null, Origin.SeenByModel);
         prov.Save(h.Paths);
 
         //When `audit` is run
@@ -233,5 +236,65 @@ public class SecretFlowsTests
         exit.Should().Be(0);
         stdout.Should().Contain("Svcs/one").And.Contain("Svcs/exposed")
             .And.Contain("exposed to a model: 1").And.Contain("rotate or dismiss");
+    }
+
+    [RequiresCliFact]
+    public async Task AuditVerb_LegacyLedger_StillListsIt_AndTheNextWriteDropsTheValueHashes()
+    {
+        //Given a provenance.json exactly as an earlier version wrote it: the same path/UUID/origin/
+        // timestamps this version reads, plus sha256 of the value and a list of retired hashes.
+        // Written by hand on purpose — the subject is the FILE, and a real user's ledger on disk looks
+        // like this after an upgrade. The claim being pinned is "no migration, no version bump".
+        using var h = await VaultHarness.CreateAsync();
+        Directory.CreateDirectory(h.Paths.Dir);
+        var legacy = """
+            {
+              "version": 1,
+              "records": [
+                {
+                  "path": "Old/from-before",
+                  "uuid": "11111111-2222-4333-8444-555555555555",
+                  "origin": "seen-by-model",
+                  "createdAtUtc": "2026-01-05T09:00:00.0000000+00:00",
+                  "lastChangedUtc": "2026-01-06T10:30:00.0000000+00:00",
+                  "fingerprintSha256": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+                  "retiredFingerprints": [
+                    "1111111111111111111111111111111111111111111111111111111111111111",
+                    "2222222222222222222222222222222222222222222222222222222222222222"
+                  ]
+                }
+              ]
+            }
+            """;
+        await File.WriteAllTextAsync(h.Paths.ProvenanceFile, legacy, TestContext.Current.CancellationToken);
+
+        //When the real `audit` verb reads that file
+        var (exit, stdout, _) = await RunVerbAsync(h, null, "audit");
+
+        //Then: the entry is still listed and still tagged exposed — the upgrade lost nothing a person
+        // can see, which is the whole reason no migration was written
+        exit.Should().Be(0);
+        stdout.Should().Contain("Old/from-before").And.Contain("seen-by-model")
+            .And.Contain("exposed to a model: 1");
+
+        //When any later flow writes the ledger again — Upsert-by-path + Save is what every ingest
+        // flow does, so this is the ordinary next write, not a special repair path
+        var store = ProvenanceStore.Load(h.Paths);
+        store.Upsert("Old/from-before", "11111111-2222-4333-8444-555555555555", Origin.Generated);
+        store.Save(h.Paths);
+
+        //Then: still one record for that path, its identity and its original creation time intact —
+        // an upsert that could not read the old file would have written a fresh row and lost the history
+        var rec = Assert.Single(ProvenanceStore.Load(h.Paths).Records);
+        rec.Path.Should().Be("Old/from-before");
+        rec.Origin.Should().Be(Origin.Generated, "the rotation is the tag change; nothing else records it");
+        rec.Uuid.Should().Be("11111111-2222-4333-8444-555555555555");
+        rec.CreatedAtUtc.Should().Be(new DateTimeOffset(2026, 1, 5, 9, 0, 0, TimeSpan.Zero),
+            "the timestamps an older version wrote are still read back");
+
+        //Then: the value hashes are gone from the file — ignored on load, simply not written again
+        var raw = await File.ReadAllTextAsync(h.Paths.ProvenanceFile, TestContext.Current.CancellationToken);
+        raw.Should().NotContain("fingerprint").And.NotContain("0f1e2d3c4b5a6978")
+            .And.NotContain("2222222222222222");
     }
 }

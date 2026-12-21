@@ -15,8 +15,8 @@ public static class VaultGenerateTool
         "conversation: a key you can see is a key that leaked. If that label was discarded earlier " +
         "by vault_staged_remove, the parked copy is superseded and the entry is created live again — " +
         "the receipt and this text both say so (ReplacedRecycledCopy: true). Staged only — promote " +
-        "to move it into the main vault. Returns the entry path, a fingerprint, and length — never the " +
-        "value. To change an existing entry's value use vault_rotate.")]
+        "to move it into the main vault. Returns the entry path, its UUID and the provenance tag - " +
+        "never the value, never its length or a hash of it. To change an existing entry's value use vault_rotate.")]
     public static async Task<string> RunAsync(
         [Description("Entry label path in the staging database, e.g. 'Services/webhook-secret'. Groups are created if missing.")] string label,
         [Description("Password length, 6-128. Default 32.")] int length = 32,

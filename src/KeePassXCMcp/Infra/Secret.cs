@@ -5,7 +5,11 @@ namespace KeePassXCMcp.Infra;
 ///
 /// Deliberately NOT a record — records auto-generate a ToString that prints every field,
 /// which would leak the value into any log or debug dump. This type has nowhere to print
-/// one: ToString is redacted. Reveal() is the single place a Secret becomes a plain
+/// one: ToString says only that a Secret is here. It used to add the value's length, and a
+/// length is a fact about the value — one that gets quoted out of a log line or a terminal
+/// screenshot long after the value itself has been rotated away (SECURITY.md invariant 11).
+///
+/// Reveal() is the single place a Secret becomes a plain
 /// string again (the stdin/CLI boundary), so "where do secret strings exist in this
 /// process?" is one grep for Reveal() and nothing else.
 ///
@@ -24,13 +28,11 @@ public sealed class Secret
         _value = value;
     }
 
-    public int Length => _value.Length;
-
-    /// <summary>sha256 hex of the value — the non-reversible provenance fingerprint.</summary>
-    public string FingerprintSha256 => Hashing.Sha256Hex(_value);
-
     /// <summary>The ONLY way the value leaves as a plain string: the stdin/CLI boundary.</summary>
     public string Reveal() => _value;
 
-    public override string ToString() => $"Secret({Length} chars)";
+    /// <summary>Total redaction: not the value, not its length, not a hash of it. Anything derived
+    /// from the value can be quoted out of a log, a receipt or a stored record after the value
+    /// itself has been rotated away, and none of it can be checked again from here.</summary>
+    public override string ToString() => "Secret([redacted])";
 }

@@ -61,10 +61,13 @@ from that.
     planned (SPEC.md section C). Generation (`vault_generate`, `keepassxc-mcp generate`),
     piped ingest (`keepassxc-mcp stage`) and file ingest (`vault_stage_value valueFile:`,
     `keepassxc-mcp stage --file`) put values into staging without ever printing them.
-11. **Exposure tracking holds no secrets.** `provenance.json` records paths/UUIDs, origin
-    tags (`generated`/`piped`/`imported-from-file`/`seen-by-model`), timestamps and sha256
-    fingerprints — never
-    values (the fingerprint is a rotation-tracking hint, not a MAC). The file is
+11. **Exposure tracking holds no secrets, and nothing derived from one.** `provenance.json`
+    records paths/UUIDs, origin tags (`generated`/`piped`/`imported-from-file`/`seen-by-model`)
+    and timestamps — never values, and no length or hash of a value either. A stored
+    `sha256(value)` was a one-way door: whoever held that file (a backup, a sync folder, a
+    support attachment) could test guesses against it, while nothing in this program could check
+    it again — no flow reads a main-vault password back. A rotation's history is the origin flip
+    plus `LastChangedUtc`, which is what the audit list and the rotate remedy act on. The file is
     disposable by design: `keepassxc-mcp audit`/`vault_audit` list what was exposed, and
     if the file is gone the fallback is simply "rotate manually". Tool descriptions make
     the end-of-task `vault_audit` call part of the contract.
@@ -169,11 +172,11 @@ and simple:
 | What                                   | At rest (kdbx) | To the agent, through our tools |
 | -------------------------------------- | -------------- | ------------------------------- |
 | Main vault master password             | required to open | **never** — typed at a keyboard into another process (invariant 1) |
-| Entry **password field**               | encrypted | **never to the agent** — `show` reports it as `PROTECTED`; no tool returns it to the conversation; flows that move values (generate/stage/rotate) print only length + fingerprint. Two channels exist to the user's side, both needing your keystroke first: `vault_copy` may place it on **your** clipboard for ~10 s (a channel to you, never read back — invariant 12), and `vault_pipe` may hand it to **one approved command's standard input**, with that command's output returned masked (invariant 14) |
+| Entry **password field**               | encrypted | **never to the agent** — `show` reports it as `PROTECTED`; no tool returns it to the conversation; flows that move values (generate/stage/rotate) report only the entry path, its UUID and the provenance tag — no value, no length, no hash of it. Two channels exist to the user's side, both needing your keystroke first: `vault_copy` may place it on **your** clipboard for ~10 s (a channel to you, never read back — invariant 12), and `vault_pipe` may hand it to **one approved command's standard input**, with that command's output returned masked (invariant 14) |
 | Attachment **contents**                | encrypted | **never fetched** — tools handle only name, size and sha256 (integrity receipts). Note: a sha256 of a tiny, guessable file is a commitment; contents stay unseen, but don't attach 20-byte "secret" text files as if they were passwords |
 | Entry paths / groups / titles          | encrypted | visible — these are the labels the design is built to expose |
 | Username, URL, notes                   | encrypted | visible — treat any text you stage or any notes you write as agent-readable |
-| UUIDs, provenance records, pending-request, state | plaintext metadata files | visible by design; they hold paths/hashes/timestamps, never values (invariant 11) |
+| UUIDs, provenance records, pending-request, state | plaintext metadata files | visible by design; they hold paths/UUIDs/origin tags/timestamps, never values and nothing derived from one (invariant 11) |
 
 Staging entries follow the same rule: `vault_list_staged` prints their notes and
 attachment metadata, never the password field. In short: **values in, receipts out —
@@ -192,8 +195,8 @@ the only value that stays invisible is the one in the password field.**
   / `vault_stage_value valueFile:` (server reads a one-line file — tagged `imported-from-file`,
   never in a conversation). `vault_stage_value value:` stages a value already in model context
   → honestly tagged `seen-by-model`. Rotate a staged secret with
-  `vault_rotate` (regenerated inside keepassxc-cli). Receipts carry paths, UUIDs,
-  fingerprints and lengths — never values.
+  `vault_rotate` (regenerated inside keepassxc-cli). Receipts carry paths, UUIDs, origin tags
+  and timestamps — never the value, never its length, never a hash of it.
 - Read main-vault entry **paths and metadata only** (`vault_search`, `vault_get`), and only
   while a human-typed reader session is open. Secret values never travel this path.
 - Put one entry's password on the user's **clipboard** for ~10 s (`vault_copy`) so that it can be
@@ -250,8 +253,9 @@ the only value that stays invisible is the one in the password field.**
 - **Exposure tracking is best-effort.** `provenance.json` only records values that moved
   through this tool's flows. If a secret was pasted into a chat outside keepassxc-mcp, or
   typed on a keyboard near a keylogger, no tool here knows. `vault_audit` is a hygiene
-  aid, not a proof; rotation of anything uncertain is the safe default. Fingerprints are
-  sha256 of values — fine for tracking rotation, not secret-proof for weak values.
+  aid, not a proof; rotation of anything uncertain is the safe default. The ledger holds no hash
+  of any value — there is nothing there for an offline guess to be checked against — so what it
+  can say is which entries were exposed and when their values last changed.
 - **The reader window weakens timing, like the approver window:** a steered agent can ask
   to pop a password prompt (`vault_reader_open`); the human still types, should verify the
   identity banner, and should close the session when done (`vault_reader_close`) instead

@@ -10,8 +10,8 @@ public static class VaultRotateTool
     [McpServerTool(Name = "vault_rotate")]
     [Description(
         "Rotate a STAGED entry's secret (F10): keepassxc-cli regenerates the password in " +
-        "place — you never see the new value — and the provenance record flips to " +
-        "'generated' (the old fingerprint is kept as retired). This is how the vault_audit " +
+        "place - you never see the new value - and the provenance record flips to " +
+        "'generated' (the record's rotation history is that tag change and a new timestamp). This is how the vault_audit " +
         "list empties: rotate what was exposed. Main-vault rotation = the same flow: the " +
         "entry is rotated on the staged copy and the human promotes it; never bypassed.")]
     public static async Task<string> RunAsync(

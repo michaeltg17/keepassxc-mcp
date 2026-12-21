@@ -160,7 +160,7 @@ public class ConsoleUiTests
         //Given one seen-by-model record (the audit's reason to exist)
         using var h = await VaultHarness.CreateAsync();
         var prov = ProvenanceStore.Load(h.Paths);
-        prov.Upsert("Svcs/Exposed", null, Origin.SeenByModel, "fp1");
+        prov.Upsert("Svcs/Exposed", null, Origin.SeenByModel);
         prov.Save(h.Paths);
 
         //When `audit` runs forced-rich

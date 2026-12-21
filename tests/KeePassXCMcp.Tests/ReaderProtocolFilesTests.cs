@@ -58,12 +58,13 @@ public class ReaderProtocolFilesTests
         }
 
         //Then: as a control, raw keepassxc-cli sees the whole flow — search finds every entry by path,
-        // the attribute read prints the value itself — so the protocol-file absence below is the
-        // protocol's doing, not an empty vault.
+        // and a separate CLI child prints the value itself — so the protocol-file absence below is the
+        // protocol's doing, not an empty vault. The value is read by VaultValueReader rather than by
+        // the product's own CLI wrapper: this control is meant to be independent of the code under test.
         var rawSearch = await h.Cli.SearchAsync(h.MainPath, VaultHarness.MainPassword, null, "Secret");
         Assert.True(rawSearch.Success, rawSearch.FailureSummary);
         rawSearch.StdOut.Should().Contain("Inbox/SecretAlpha").And.Contain("Inbox/SecretBeta").And.Contain("Inbox/SecretGamma");
-        var rawValue = await h.Cli.ReadAttributeAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/SecretBeta", "Password");
+        var rawValue = await VaultValueReader.ReadAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/SecretBeta");
         rawValue.Should().Be(secret);
 
         //When a real reader window runs over the exact file protocol the tools use — the

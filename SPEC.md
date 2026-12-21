@@ -22,10 +22,10 @@ human-promote gate for all vault writes.
   *stopping and warning* where a value-free alternative exists (e.g. F1 generate instead
   of pasting a value) is its preference, never a silent degradation. The user keeps the
   last word on every listed entry.
-- **P2 — Labels only.** Tool inputs and outputs are entry paths (`Services/webhook`),
-  fingerprints (first hash chars), provenance tags and yes/no answers — never secret
-  values. The one exception is the direct ingest of a value the agent already holds
-  (F2.3/F3); pipe and file ingest (F2.1, F2.2) deliberately carry no value into context.
+- **P2 - Labels only.** Tool inputs and outputs are entry paths (`Services/webhook`),
+  UUIDs, provenance tags and yes/no answers - never secret values, and never a length or
+  a hash of one. The one exception is the direct ingest of a value the agent already
+  holds (F2.3/F3); pipe and file ingest (F2.1, F2.2) deliberately carry no value into context.
 - **P3 — Values move through channels the model composes but never reads:** a shell pipe into
   a CLI ingest command (`gh api … | keepassxc-mcp stage --label x`), or a one-line file the
   server reads (F2.2). Out of the vault there are two, and neither is readable back into context:
@@ -49,8 +49,8 @@ human-promote gate for all vault writes.
   unchanged). New in 0.3.0: the reader process performs main-vault **reads**; it still
   never merges.
 - **INV-D** The provenance sidecar (`provenance.json`, app-data dir) contains **no secret
-  values** — only paths/UUIDs, origin tags, timestamps and hashes. It is disposable by
-  design (E3): nothing else depends on it.
+  values** and nothing derived from one - only paths/UUIDs, origin tags and timestamps. It is
+  disposable by design (E3): nothing else depends on it.
 - **INV-E** Output of any child process spawned by a value-injecting flow is masked
   against the values it injected before the harness sees it (extends `Redact`).
 - **INV-F (new in 0.5.0)** The clipboard is **write-only**. No flow in this program reads the
@@ -110,7 +110,8 @@ human-promote gate for all vault writes.
 
 - **F1 Generate new secret** — `vault_generate(label, profile)`. Value produced by
   `keepassxc-cli generate` (or `diceware`), stored straight into staging, strength
-  checkable with `analyze`/`estimate`. Returns label + fingerprint only.
+  checkable with `analyze`/`estimate`. Returns the label, the entry's UUID and the
+  provenance tag - never the value, never its length or a hash of it.
   Model never sees the value. Provenance: `generated`. ✅ preferred birth path.
 - **F2 Capture service-generated secret** — a service (GitHub, Stripe…) mints a key shown
   once. In priority order:
@@ -131,8 +132,8 @@ human-promote gate for all vault writes.
 ## B. Flows OUT of the vault
 
 - **F4 Look up / describe (default)** — `vault_search(term)`, `vault_get(path)` return
-  paths, titles, usernames, URLs, groups, fingerprint, provenance — **never** the
-  password/OTP fields.
+  paths, titles, usernames, URLs, groups, the provenance tag - **never** the
+  password/OTP fields, and nothing derived from them (no length, no hash).
   What a read session looked **at** is part of its record: the reader's close summary lists each
   search term and each entry path it was asked for, how often, and which of those answers came
   back an error. A count on its own ("reads served: 4") is not something a human can check after
@@ -261,9 +262,10 @@ not assumed away.
   into a config file is a channel nobody reviews afterwards, and nothing here needed it. F13 does not
   change that: it runs a command the human read before it ran, which is the opposite of silently
   materialising secrets into a file nobody reads.
-- **Verify / fingerprint comparison** (was F9, `vault_check_file`, `vault_fingerprint`) — cut:
-  the comparisons that are used (staged writes, rotate, audit) already exist in `SecretOps` and
-  `vault_get`; a file-vs-vault check had no use case to justify it.
+- **Verify / fingerprint comparison** (was F9, `vault_check_file`, `vault_fingerprint`) - cut:
+  a file-vs-vault check had no use case to justify it. The value comparisons it would have
+  shared with `SecretOps`/`vault_get` are gone as well - nothing stores a hash of a value any
+  more (INV-D), so no flow of this program compares values at all.
 - **Delete / revoke in the main vault** (was F11, a tombstone staged for the promote diff) —
   cut: deleting an entry stays a human action in the KeePassXC GUI. F12a already covers the
   case that actually came up (discarding a staged entry before promote), and `rm` + merge's
@@ -273,8 +275,9 @@ not assumed away.
 
 - **F10 Rotate** — `vault_rotate(path)`: in-place regeneration of the **staged** entry via
   `keepassxc-cli edit -g …` (staging's key is config-derived, so no main-vault password is
-  involved; the rotated copy goes through the human promote). Provenance updated; old
-  fingerprint recorded as retired. Drives the E3 audit list to zero.
+  involved; the rotated copy goes through the human promote). Provenance updated: the origin
+  flips to `generated` and `LastChangedUtc` moves - that pair is the whole rotation record.
+  Drives the E3 audit list to zero.
 - **F12 Promote** — existing staging → main gate, unchanged. One hardening added in
   0.4.0 (field anomaly: merge had carried the staging Recycle Bin — group + its removed
   copies — into the main vault): promote copies the staging file to a throwaway
@@ -328,8 +331,9 @@ not assumed away.
   not be able to supply them.
 - **E2 Masking pipeline** — INV-E machinery: the reader/exec hosts remember injected values
   and rewrite them in captured output as `<secret redacted>`.
-- **E3 Provenance sidecar** — `provenance.json` beside `state.json`:
-  `{path, uuid, origin: generated|piped|imported-from-file|seen-by-model, created, fingerprint}`.
+- **E3 Provenance sidecar** - `provenance.json` beside `state.json`:
+  `{path, uuid, origin: generated|piped|imported-from-file|seen-by-model, created, changed}`.
+  Nothing value-derived is in it (INV-D): a rotation is the origin flip plus a new `changed`.
   `vault_audit` answers: *which of my vault secrets have ever been visible to a model?*
 
   **Task-bound lifecycle (P1 in practice):** exposure tracking is scoped to one agent
@@ -403,11 +407,13 @@ side would be a weaker version of the thing the gate is for.
   - `-a <attribute>` exists (defaults to `password`) and `-t` copies the TOTP; F6 deliberately
     exposes neither yet — one job per tool, until a second one is actually needed.
   - `show -q -s -a Password` prints the entry password in **clear text** (`-s` / `--show-protected`;
-    verified 2.8.0 Windows 2026-12-16 — plain `show` and `--all` print `Password: PROTECTED`,
+    verified 2.8.0 Windows 2026-12-16 - plain `show` and `--all` print `Password: PROTECTED`,
     `-a Password` without `-s` prints an empty value. On the 2.7.6 CI image it is exercised by the
-    existing fingerprint paths in `SecretOps`, so a version where it did not work was already failing
-    there). F13 depends on this being the only such channel, and
-    `KeePassXCCli.ReadAttributeAsync` is the only place that asks for it.
+    F13 pipe flow and by the suite's own value witness). F13 depends on this being the only such
+    channel in the product, and `KeePassXCCli.ReadPasswordForPipeAsync` is the only place that asks
+    for it - the second clear-text read that used to exist fingerprinted a value for the sidecar and
+    is gone (INV-D). The test suite reads values with its own CLI child (`VaultValueReader`), so a
+    product change cannot be measured with the instrument it is about.
 - `edit` supports only title/username/url/notes/password — **no kdbx custom attributes**,
   hence provenance lives in the sidecar (INV-D).
 - `rm` = recycle-bin move, and merge propagates recycle moves dependably enough to never
