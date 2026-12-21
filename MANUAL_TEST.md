@@ -159,13 +159,37 @@ never reach the conversation, and the agent must not go looking for it there.
    entry look un-permitted): with a reader session already open, run `keepassxc-mcp reader` in a
    real terminal. It must refuse *before* asking for a password, name the other pid, and tell you
    how to close it.
+7c. Pipe to a command (F13, `vault_pipe_allow` + `vault_pipe`, INV-H). Pick a throwaway command that
+   echoes its standard input — `cat` on a POSIX box, `findstr /r .` on Windows — and check this flow's
+   rules in the **reader window**:
+   - **No ask, no run.** A `vault_pipe` before you are asked must be refused, and the window logs
+     `pipe NO      : <path> → <command> — no permission …`. Nothing ran.
+   - **The prompt shows the whole command line**, not just the entry: `command  : cat`, plus the lines
+     saying the password goes on that command's standard input only and its output comes back masked.
+     Press `y` → `pipe allow   : '<path>' → cat — allowed: this command, one run`; `a` instead gives
+     `allowed: this command, for the whole session`.
+   - **The value reached the command, and the mask held.** The receipt must show `exited with code 0`
+     and a `stdout` section where your password reads `[REDACTED]` — the echo proves the child really was
+     handed it, the marker proves it was masked. The password appears nowhere else: not in the receipt,
+     not in the window, not in `status`, not in the reader's protocol files. (Check the output really is
+     the masked echo rather than an empty result — an empty `stdout` would pass the same check by
+     accident.)
+   - **The permission is for that exact command.** With a session grant for `cat`, ask the agent to run
+     `cat` with one extra argument: it must be refused, and the reason must name the command you did
+     allow and say this is a different one. A permission that widened itself is the bug this checks.
+   - **A run spends the permission, and a bad command is answered honestly.** After `y`, a second run is
+     refused with the one-time permission spent. A program that does not exist comes back as
+     `could not start '<name>'` with a non-zero exit — an ordinary answer, not a crash.
+   - Then close the window and read the summary: `pipe asks : N` and `commands run : N` must be
+     truthful and counted **apart from** `copy asks` / `clipboard copies`.
 8. `vault_reader_close` → `status` shows `reader session : none`. Also test the human
    path once: run `keepassxc-mcp reader` yourself in a real terminal, close with Ctrl+C.
    (Ctrl+C must be tested in a REAL terminal: an embedded terminal — an agent pane, an xterm/conpty host, or the
    test suite's own Windows ConPTY, which was measured not to pass that interrupt on at
    all — may not deliver the interrupt to the app; that is the host,
    not the reader. Seen in the 0.3.0 beta drill.) The close summary must state
-   `vault writes : 0` and `clipboard copies : N` honestly, and say it never read the clipboard.
+   `vault writes : 0` and `clipboard copies : N` (and, if you ran one, `commands run : N`) honestly,
+   and say it never read the clipboard.
     **Close it while a copy is still counting down** (copy an entry, then close within its 10 s): the
     window must print `clipboard      : this session is ending — clearing that copy now, instead of
     leaving a timer running`, the reader must exit within a second or two, and pasting afterwards must
@@ -202,8 +226,16 @@ Part B checklist:
       "this session is ending — clearing that copy now", the reader exited at once, and pasting
       afterwards gave nothing
 - [ ] a second `reader` window refuses to open while one is live, naming the pid
-- [ ] the close summary says `vault writes : 0`, `copy asks : N` and `clipboard copies : N` with the
-      per-entry lines, and says it never read the clipboard
+- [ ] no command ran without a permission you gave for **that command**: refusal before asking; the
+       prompt showed the full command line; `y` = one run; `a` = that command for the session
+- [ ] `vault_pipe` ran the command and returned its exit code and output with the value masked
+       (`[REDACTED]` where the echo of your password should be); the real value appeared nowhere
+- [ ] a session permission did not widen: the same command with one extra argument was refused, with a
+       reason naming the command you had allowed
+- [ ] an unknown program came back as an honest `could not start '<name>'` with a non-zero exit, not a
+       crash
+- [ ] the close summary says `vault writes : 0`, `copy asks : N`, `clipboard copies : N` and
+       `commands run : N` with the per-entry and per-command lines, and says it never read the clipboard
 - [ ] remove → re-stage: the entry vanished from the listing, then came back live (the
        re-stage receipt reports it superseded the discarded copy; nothing parked remains)
 - [ ] clean up: remove the four `ManualTest-…-gen/piped/file/seen` entries from staging before

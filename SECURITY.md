@@ -10,7 +10,7 @@ from that.
 | ---------------------------- | -------------------------------------------------------------- |
 | The AI agent (MCP client)    | Untrusted by design. Runs `keepassxc-mcp` (mcp mode) as your OS user. May stage, list, request. |
 | The human                    | Runs `keepassxc-mcp promote` in a real terminal — possibly a window the agent opened *for them* (`vault_open_approver`) after they agreed in chat; they still type everything in it. Knows the main vault password. |
-| The reader process           | `keepassxc-mcp reader`: separate process, own terminal window, same identity-banner rule as the approver. Holds the master password in memory only; performs main-vault **reads** (metadata only) over a file protocol. Never merges, never writes the vault. One outward side effect: `vault_copy` has keepassxc-cli place a password on your **clipboard** (in the CLI's own process, auto-clearing); it never reads the clipboard back and never touches the vault. |
+| The reader process           | `keepassxc-mcp reader`: separate process, own terminal window, same identity-banner rule as the approver. Holds the master password in memory only; performs main-vault **reads** over a file protocol that carries metadata only. Never merges, never writes the vault. Two outward side effects, both gated per entry by your keystroke: `vault_copy` has keepassxc-cli place a password on your **clipboard** (in the CLI's own process, auto-clearing), and `vault_pipe` runs **one command you approved** with the password on its standard input — the only flow that reads a password at all, held for that one call, never crossing the file protocol, its output returned masked. It never reads the clipboard back and never touches the vault. |
 | keepassxc-cli                | Trusted dependency (official KeePassXC binary) — all kdbx crypto and writes. |
 | Local malware / other apps   | Same-OS-user code can read anything the user can read (config, staging file, keylogger the password you type). Out of scope; nothing this tool does makes that worse. |
 
@@ -74,8 +74,10 @@ from that.
     project's guarantee is that exposure is *recorded* (invariant 11). There is deliberately no
     clipboard-read tool, and the tool-list test in `McpSecretToolsTests` fails if one ever
     appears. Nor is there a flow that hands a vault value to the model some other way: there is no
-    reveal verb, and none is planned (SPEC.md section C). The clipboard is the only output a
-    password has. If a task genuinely needs the value itself rather than a paste, the agent says so
+    reveal verb, and none is planned (SPEC.md section C). A password may be given to a **human** (the
+    clipboard, invariant 12) or to **one command you approved** (invariant 14) — never to the
+    conversation. If a task genuinely needs the value itself rather than a paste or a run, the agent
+    says so
     and asks you — reading it out in the KeePassXC GUI is your action, not the agent's.
     The value clears itself after a fixed short TTL (10 s today), and the reader window logs every
     copy and every expiry so a human can see whether the paste landed in time. Closing the session
@@ -100,6 +102,29 @@ from that.
     The log tells you afterwards; this asks you first. The window still records every ask, grant,
     refusal, copy and expiry, and the close summary counts copies per entry — the gate is not a
     replacement for being told, it is the step before it.
+14. **Running a command with a password needs your permission for that command (SPEC.md INV-H).**
+    `vault_pipe_allow(entryPath, command, args)` asks in your reader window and shows the whole command
+    line; `vault_pipe` only ever checks that answer — it never prompts and never waits. The rules are
+    the ones invariant 13 already describes (`y` once / `a` for the session / `n` no; no other key
+    answers anything; a no sticks; a yes is final for what it covers; nothing written to disk). What is
+    narrower is what a yes covers: that entry **with that exact command**, its name and every one of
+    its arguments. `a` means "you may keep running *this* command with this password" — which is what
+    rotating a credential repeats — and a command that differs by one argument is a new question. The
+    stricter scope is because the exposure is different: a paste lands in a field you are looking at,
+    while a command can send the value to another machine, write it into a file, or transform it.
+    The value is handed to that command on **standard input** only — never as an argument (arguments
+    are visible in the process list, in shell history, in crash dumps, and in any error that echoes the
+    command line) and never in its environment (readable for the child's whole lifetime by anything that
+    can read its `/proc/<pid>/environ`, and `ps e` shows it). The reader reads the password out of the
+    vault for the length of that one call, holds no copy afterwards, and answers with the command's exit
+    code plus its output **with the value masked**: a program's own output is the one place a secret can
+    ride back into the conversation unnoticed, and that is exactly what this prevents (SPEC.md E2). No
+    shell is involved, so an argument you approved cannot quietly become a different command. Every run
+    is bounded (30 s by default, 300 s ceiling) and on a timeout the command's whole process tree is
+    stopped, so nothing you allowed keeps running out of sight. Every ask, grant, refusal and run is
+    logged in your window with the command line, and the close summary counts commands run separately
+    from clipboard copies. What you are granting, plainly: that command runs as you, on this machine,
+    with your normal permissions.
 
 ## The approver window: who launches vs who types
 
@@ -139,7 +164,7 @@ and simple:
 | What                                   | At rest (kdbx) | To the agent, through our tools |
 | -------------------------------------- | -------------- | ------------------------------- |
 | Main vault master password             | required to open | **never** — typed at a keyboard into another process (invariant 1) |
-| Entry **password field**               | encrypted | **never** — `show` reports it as `PROTECTED`; no tool requests it; flows that move values (generate/stage/rotate) print only length + fingerprint. `vault_copy` may place it on **your** clipboard for ~10 s so a human or a paste keystroke can use it — a channel to you, not to the agent, and never read back (invariant 12) |
+| Entry **password field**               | encrypted | **never to the agent** — `show` reports it as `PROTECTED`; no tool returns it to the conversation; flows that move values (generate/stage/rotate) print only length + fingerprint. Two channels exist to the user's side, both needing your keystroke first: `vault_copy` may place it on **your** clipboard for ~10 s (a channel to you, never read back — invariant 12), and `vault_pipe` may hand it to **one approved command's standard input**, with that command's output returned masked (invariant 14) |
 | Attachment **contents**                | encrypted | **never fetched** — tools handle only name, size and sha256 (integrity receipts). Note: a sha256 of a tiny, guessable file is a commitment; contents stay unseen, but don't attach 20-byte "secret" text files as if they were passwords |
 | Entry paths / groups / titles          | encrypted | visible — these are the labels the design is built to expose |
 | Username, URL, notes                   | encrypted | visible — treat any text you stage or any notes you write as agent-readable |
@@ -171,6 +196,12 @@ the only value that stays invisible is the one in the password field.**
   never receives it and may not read the clipboard afterwards (invariant 12). Needs the same
   reader session as the reads, **and your permission for that exact entry** (`vault_copy_allow`,
   invariant 13) — no permission, no copy. Every ask, grant, copy and clear is logged in that window.
+- Run one command the human approved with one entry's password on its **standard input**
+  (`vault_pipe_allow` + `vault_pipe`): the reader reads the password for that one call, starts the
+  command from an argument list (no shell), writes the value to its stdin, and returns the exit code and
+  that command's output **masked against the value**. Never argv, never the environment, and never the
+  value itself in the answer (invariant 14, SPEC.md F13/E2). The permission is for that entry with that
+  exact command line; every run is bounded and logged in the same window.
 - Read/write `provenance.json` (and `pending-request.json`, `state.json`) — non-secret
   metadata files, agent-visible by design.
 
@@ -188,6 +219,12 @@ the only value that stays invisible is the one in the password field.**
   still has a shell, and `Get-Clipboard` is its tool, not ours — so the honest statement is: this
   program never creates that path, and an agent that goes looking for one is breaking the contract
   in its tool description and invariant 12.
+- See a password in what a command printed. `vault_pipe` masks that command's stdout and stderr against
+  the value before anything is returned (SPEC.md E2 / invariant 14), because a program's own output is
+  where a secret would otherwise ride into the conversation unnoticed. A command that *transforms* the
+  value — hashes it, encodes it — can legitimately return that transformed form, which is exactly why
+  the human reads the command line before it runs, and why this flow does not write values into files
+  nobody reviews (SPEC.md section C, F8).
 - Merge, promote, or delete anything in the main vault. Only the terminal approver can.
 - Target vaults other than the configured ones.
 - Persist anything to the vault without an explicit `y` + master password from a human
@@ -213,7 +250,9 @@ the only value that stays invisible is the one in the password field.**
 - **The reader window weakens timing, like the approver window:** a steered agent can ask
   to pop a password prompt (`vault_reader_open`); the human still types, should verify the
   identity banner, and should close the session when done (`vault_reader_close`) instead
-  of letting it idle out. Reads it enables are metadata-only regardless.
+  of letting it idle out. Reads it enables are metadata-only; the one flow that reads a password at all
+  (`vault_pipe`) needs your permission for that exact command, holds the value for that single run, and
+  returns its output masked (invariant 14).
 - **The clipboard is shared with your OS and other apps — and that risk is yours, unchanged by
   this tool.** `vault_copy` opens no new trust boundary: you typed the master key yourself into a
   window the agent cannot read, and the value lands on the same system clipboard a manual Ctrl+C
@@ -225,6 +264,14 @@ the only value that stays invisible is the one in the password field.**
   renders as plaintext, and a browser tool then returns page text or a screenshot of it, the value
   is in model context — recorded nowhere. The tool description therefore limits the paste to
   masked/password inputs and forbids reading back that part of the page afterwards.
+- **A command you allowed runs with your permissions, and it can do more than hold the value.** It may
+  write a file, open a network connection, or print something you did not expect; the process runs as
+  you, on the machine the reader window is open on. That is the trust `vault_pipe_allow` asks for, and
+  it is why the prompt shows the exact command line before anything starts, why the value goes on stdin
+  rather than an argument or the environment (nothing about it stays addressable once the pipe closes),
+  why a run is time-bounded and its whole process tree stopped on a timeout, why its output comes back
+  masked, and why the reader window records every run. Reading the command and pressing `a` is the
+  review — the tool deliberately keeps no allow-list you could be asked to trust instead.
 - A compromised *terminal* (keylogger) or a human who approves without reading the
   dry-run diff defeats the flow — that is the human gate's trust, by definition.
 - keepassxc-cli bugs, KeePassXC format weaknesses, and OS-level credential theft are out

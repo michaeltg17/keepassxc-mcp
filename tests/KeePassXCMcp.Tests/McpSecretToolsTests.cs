@@ -43,6 +43,9 @@ public class McpSecretToolsTests
             "vault_audit", "vault_audit_dismiss",
             "vault_reader_open", "vault_reader_close", "vault_search", "vault_get",
             "vault_copy_allow", "vault_copy",
+            // F13: the two pipe tools are a pair — the ask and the run. There is no third form
+            // (no "run any command", no value-returning variant): SECURITY.md invariant 14.
+            "vault_pipe_allow", "vault_pipe",
             // pre-existing tools stay:
             "vault_stage_entry", "vault_list_staged", "vault_staged_remove", "vault_promote", "vault_open_approver",
         });

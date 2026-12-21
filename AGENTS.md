@@ -125,6 +125,13 @@ Applies only when the user asks to start the automatic dev cycle.
   external keepassxc-cli.
 - The main vault password must never appear in config, on disk, in code, or in
   any process the MCP server can reach — keep it that way.
+- An **entry value** has exactly two outbound channels: the desktop clipboard (F6) and the standard input
+  of one command the human approved (F13). Never argv, never the child's environment, never a file this
+  program writes, never a tool result. Wanting a value somewhere else means changing the spec
+  (INV-A/INV-F/INV-H) before writing code — that is the decision F13 was, and it was made narrowly.
+- Mask what a value-injecting child prints, in the process that injected it (`ValuePipe`, INV-E). The
+  server cannot do this on the way past: it never saw the value. `Redact.Marker` is what the tests
+  assert on.
 - Commit no machine-specific paths, vault files, or secrets; config lives in the
   user's app-data dir, docs live in the `wiki/` submodule (push it separately).
 - README stays minimal; details go in the wiki.

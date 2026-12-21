@@ -1,8 +1,8 @@
 # SPEC.md — secret flows and tool contract
 
-Status: **every flow listed here is implemented** — the 0.3.0 flows, plus F6 clipboard copy in
-0.5.0. Flows that were considered and are deliberately not built are listed once, in
-**section C**, with the reason for each. This file is the complete
+Status: **every flow listed here is implemented** — the 0.3.0 flows, F6 clipboard copy in
+0.5.0, and F13 pipe-to-a-command in 0.6.0. Flows that were considered and are deliberately not
+built are listed once, in **section C**, with the reason for each. This file is the complete
 inventory of flows and tools the program handles. The threat model (who may touch what,
 and why) lives in [SECURITY.md](SECURITY.md); the invariants named INV-x below are
 amendments to that file's list. The reader session (main-vault reads) is reflected in
@@ -27,8 +27,10 @@ human-promote gate for all vault writes.
   (F2.3/F3); pipe and file ingest (F2.1, F2.2) deliberately carry no value into context.
 - **P3 — Values move through channels the model composes but never reads:** a shell pipe into
   a CLI ingest command (`gh api … | keepassxc-mcp stage --label x`), or a one-line file the
-  server reads (F2.2). In the other direction there is exactly one channel, the desktop
-  clipboard (F6), and the agent may not read it back (INV-F).
+  server reads (F2.2). Out of the vault there are two, and neither is readable back into context:
+  the desktop clipboard (F6, a paste target — INV-F), and the standard input of one command the
+  human approved (F13, an execution target — INV-H). Both hand the value to something on the
+  user's side; the agent's part is to compose the channel, never to read it.
 - **P4 — Exposure is recorded, not denied.** A secret that passed through model context
   is tagged `seen-by-model` (see E3); the response is rotation advice, never amnesia.
 
@@ -38,6 +40,8 @@ human-promote gate for all vault writes.
   returns one (F4 is label-only by construction, and the reveal escape hatch is cut — see section C
   below). What can enter context are values that were never in the vault — a key a service
   showed the agent — and those arrive through F2.3/F3, which tag them `seen-by-model`.
+  Handing a value to a *program* (F13) does not contradict this: what comes back is that program's
+  output, masked against the value (INV-E), never the value itself.
 - **INV-B** The master password remains human-typed-only (SECURITY.md inv. 1 unchanged):
   typed once per reader session (E1), in a terminal the MCP server can never read.
 - **INV-C** All main-vault **writes** still go staging → human promote (SECURITY.md
@@ -52,12 +56,15 @@ human-promote gate for all vault writes.
   clipboard, and the agent must not read it after a copy — not with a vault tool, not with a
   shell command, not at the user's request. Its only permitted use is to place a value where a
   human hand or a paste keystroke can pick it up. There is no flow that puts a vault value *in
-  model context*, and none is planned: the clipboard is the only output a password has (the
-  reveal escape hatch is cut — see section C). If a task genuinely needs the value itself rather
-  than a paste, the agent says so and asks the human, who can read it in KeePassXC.
+  model context*, and none is planned: what a password may be given to is a human (the clipboard,
+  F6) or one approved program's standard input (F13) — never the conversation (the reveal escape
+  hatch is cut — see section C). If a task genuinely needs the value itself rather
+  than a paste or a run, the agent says so and asks the human, who can read it in KeePassXC.
   The reason this is a ban and not a preference: a clipboard read would
   leak a value into model context with **no provenance record and no rotation prompt**, which is
-  exactly the guarantee E3 exists to keep.
+  exactly the guarantee E3 exists to keep. The same reasoning is why F13 masks the child's output
+  (INV-E) instead of returning it as it came: reading back what a command did with the password is
+  the clipboard-read problem wearing a different hat.
 - **INV-G (new in 0.5.0)** A clipboard copy needs the human's permission **for that entry, in
   that session** — `vault_copy_allow(entryPath)` asks, `vault_copy` only ever checks. There is no
   "any entry" permission, and no way to copy something that was not allowed. The grant lives in
@@ -77,6 +84,20 @@ human-promote gate for all vault writes.
   stop. The human's answer is a **keystroke in that window**, and nothing else can give it: the
   prompt modes refuse a piped stdin, so no script, tool or test answers a copy permission on a
   human's behalf (the line-reading fallback for a redirected stdin is gone).
+- **INV-H (new in 0.6.0)** Running a command with a vault value needs the human's permission **for
+  that entry with that exact command, in that session** — `vault_pipe_allow(entryPath, command, args)`
+  asks, `vault_pipe` only ever checks. The state machine is INV-G's (one entry, one keystroke, a
+  refusal that sticks, a yes that is final for what it covers, in-memory only, dead with the window);
+  what is narrower is the scope of the yes, because the exposure is different. A paste lands in a
+  field a human is looking at; a command may send the value across a network, write it into a file,
+  or hash it. So the prompt shows the whole command line before anyone agrees, `a` covers repeating
+  *that* command (that is what a rotation repeats), and a different command — even one argument
+  different — is a new question. The channel is standard input, never argv and never the environment:
+  an argument is visible in the process list, in shell history, in crash dumps, and in any error that
+  echoes the command line, while an environment block stays readable through `/proc/<pid>/environ` for
+  the child's whole lifetime. stdin is written once, read once, and leaves no addressable copy behind.
+  The child's output comes back masked (INV-E), and no shell is involved, so nothing the agent wrote
+  can be re-read as a second command.
 
 ## A. Flows INTO the vault
 
@@ -152,6 +173,42 @@ human-promote gate for all vault writes.
     held its own permissions — an entry allowed in one reads as "no permission" from the other
     (seen in the 0.5.0-beta.1 drill). `reader` mode now refuses to open while a live session
     exists.
+- **F13 Pipe to a command (stdin injection)** ✅ *(implemented in 0.6.0)* —
+  `vault_pipe_allow(entryPath, command, args)` then `vault_pipe(entryPath, command, args)`: the reader
+  process reads the entry's password (`keepassxc-cli show -q -s -a Password`), starts that command from
+  an argument list (never a shell), writes the password to its **standard input**, closes the pipe, and
+  answers with the exit code plus stdout and stderr **masked against the value** (E2). This is for the
+  tasks F6 cannot serve, where there is no field to paste into: hashing a password into a service's
+  secrets file, feeding a CLI that reads its secret from stdin (`docker run -i <image> --hash-password`
+  over ssh), handing a token to a tool that posts it somewhere. **The channel is stdin, never argv,
+  never the environment (INV-H)** — see that invariant for why. Permission is per entry AND per exact
+  command (INV-H): the human reads the whole command line in the reader window and answers with the
+  same `y`/`a`/`n` contract as a copy. Design facts established against the real thing:
+  - `show -s -a Password` is the only way to get a password out of keepassxc-cli at all (plain `show`
+    and `--all` print `Password: PROTECTED`; `-a Password` without `-s` prints an empty value). So the
+    value exists in one process's memory for the length of one call — it is not written to a file, not
+    put on the clipboard, and not held after the run.
+  - **Masking happens in the reader**, because only the process that injected the value can mask for it
+    (INV-E). The server never sees the value, so it could not do this on the way past.
+  - Both output pipes are drained from the start — a child that writes more than the OS pipe buffer
+    would otherwise sit blocked in a write and look exactly like a timeout — and the output is capped
+    (`ValuePipe.MaxOutputChars`), because a long output is where an unmasked value would hide.
+  - The run is bounded by a product constant (30 s default, 300 s ceiling: `ReaderProtocol.PipeTimeoutSeconds`) —
+    the reader services one request at a time, so an unbounded child is a reader that stopped answering.
+    On timeout the whole process tree is stopped, so nothing the command started can outlive the run
+    holding a copy of the value.
+  - **A run spends its permission when the command actually took the value**, whether that command then
+    succeeded or not: the exposure is the handover, not the exit code. A child that closed stdin before
+    reading it was given nothing, so its permission stands and the answer says so.
+  - Every ask, grant and run is logged in the reader window with the exact command line, and the close
+    summary counts pipe asks and commands run separately from clipboard copies — handing a password to a
+    program is a different event from pasting one, and the human's record has to tell them apart.
+  - Why a cut flow came back: F7 and F8 were closed with the reason "no task that actually happened
+    needed them, because the clipboard covered every case where a password had to reach an app". A real
+    task falsified that — writing an Argon2 verifier into a service's secrets file, where nothing can be
+    pasted and the value has to become the stdin of a command on another machine. What was built is
+    narrower than F7 was (one command, stdin only, permission per command), and F8 stays cut: writing
+    real values into a config file is still a channel nobody reviews afterwards.
 
 ## C. Cut — considered, and not built
 
@@ -159,7 +216,10 @@ Not a roadmap: these are closed. Their old numbers (F5, F7, F8, F9, F11) are **n
 older commits, release notes and wiki pages that cite them still resolve here. The reason is one
 sentence: every one of them would need this program to *hold* a vault value first, and that is
 exactly the property F6 and INV-A keep — and no task that actually happened needed them, because
-the clipboard covered every case where a password had to reach an app.
+the clipboard covered every case where a password had to reach an app. One of those cases turned out
+to be real (F13, 0.6.0): it was built as a new, narrower flow rather than by resurrecting F7's number,
+and the "hold a value" property it needs is now bounded and named (see the F13 facts above and INV-H),
+not assumed away.
 
 - **Reveal a vault value into model context** (was F5, `vault_get(path, reveal:)`) — cut. With
   F6 there is no task that needs a password *read*; "I need the value itself" means either
@@ -170,8 +230,15 @@ the clipboard covered every case where a password had to reach an app.
   with stdin or `--file`, plus the agent's own shell — and a login that hashes the password
   (a router's `md5(pass + ":" + sid)`) is answered with a paste or by asking the human, not
   with a tool that holds the value.
+  *Superseded in part by F13 (0.6.0), and still cut as designed:* the task that finally needed an
+  executing flow got a **narrower one** — value on stdin, not in the environment, one command at a
+  time, permission per exact command. Env injection specifically remains out: a value in an
+  environment block is readable for the child's whole lifetime by anything that can read its
+  `/proc/<pid>/environ`, and the agent did not need that reach.
 - **File substitution** (was F8, the `.env`/Environments analog) — cut: writing real values
-  into a config file is a channel nobody reviews afterwards, and nothing here needed it.
+  into a config file is a channel nobody reviews afterwards, and nothing here needed it. F13 does not
+  change that: it runs a command the human read before it ran, which is the opposite of silently
+  materialising secrets into a file nobody reads.
 - **Verify / fingerprint comparison** (was F9, `vault_check_file`, `vault_fingerprint`) — cut:
   the comparisons that are used (staged writes, rotate, audit) already exist in `SecretOps` and
   `vault_get`; a file-vs-vault check had no use case to justify it.
@@ -257,6 +324,7 @@ the clipboard covered every case where a password had to reach an app.
 | F12a | `vault_staged_remove` | — (discard a staged entry before promote) |
 | F4 | `vault_search`, `vault_get` | — (needs a reader session: `keepassxc-mcp reader`) |
 | F6 | `vault_copy_allow`, `vault_copy` | — (needs the same reader session; `keepassxc-cli clip` does the work; per-entry permission required, INV-G) |
+| F13 | `vault_pipe_allow`, `vault_pipe` | — (needs the same reader session; the value goes on the command's stdin; permission required per entry AND per exact command, INV-H) |
 | F10 | `vault_rotate` | — (staged change → promote) |
 | E3 | `vault_audit` (+ dismiss verbs) | `keepassxc-mcp audit` |
 | E1 | `vault_reader_open` / `vault_reader_close` | `keepassxc-mcp reader` |
@@ -272,6 +340,12 @@ a code constant, and there is no option that turns the write-only-clipboard rule
 configurable, by design). Neither is the permission gate: **INV-G is not a setting**, because a
 switch an agent could reach for would be a switch an agent could get. It is per-session state in
 the reader process, not config — no key, no file, nothing that outlives the window.
+
+Config changes in 0.6.0: **none** — same rule. `vault_pipe` takes the entry path, the command and its
+arguments, plus one tunable: how long the command may run (`timeoutSeconds`, defaulting to a code
+constant with a ceiling). There is deliberately **no allow-list of commands** in config: the gate is a
+human reading the exact command line in the reader window, and a list an agent could widen from its
+side would be a weaker version of the thing the gate is for.
 
 ## Verified CLI capabilities (2026-12-14, real keepassxc-cli; earlier: 2026-11-22)
 
@@ -289,6 +363,12 @@ the reader process, not config — no key, no file, nothing that outlives the wi
     `xvfb-run -a` with `xclip` + `xvfb` installed.
   - `-a <attribute>` exists (defaults to `password`) and `-t` copies the TOTP; F6 deliberately
     exposes neither yet — one job per tool, until a second one is actually needed.
+  - `show -q -s -a Password` prints the entry password in **clear text** (`-s` / `--show-protected`;
+    verified 2.8.0 Windows 2026-12-16 — plain `show` and `--all` print `Password: PROTECTED`,
+    `-a Password` without `-s` prints an empty value. On the 2.7.6 CI image it is exercised by the
+    existing fingerprint paths in `SecretOps`, so a version where it did not work was already failing
+    there). F13 depends on this being the only such channel, and
+    `KeePassCli.ReadAttributeAsync` is the only place that asks for it.
 - `edit` supports only title/username/url/notes/password — **no kdbx custom attributes**,
   hence provenance lives in the sidecar (INV-D).
 - `rm` = recycle-bin move, and merge propagates recycle moves dependably enough to never
@@ -302,17 +382,19 @@ the reader process, not config — no key, no file, nothing that outlives the wi
 | 1Password | here |
 |---|---|
 | `op://vault/item/field` references | entry paths as labels |
-| MCP never returns secret values | F4 default; the desktop clipboard is the only output (F6) |
+| MCP never returns secret values | F4 default; the only outputs are a paste target (F6) and one approved command's stdin (F13), and neither returns a value |
 | Environments / mounted `.env` | not copied (see Cut) |
-| `op run` injection | not copied (see Cut) |
+| `op run` injection | copied as F13, **with the value on stdin instead of in the environment** — and per-command permission (INV-H), which `op run` has no equivalent of |
 | desktop-app auth prompt instead of password-in-protocol | E1 reader window |
 | output masking (`<concealed …>`) | E2 / `Redact` extension |
 | agent can add secrets | F1/F2/F3 → staging |
 
 Not copied: 1Password has no pre-write review gate. The staging → promote human gate
-stays and is this project's core. Neither of its value-substitution features is copied
-either — no `.env` substitution, no injected-exec: both would need this program to hold a
-vault value, and the clipboard has covered every case where one had to reach an app.
+stays and is this project's core. Its `.env` substitution is not copied either — writing
+real values into files nobody reviews afterwards was not needed here and is still cut (see
+section C). Its `op run` is copied in a deliberately narrower form (F13): `op run` puts
+secrets in the environment of a command the caller names; here the value goes on stdin, the
+human reads the command first, and the permission is for that command.
 
 ## Release plan
 
@@ -331,6 +413,15 @@ vault value, and the clipboard has covered every case where one had to reach an 
   copy and expiry, one reader session per config, e2e tests gated by a runtime clipboard probe, CI
   Linux runs under `xvfb-run`. No config keys, no new CLI verb (a human types `keepassxc-cli clip`
   themselves if they want it without the agent).
+- **0.6.0** — ✅ F13 pipe to a command: `vault_pipe_allow` + `vault_pipe` (the reader reads the entry
+  password with `show -s -a Password`, runs the approved command with it on **stdin**, and answers with
+  the exit code and that command's output masked), INV-H (permission for that entry with that exact
+  command, in that session — the INV-G state machine, a narrower scope), reader-window logging of every
+  ask/grant/run plus a close summary that counts them apart from copies, output masking as a live
+  requirement rather than an aspiration (INV-E), a bounded run with the process tree stopped on timeout,
+  and `Redact.Marker` shared with the tests. No config keys, no new CLI verb, no `<Version>` bump here —
+  this ships as a `-beta.N` prerelease first (the Beta workflow), and the version bump is the owner's
+  decision.
 
 ## Open questions
 

@@ -1,0 +1,152 @@
+using KeePassXCMcp.Infra;
+using ModelContextProtocol.Client;
+
+namespace KeePassXCMcp.Tests;
+
+/// <summary>F13 end-to-end (SPEC.md F13, SECURITY.md invariant 14): a real reader process reads one
+/// entry's password and runs a real command with it on standard input. Two claims have to hold at the
+/// same time, and they are asserted together — the value really does reach the child (its own output
+/// proves it: an echo of stdin can only print what it was handed), and nothing the agent can read
+/// carries it (not the tool receipt, not the reader protocol files, not the window's log).
+///
+/// The permission is granted by typing `y`/`a` in the reader window (PtyTerminal), like a person
+/// answering. The rule being tested here beyond the grant itself is the narrower one F13 adds: the
+/// permission is for that entry WITH that exact command, so a different command is a new ask.</summary>
+public class PipeFlowTests
+{
+    private static string Text(ModelContextProtocol.Protocol.CallToolResult result) =>
+        string.Join("\n", result.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().Select(c => c.Text));
+
+    private static Dictionary<string, object?> Args(string entryPath, string command, string[] args,
+        bool again = false, int timeoutSeconds = 0) => new()
+    {
+        ["entryPath"] = entryPath,
+        ["command"] = command,
+        ["args"] = args,
+        ["again"] = again,
+        ["timeoutSeconds"] = timeoutSeconds,
+    };
+
+    [RequiresPipeFact]
+    public async Task VaultPipe_RunsOnlyWhatTheHumanAllowed_MasksTheValue_AndANewCommandIsANewAsk()
+    {
+        // given: one main-vault entry, and a command that can only echo what it is handed
+        using var h = await VaultHarness.CreateAsync();
+        var secret = "pipe-flow-" + Guid.NewGuid().ToString("n");
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/PipeSvc", secret);
+
+        using var reader = ClipboardHarness.StartReader(h, ["a"]); // the human allows THIS command, for the session
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+        await using var client = await ClipboardHarness.ConnectAsync(h);
+
+        // when: the agent asks for a run with no permission, then: it refuses and nothing runs.
+        // "Nothing ran" is proven below by the absence of any pipe run line until the ask happens.
+        var refused = Text(await client.CallToolAsync("vault_pipe", Args("Inbox/PipeSvc", StdinEchoProbe.Command, StdinEchoProbe.Args)));
+        refused.Should().Contain("not allowed").And.Contain("vault_pipe_allow").And.NotContain(secret);
+
+        // and: permission for that entry with that command — the ask names the command, which is the
+        // whole point of gating this flow at all.
+        var allow = Text(await client.CallToolAsync("vault_pipe_allow", Args("Inbox/PipeSvc", StdinEchoProbe.Command, StdinEchoProbe.Args)));
+        allow.Should().Contain("Allowed for this session").And.Contain(StdinEchoProbe.Command).And.NotContain(secret);
+
+        // when: the run happens, then: the child received the value (its echo proves it) and the
+        // masking caught it — the receipt shows an output section with the value replaced.
+        var ran = Text(await client.CallToolAsync("vault_pipe", Args("Inbox/PipeSvc", StdinEchoProbe.Command, StdinEchoProbe.Args)));
+        ran.Should().Contain("exited with code 0")
+           .And.Contain("stdout").And.Contain(Redact.Marker)
+           .And.NotContain(secret);
+
+        // then: the protocol files, which carry the whole exchange including the child's output,
+        // still hold none of the value's bytes. This is the claim that masking is load-bearing:
+        // without it the answer would be sitting in a plaintext file on disk.
+        ReaderProtocolFilesTests.AssertNoSecretBytes(h.Paths, secret);
+
+        // then: a session permission covers THIS command. Adding one argument is a different command,
+        // and a different command is a different question — the narrower half of INV-G for this flow.
+        var changed = Text(await client.CallToolAsync("vault_pipe",
+            Args("Inbox/PipeSvc", StdinEchoProbe.Command, [.. StdinEchoProbe.Args, "extra"])));
+        changed.Should().Contain("no permission for").And.Contain("different command").And.NotContain(secret);
+
+        // then: close the window and read its log. Every ask, grant and run is there, with the exact
+        // command a human agreed to — and never the value itself.
+        await client.CallToolAsync("vault_reader_close", new Dictionary<string, object?>());
+        await reader.WaitForExitAsync(TestContext.Current.CancellationToken);
+        (await reader.Window)
+            .Should().Contain("pipe NO").And.Contain("pipe ask").And.Contain("pipe allow").And.Contain("pipe run")
+            .And.Contain("Inbox/PipeSvc").And.Contain(StdinEchoProbe.Command)
+            .And.NotContain(secret);
+    }
+
+    [RequiresPipeFact]
+    public async Task OneRunPermission_IsSpentByTheRun_AndOnlyAReaskOpensItAgain()
+    {
+        // given: the human answers `y` (this one run), and only later `a` (the session), at the
+        // second prompt — the first answer must not be reused silently for a second run.
+        using var h = await VaultHarness.CreateAsync();
+        var secret = "pipe-oncerun-" + Guid.NewGuid().ToString("n");
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/PipeOnce", secret);
+
+        using var reader = ClipboardHarness.StartReader(h, ["y", "a"]);
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+        await using var client = await ClipboardHarness.ConnectAsync(h);
+
+        var once = Text(await client.CallToolAsync("vault_pipe_allow", Args("Inbox/PipeOnce", StdinEchoProbe.Command, StdinEchoProbe.Args)));
+        once.Should().Contain("Allowed once");
+
+        var first = Text(await client.CallToolAsync("vault_pipe", Args("Inbox/PipeOnce", StdinEchoProbe.Command, StdinEchoProbe.Args)));
+        first.Should().Contain("exited with code 0");
+
+        // when: the same run is requested again without re-asking, then: it is refused, and the
+        // refusal says why in a way the agent can act on (the permission spent itself).
+        var second = Text(await client.CallToolAsync("vault_pipe", Args("Inbox/PipeOnce", StdinEchoProbe.Command, StdinEchoProbe.Args)));
+        second.Should().Contain("one-time permission").And.Contain("already used").And.NotContain(secret);
+
+        // and: checking without `again` does not interrupt the human again — it reports the spent
+        // state, which is also how an agent avoids asking twice by accident.
+        var check = Text(await client.CallToolAsync("vault_pipe_allow", Args("Inbox/PipeOnce", StdinEchoProbe.Command, StdinEchoProbe.Args)));
+        check.Should().Contain("allowed for one run").And.Contain("again:true");
+
+        // when: the agent re-asks on purpose, then: the human is asked (the second `a`), and the run
+        // is allowed for the rest of the session.
+        var again = Text(await client.CallToolAsync("vault_pipe_allow",
+            Args("Inbox/PipeOnce", StdinEchoProbe.Command, StdinEchoProbe.Args, again: true)));
+        again.Should().Contain("Allowed for this session");
+
+        var third = Text(await client.CallToolAsync("vault_pipe", Args("Inbox/PipeOnce", StdinEchoProbe.Command, StdinEchoProbe.Args)));
+        third.Should().Contain("exited with code 0").And.NotContain(secret);
+
+        ReaderProtocolFilesTests.AssertNoSecretBytes(h.Paths, secret);
+        await ClipboardHarness.CloseAndKillAsync(h, reader);
+    }
+
+    [RequiresPipeFact]
+    public async Task CommandThatDoesNotExist_IsAnsweredHonestly()
+    {
+        // This one goes through the reader protocol directly rather than MCP because the claim is
+        // about the answer the reader gives, and no client is needed to see it: a missing program is
+        // an ordinary answer, not a crash, and the agent has to be able to read it and fix the name.
+        using var h = await VaultHarness.CreateAsync();
+        var secret = "pipe-nosuch-" + Guid.NewGuid().ToString("n");
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/PipeMissing", secret);
+
+        using var reader = ClipboardHarness.StartReader(h, ["y"]);
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+
+        const string missing = "definitely-not-a-command-anywhere";
+        var allow = await ReaderClient.SendAsync(h.Paths, "pipe-allow", "Inbox/PipeMissing",
+            ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30),
+            TestContext.Current.CancellationToken, command: missing);
+        Assert.True(allow.Ok, allow.Error ?? "the ask failed");
+        Assert.Equal("once", allow.Output);
+
+        var ran = await ReaderClient.SendAsync(h.Paths, "pipe", "Inbox/PipeMissing",
+            ReaderProtocol.PipeResultWindow(0), TestContext.Current.CancellationToken, command: missing);
+        Assert.True(ran.Ok, ran.Error ?? "the run failed"); // the protocol answered; the command did not exist
+        var wire = System.Text.Json.JsonSerializer.Deserialize<PipeWire>(ran.Output,
+            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        Assert.NotEqual(0, wire.ExitCode);
+        wire.StdErr.Should().Contain("could not start").And.Contain(missing).And.NotContain(secret);
+
+        await ClipboardHarness.CloseAndKillAsync(h, reader);
+    }
+}

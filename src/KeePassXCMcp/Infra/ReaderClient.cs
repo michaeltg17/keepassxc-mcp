@@ -9,7 +9,8 @@ public static class ReaderClient
     private const int PollMs = 150;
 
     public static async Task<ReaderResult> SendAsync(ConfigPaths paths, string op, string arg,
-        TimeSpan? timeout = null, CancellationToken ct = default, int ttlSeconds = 0, bool reask = false)
+        TimeSpan? timeout = null, CancellationToken ct = default, int ttlSeconds = 0, bool reask = false,
+        string command = "", List<string>? args = null, int timeoutSeconds = 0)
     {
         if (!ReaderProtocol.TryGetLiveSession(paths, out _))
             return new ReaderResult { Ok = false, Error = "No reader session is open. Ask the user to run `keepassxc-mcp reader`, or (with their agreement) open the window with vault_reader_open." };
@@ -20,7 +21,11 @@ public static class ReaderClient
         try
         {
             if (File.Exists(paths.ReaderResultFile)) File.Delete(paths.ReaderResultFile); // drop any stale answer
-            ReaderProtocol.WriteAtomic(paths.ReaderCommandFile, new ReaderCommand { Id = id, Op = op, Arg = arg, TtlSeconds = ttlSeconds, Reask = reask });
+            ReaderProtocol.WriteAtomic(paths.ReaderCommandFile, new ReaderCommand
+            {
+                Id = id, Op = op, Arg = arg, TtlSeconds = ttlSeconds, Reask = reask,
+                Command = command, Args = args ?? [], TimeoutSeconds = timeoutSeconds,
+            });
 
             while (DateTime.UtcNow < deadline)
             {
