@@ -66,12 +66,18 @@ jobs:
             exit 1
           fi
 
+      # Same single read of the csproj the release path uses (read-version): the beta base and the
+      # stable version can never come from two different greps.
+      - name: Read version base from csproj
+        id: ver
+        uses: ./.github/actions/read-version
+
       - name: Reserve beta number (create the git tag before any build)
         id: meta
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE: ${{ steps.ver.outputs.version }}
         run: |
-          BASE=$(grep -oPm1 '(?<=<Version>)[^<]+' src/KeePassXCMcp/KeePassXCMcp.csproj)
           # Starting candidate from live tags (a prior run's reserved tag IS
           # listed, so a failed run's number is already out of the way). Names
           # burned by DELETED releases are invisible here but stay reserved —

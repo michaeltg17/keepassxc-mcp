@@ -107,11 +107,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The version this release carries is computed exactly once, here, and handed to everything
+      # downstream: the tag check below, the asset build (which passes it to -p:Version= AND to the
+      # filenames), and the release title. The grep lives in one action (read-version), shared with
+      # the beta workflow, so "the tag says X and the binary says Y" is not a state that can happen.
       - name: Read version from csproj
         id: ver
-        run: >
-          echo "version=$(grep -oPm1 '(?<=<Version>)[^<]+' src/KeePassXCMcp/KeePassXCMcp.csproj)"
-          >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/read-version
 
       - name: Skip if release v<version> already published
         id: exists
@@ -139,10 +141,13 @@ jobs:
       - uses: actions/checkout@v7
 
       # The build recipe lives in one place (.github/actions/build-asset) — shared
-      # with the beta workflow, so a beta always verifies the bytes that ship.
+      # with the beta workflow, so a beta always verifies the bytes that ship. The
+      # version is passed, not re-read: same string as the tag below and the same
+      # path beta takes, so release and beta have one code path here.
       - uses: ./.github/actions/build-asset
         with:
           rid: ${{ matrix.rid }}
+          version: ${{ needs.release-check.outputs.version }}
 
   publish:
     needs: [test, release-check, build-assets]

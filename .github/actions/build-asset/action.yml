@@ -10,10 +10,12 @@ inputs:
     required: true
   version:
     description: >
-      Version override for the build. Empty = use the csproj <Version> (the release
-      path); beta passes v<base>-beta.N.
-    required: false
-    default: ''
+      The version to build and to name the asset with, without a leading "v". Required: it comes
+      from the read-version action, so release and beta take the same path — release passes the
+      csproj value, beta passes <base>-beta.N. Passing it (instead of letting MSBuild read the
+      csproj when this input is empty) is what makes the tag, the filenames and the compiled-in
+      AppInfo.Version one string computed once; an empty value is an error, not a fallback.
+    required: true
   artifact-prefix:
     description: Prefix of the uploaded artifact name (<prefix>-<rid>). Release keeps the
       default; beta passes beta-asset so the download pattern stays separated.
@@ -34,22 +36,28 @@ runs:
     - name: Publish (${{ inputs.rid }})
       shell: bash
       run: |
+        # One guard, at the point where the version first matters: an empty input must stop the
+        # run here rather than build a binary whose embedded version and filename disagree.
+        V="${{ inputs.version }}"
+        if [ -z "$V" ]; then
+          echo "::error::build-asset called without a version — pass the read-version output"
+          exit 1
+        fi
         dotnet publish src/KeePassXCMcp/KeePassXCMcp.csproj \
           -c Release -r ${{ inputs.rid }} --self-contained true \
           -p:PublishSingleFile=true \
           -p:IncludeNativeLibrariesForSelfExtract=true \
           -p:EnableCompressionInSingleFile=true \
           -p:DebugType=none -p:DebugSymbols=false \
-          ${{ inputs.version && format('-p:Version={0}', inputs.version) || '' }} \
+          -p:Version="$V" \
           -o out/${{ inputs.rid }}
 
     - name: Archive (${{ inputs.rid }})
       shell: bash
       run: |
+        # The name comes from the same input the build was given — no second read of the csproj,
+        # so an asset can't be named for a version the binary inside it does not carry.
         V="${{ inputs.version }}"
-        if [ -z "$V" ]; then
-          V=$(grep -oPm1 '(?<=<Version>)[^<]+' src/KeePassXCMcp/KeePassXCMcp.csproj)
-        fi
         if [[ "${{ inputs.rid }}" == win-* ]]; then
           (cd out/${{ inputs.rid }} && 7z a -tzip ../../keepassxc-mcp-$V-${{ inputs.rid }}.zip keepassxc-mcp.exe)
         else
