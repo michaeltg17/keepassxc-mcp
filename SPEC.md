@@ -286,9 +286,13 @@ not assumed away.
   dry-run and the real merge from that copy. The human's diff therefore equals exactly
   what merges; real staging is untouched on every failure path (the 0.3.0
   verification-failure contract: request + parked copies all kept) and is flushed only
-  on success. Post-merge verification additionally fails on any NEW main-vault path
-  under a `Recycle Bin` segment (delta vs. pre-merge listing — a legitimate pre-existing
-  main bin is not a finding).
+  on success. A post-merge delta check (fail on any NEW main-vault path under a
+  `Recycle Bin` segment) was removed: it could only report damage after the merge had
+  already written the vault, and the clean merge source above is the protection — its
+  outcome is asserted end-to-end by `RecycledStagedEntries_AreNeitherListedNorPromoted`.
+  Both matched the bin by its literal name, so a renamed or localized bin escaped either:
+  kdbx identifies the bin by group UUID while keepassxc-cli exposes only the name — the
+  same limit `StagingMaintenance.IsRecycled` shares.
 - **F12a Staging delete** — `vault_staged_remove(entryPath, confirm)` discards a STAGED
   entry before promote. Pure label operation (no secret value in the flow):
   `keepassxc-cli rm -q` on the staging DB (password via stdin) parks it in the staging

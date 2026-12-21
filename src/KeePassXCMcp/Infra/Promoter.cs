@@ -169,13 +169,6 @@ public static class Promoter
                     .Where(line => !line.TrimStart().StartsWith("Enter password to unlock"))
                     .Select(line => line.TrimEnd()));
 
-                // Belt and braces: main's bin-segment entry paths before vs after the
-                // merge. If a merge variant ever carries removed copies across anyway,
-                // verification names them instead of staying silent (the 0.4.0 field
-                // anomaly). A pre-existing main-vault bin is not a finding — only what
-                // this merge brings in is.
-                var binBefore = await BinPathsInMainAsync(cfg, cli, password, ct);
-
                 var merge = await cli.MergeAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: false, ct: ct);
                 if (!merge.Success)
                 {
@@ -187,8 +180,6 @@ public static class Promoter
                 ui.Line();
                 ui.Line("Verifying promoted entries in the main vault...", Tone.Muted);
                 var problems = new List<string>();
-                foreach (var carried in (await BinPathsInMainAsync(cfg, cli, password, ct)).Except(binBefore))
-                    problems.Add($"merge carried a removed (Recycle Bin) copy into the main vault: {carried}");
                 foreach (var entry in request.Entries)
                 {
                     var show = await cli.ShowRawAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, entry.Path, ct: ct);
@@ -253,18 +244,5 @@ public static class Promoter
         if (result.Success) return true;
         if (result.StdErr.Contains("not found", StringComparison.OrdinalIgnoreCase)) return false;
         throw new KeePassXCCliException("Could not clear the Recycle Bin in the merge source: " + Redact.Apply(result.FailureSummary, cfg.KnownSecrets));
-    }
-
-    /// <summary>Entry paths in the MAIN vault that sit under a group named like the
-    /// Recycle Bin at any depth — in main the merged bin group appeared under an
-    /// arbitrary group (/Passwords/Recycle Bin/…), so a prefix check is not enough.
-    /// A legitimate pre-existing main bin is handled by the before/after delta at the
-    /// call site, not here.</summary>
-    private static async Task<HashSet<string>> BinPathsInMainAsync(VaultConfig cfg, KeePassXCCli cli, string password, CancellationToken ct)
-    {
-        var paths = await cli.ListEntryPathsAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, ct);
-        return paths
-            .Where(p => p.Split('/').Any(s => s.Equals(StagingMaintenance.RecycleBinGroupName, StringComparison.OrdinalIgnoreCase)))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 }
