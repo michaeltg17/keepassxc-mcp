@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using KeePassXCMcp.Infra;
 
 namespace KeePassXCMcp.Tests;
@@ -9,28 +8,8 @@ namespace KeePassXCMcp.Tests;
 public class SecretFlowsTests
 {
     private static async Task<(int Exit, string StdOut, string StdErr)> RunVerbAsync(
-        VaultHarness h, string? stdin, params string[] argv)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var a in argv) psi.ArgumentList.Add(a);
-        psi.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
-
-        using var proc = Process.Start(psi)!;
-        if (stdin is not null) await proc.StandardInput.WriteAsync(stdin);
-        proc.StandardInput.Close();
-        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
-        return (proc.ExitCode, stdout, stderr);
-    }
+        VaultHarness h, string? stdin, params string[] argv) =>
+        await h.RunVerbPipingStdinAsync(stdin, argv);
 
     [RequiresCliFact]
     public async Task GenerateVerb_StagesGeneratedValue_ProvenanceGenerated_OutputValueFree()

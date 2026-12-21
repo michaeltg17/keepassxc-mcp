@@ -105,6 +105,45 @@ public class PromoteCliTests
     }
 
     [RequiresPtyFact]
+    public async Task Promote_DeliversSecretValueByteIdentical()
+    {
+        //Given a value staged through the real `stage` verb — the F12 path, whose whole point is that the
+        // value reaches a vault and travels nowhere else. The characters are not decoration: a value that
+        // got shell-quoted, re-encoded or line-wrapped on its way in would change under them.
+        using var h = await VaultHarness.CreateAsync();
+        const string secret = "cross-merge proof 8F2d!x <q>&| { } 0";
+        var (stageExit, _, stageErr) = await h.RunVerbPipingStdinAsync(secret + "\n", "stage", "--label", "Svcs/MergeProof");
+        Assert.True(stageExit == 0, $"`stage` refused the piped value (exit {stageExit}): {stageErr}");
+
+        // and: what the staging vault really holds, read by a child this test starts itself rather than
+        // through KeePassXCCli — the class whose rule the merge is supposed to honour, so it cannot be the
+        // witness for both sides. Establishing this first is what makes a later failure mean one thing:
+        // a broken witness would have failed here, not there.
+        var staged = await h.ReadStagedValueAsync("Svcs/MergeProof");
+        staged.Should().Be(secret);
+        var request = await h.RecordPromotionRequestAsync();
+        Assert.Single(request.Entries);
+
+        //When the human approves the merge and types the main vault's password once at its prompt
+        var (exit, _) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+
+        //Then: the approver succeeded — without this the value claim below would be about a vault the
+        // human never agreed to write to.
+        exit.Should().Be(Promoter.Exit.Ok);
+
+        //Then: the MAIN vault holds exactly the bytes the staging vault held. Nothing in the suite asserted
+        // this before: a merged entry's existence, notes and attachment hash were checked, never the field
+        // the design exists to protect. The merge is `keepassxc-cli merge`, so this is precisely where a
+        // value could arrive empty, masked, or with a line ending added.
+        var delivered = await h.ReadMainValueAsync("Svcs/MergeProof");
+        delivered.Should().Be(staged).And.Be(secret);
+
+        //Then: the merge is a move. A value left behind in staging is a second copy that later rotates
+        // independently of the one in the main vault.
+        (await h.StagedEntryPathsAsync()).Should().BeEmpty();
+    }
+
+    [RequiresPtyFact]
     public async Task RecycledStagedEntries_AreNeitherListedNorPromoted()
     {
         // A human tidying staging uses `keepassxc-cli rm`, which parks entries in the

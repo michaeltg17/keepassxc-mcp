@@ -160,7 +160,7 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
 
 | you might re-check | already proven by |
 |---|---|
-| stage/list/promote receipts, the manifest, the dry-run diff, merge + post-merge verification, the staging flush, the exit contract (3 wrong passwords, `n` at the confirm, no pending request, Ctrl+C as a no-op), external-edit warnings, entry UUIDs surviving a promote | `PromoteCliTests`, `McpE2ETests`, `MergeUuidStabilityTests` |
+| stage/list/promote receipts, the manifest, the dry-run diff, merge + post-merge verification (including the merged entry's password arriving byte-for-byte, read back through a second keepassxc-cli child), the staging flush, the exit contract (3 wrong passwords, `n` at the confirm, no pending request, Ctrl+C as a no-op), external-edit warnings, entry UUIDs surviving a promote | `PromoteCliTests`, `McpE2ETests`, `MergeUuidStabilityTests` |
 | remove → re-stage: the entry really vanishes and comes back live, nothing parked under Recycle Bin, the receipt naming the superseded copy | `StagedRemoveTests` |
 | the four ingest origins and their provenance tags, generate/rotate, exposure counts, `audit` and its dismiss | `SecretFlowsTests`, `McpSecretToolsTests` |
 | the reader session: search returning paths only, no password line, protocol files value-free, the close summary naming every search and entry it answered, the three password attempts, the identity banner, a window killed at the OS level leaving a stale session file, that a dead window never blocks a new one, the idle timeout and an out-of-range `readerIdleMinutes` | `ReaderTests`, `ReaderProtocolFilesTests`, `WindowVerbTests`, `ConsentKeystrokeTests` |

@@ -127,10 +127,48 @@ public sealed class VaultHarness : IDisposable
         return (proc.ExitCode, stdout, stderr);
     }
 
+    /// <summary>Runs a verb with a PIPED stdin and returns what it printed. This is the shape of
+    /// <c>stage</c> and <c>generate</c>, where standard input carries a *value*, not an answer: the
+    /// verbs that ask a human a question (<c>reader</c>, <c>promote</c>) refuse a pipe up front, so a
+    /// pipe here is not a shortcut around a prompt — it is the channel that flow actually uses.</summary>
+    public async Task<(int Exit, string StdOut, string StdErr)> RunVerbPipingStdinAsync(string? stdin, params string[] argv)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = ServerExePath,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var a in argv) psi.ArgumentList.Add(a);
+        psi.Environment["KEEPASSXC_MCP_CONFIG"] = Paths.ConfigFile;
+
+        using var proc = System.Diagnostics.Process.Start(psi)!;
+        if (stdin is not null) proc.StandardInput.Write(stdin);
+        proc.StandardInput.Close();
+        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        return (proc.ExitCode, stdout, stderr);
+    }
+
     // ---- main-vault assertions (always via keepassxc-cli with the main password) ----
 
     public async Task<string> ShowMainAsync(string entryPath) =>
         (await Cli.ShowAsync(MainPath, MainPassword, MainHasKeyfile ? KeyfilePath : null, entryPath)).StdOut;
+
+    /// <summary>The password a vault entry actually holds, read by a child process the test starts
+    /// itself (<see cref="VaultValueReader"/>), NOT through <see cref="Cli"/>. The difference is the
+    /// point: <c>KeePassXCCli</c> is the class that owns "no server-side process holds a decrypted
+    /// password", so it cannot be the witness for a value that did cross the merge. The staging
+    /// vault never has a keyfile — the config gives it a password only.</summary>
+    public Task<string> ReadStagedValueAsync(string entryPath) =>
+        VaultValueReader.ReadAsync(StagingPath, StagingPassword, null, entryPath);
+
+    public Task<string> ReadMainValueAsync(string entryPath) =>
+        VaultValueReader.ReadAsync(MainPath, MainPassword, MainHasKeyfile ? KeyfilePath : null, entryPath);
 
     public async Task<bool> MainHasEntryAsync(string entryPath) =>
         (await Cli.ShowRawAsync(MainPath, MainPassword, MainHasKeyfile ? KeyfilePath : null, entryPath)).Success;
