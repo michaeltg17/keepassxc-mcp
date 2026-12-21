@@ -3,7 +3,12 @@ using KeePassXCMcp.Infra;
 
 namespace KeePassXCMcp.Tools;
 
-public sealed record SecretReceipt(string Entry, string Uuid, string Origin, int Length, string FingerprintSha256, string AtUtc);
+/// <summary>Receipt for a staging write that carries a secret VALUE (generate / stage-value /
+/// rotate). Like <see cref="StageReceipt"/> it reports ReplacedRecycledCopy: the superseding of
+/// a copy an earlier vault_staged_remove parked in the staging Recycle Bin is part of what
+/// happened, and a receipt that stayed silent about it reads like an ordinary update.
+/// No field here ever carries the value itself — only length and fingerprint.</summary>
+public sealed record SecretReceipt(string Entry, string Uuid, string Origin, int Length, string FingerprintSha256, string AtUtc, bool ReplacedRecycledCopy);
 
 /// <summary>Shared secret-into-vault operations (SPEC.md F1/F2/F3/F10), used by both the
 /// MCP tools and the CLI verbs — same behavior over both entry points.
@@ -41,6 +46,7 @@ public static class SecretOps
         var entryPath = StagingOps.BuildEntryPath(group, title);
 
         var add = await cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, ct);
+        var superseded = false;
         if (!add.Success)
         {
             if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase))
@@ -49,6 +55,7 @@ public static class SecretOps
                 // "use vault_rotate" would be wrong: rotation targets a live entry
                 if (await StagingOps.PurgeParkedCollisionAsync(cfg, cli, staging, entryPath, ct))
                 {
+                    superseded = true;
                     var retry = await cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, ct);
                     if (!retry.Success)
                         throw new KeePassCliException("add -g failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
@@ -60,10 +67,10 @@ public static class SecretOps
                 throw new KeePassCliException("add -g failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
         }
 
-        await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+        superseded |= await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
         var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, Origin.Generated, fingerprint, rotated: false);
-        return new SecretReceipt(entryPath, uuid, Origin.Generated, profile.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"));
+        return new SecretReceipt(entryPath, uuid, Origin.Generated, profile.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
     /// <summary>The F2.2 file channel: read the single-line value from a file on disk
@@ -127,11 +134,11 @@ public static class SecretOps
         // Verify-after-write (live listing) + supersede any copy an earlier
         // vault_staged_remove parked at this title — same invariant as StageEntryAsync:
         // a write the listing cannot see is an error, never a success receipt.
-        await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
 
         var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, origin, fingerprint, rotated: preexisted);
-        return new SecretReceipt(entryPath, uuid, origin, value.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"));
+        return new SecretReceipt(entryPath, uuid, origin, value.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
     /// <summary>F10: rotate a STAGED entry's password (regenerated inside keepassxc-cli).
@@ -154,11 +161,11 @@ public static class SecretOps
         if (!edit.Success)
             throw new KeePassCliException("edit -g failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
 
-        await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
 
         var (uuid, fingerprint) = await FingerprintAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, Origin.Generated, fingerprint, rotated: true);
-        return new SecretReceipt(entryPath, uuid, Origin.Generated, profile.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"));
+        return new SecretReceipt(entryPath, uuid, Origin.Generated, profile.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
     private static async Task PrepareStagingAsync(VaultConfig cfg, KeePassCli cli, StagingMaintenance staging, string? group, CancellationToken ct)

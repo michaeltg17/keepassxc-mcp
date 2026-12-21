@@ -227,6 +227,7 @@ static async Task<int> RunGenerateAsync(string[] args)
         var receipt = await SecretOps.GenerateAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg), label, new GenProfile(length));
         var ui = ConsoleUi.ForStdout();
         ui.Line("Generated (inside keepassxc-cli) and staged — value never printed anywhere. Provenance: generated.", Tone.Success);
+        if (receipt.ReplacedRecycledCopy) ui.Line(StagingOps.SupersededNote, Tone.Warning);
         ui.Line(SecretOps.ToJson(receipt)); // the machine-readable receipt stays raw JSON, theme or not
         ui.Line("Promote to move it into the vault.", Tone.Faint);
         return 0;
@@ -303,6 +304,7 @@ static async Task<int> RunStageVerbAsync(string[] args)
         ui.Line(origin == Origin.Imported
             ? $"Value read from '{file}' → staging (no agent saw it). Provenance: imported-from-file. The file was left untouched."
             : "Value piped stdin → staging (no agent saw it). Provenance: piped.", Tone.Success);
+        if (receipt.ReplacedRecycledCopy) ui.Line(StagingOps.SupersededNote, Tone.Warning);
         ui.Line(SecretOps.ToJson(receipt)); // machine-readable receipt, raw
         ui.Line("Promote to move it into the vault.", Tone.Faint);
         return 0;

@@ -16,8 +16,10 @@ public static class VaultStageValueTool
         "literal string, for a value you already see — HONESTY REQUIREMENT: it is tagged " +
         "'seen-by-model' and listed by vault_audit as exposed (or prefer piping: `echo … | " +
         "keepassxc-mcp stage --label …` keeps it out of the conversation entirely). The value is " +
-        "never echoed back in the receipt; the file is left untouched. Staged only; promote to " +
-        "move it into the vault.")]
+        "never echoed back in the receipt; the file is left untouched. If that label was discarded " +
+        "earlier by vault_staged_remove, the parked copy is superseded and the entry is created " +
+        "live again — the receipt and this text both say so (ReplacedRecycledCopy: true). " +
+        "Staged only; promote to move it into the vault.")]
     public static async Task<string> RunAsync(
         [Description("Entry label path, e.g. 'Services/github-deploy-key'. Groups are created if missing.")] string label,
         [Description("The literal secret value (single line), for a value already in this conversation. Tagged seen-by-model. Use valueFile instead when the value lives in a file.")] string? value = null,
@@ -43,6 +45,7 @@ public static class VaultStageValueTool
                 : "Staged into sandbox (main vault untouched). TAGGED seen-by-model: the value was visible " +
                   "in this conversation, so it is on the vault_audit rotation list — recommend rotating it at the " +
                   "service once promoted.\n";
+            if (receipt.ReplacedRecycledCopy) note += StagingOps.SupersededNote + "\n";
             return note + StagingOps.ToJson(receipt);
         }
         catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)

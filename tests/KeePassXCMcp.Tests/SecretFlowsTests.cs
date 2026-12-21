@@ -106,6 +106,53 @@ public class SecretFlowsTests
     }
 
     [RequiresCliFact]
+    public async Task StageVerb_PipedValue_AfterParkedCopy_SaysTheCopyWasSuperseded()
+    {
+        // given: a title whose staged copy was discarded earlier, so a copy sits in the staging
+        // Recycle Bin (the raw `rm` here is exactly what vault_staged_remove does — pinned by
+        // StagedRemoveTests.RecycleSemantics_BinPathPurgeFreesThePathForRecreate)
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Svcs", "parked", "v1");
+        (await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/parked"))
+            .Success.Should().BeTrue();
+
+        // when: the piped `stage` verb re-creates that label, then: it succeeds, the entry is
+        // LIVE again, and the human line says the parked copy was superseded — the behavior
+        // was always right; the 0.4.0-beta.7 drill found that nothing said so
+        const string value = "fresh-piped-key-4c1d";
+        var (exit, stdout, stderr) = await RunVerbAsync(h, value + "\n", "stage", "--label", "Svcs/parked");
+        exit.Should().Be(0);
+        stdout.Should().Contain("superseded").And.Contain("\"ReplacedRecycledCopy\": true");
+        (await h.StagedEntryPathsAsync()).Should().Contain("Svcs/parked");
+        (await h.Cli.ReadAttributeAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/parked", "Password"))
+            .TrimEnd('\r', '\n').Should().Be(value);
+
+        // and: still value-free output — the sentence names the entry, never the secret
+        stdout.Should().NotContain(value);
+        stderr.Should().NotContain(value);
+    }
+
+    [RequiresCliFact]
+    public async Task GenerateVerb_AfterParkedCopy_SaysTheCopyWasSuperseded()
+    {
+        // given: the same parked-copy state, reached by a removal
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Svcs", "parkedgen", "v1");
+        (await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/parkedgen"))
+            .Success.Should().BeTrue();
+
+        // when: `generate` runs for that label, then: it is NOT refused as "already exists"
+        // (a parked copy must never send the caller to vault_rotate, which needs a live entry),
+        // it creates the entry live, and it says the parked copy was superseded
+        var (exit, stdout, _) = await RunVerbAsync(h, null, "generate", "--label", "Svcs/parkedgen");
+        exit.Should().Be(0);
+        stdout.Should().Contain("superseded").And.Contain("\"ReplacedRecycledCopy\": true");
+        (await h.StagedEntryPathsAsync()).Should().Contain("Svcs/parkedgen");
+        var search = await h.Cli.SearchAsync(h.StagingPath, VaultHarness.StagingPassword, null, "parkedgen");
+        search.StdOut.Should().Contain("Svcs/parkedgen").And.NotContain("Recycle Bin");
+    }
+
+    [RequiresCliFact]
     public async Task StageVerb_FileFlag_EntersStaging_TaggedImported_OutputValueFree()
     {
         // given: a secret that exists as a one-line file on disk (the generated-WireGuard-key

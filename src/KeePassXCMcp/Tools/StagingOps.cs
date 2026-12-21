@@ -54,7 +54,7 @@ public static class StagingOps
 
         var entryPath = BuildEntryPath(safeGroup, safeTitle);
         var add = await cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
-        bool preexisted, replacedRecycled = false;
+        bool preexisted, superseded = false;
         if (add.Success) preexisted = false;
         else if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase)
               && add.StdOut.Length == 0)
@@ -67,7 +67,7 @@ public static class StagingOps
                 var retry = await cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
                 if (!retry.Success)
                     throw new KeePassCliException("add failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
-                replacedRecycled = true;
+                superseded = true;
             }
             else
             {
@@ -98,12 +98,12 @@ public static class StagingOps
 
         // Verify-after-write (the live listing) + supersede any recycled same-title copy,
         // THEN the content readback. Both verifications or nothing was staged.
-        replacedRecycled |= await VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+        superseded |= await VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
         var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct)).StdOut);
         if (show.Title != safeTitle || receipts.Any(r => show.Attachments.All(a => a.Name != r.Name)))
             throw new KeePassCliException($"Staging verification failed for {entryPath}.");
 
-        return new StageReceipt(entryPath, preexisted, receipts, DateTimeOffset.UtcNow.ToString("O"), replacedRecycled);
+        return new StageReceipt(entryPath, preexisted, receipts, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
     /// <summary>The live listing — the single oracle for "staged" (same one F12a's
@@ -132,6 +132,13 @@ public static class StagingOps
             throw new KeePassCliException($"Could not supersede the removed copy at '{binPath}': " + Redact.Apply(purge.FailureSummary, cfg.KnownSecrets));
         return true;
     }
+
+    /// <summary>The one sentence every staging write says when it superseded a parked copy —
+    /// said out loud, not only as the receipt's `ReplacedRecycledCopy: true`, because the
+    /// caller otherwise cannot tell a re-created entry from an updated one. The BEHAVIOUR was
+    /// always right (proved in the 0.4.0-beta.7 drill); what was missing was the words.</summary>
+    public const string SupersededNote =
+        "A copy discarded earlier at this title was superseded — the entry is live again, no GUI restore needed.";
 
     /// <summary>Guard for the "Could not create entry" collision: a LIVE entry means the
     /// normal update path; a copy parked at this very path in the staging Recycle Bin is

@@ -27,7 +27,9 @@ public static class VaultStageEntryTool
         {
             var receipt = await StagingOps.StageEntryAsync(
                 VaultContext.Config, VaultContext.Cli, VaultContext.Staging, group, title, notes, files);
-            return "Staged into sandbox (main vault untouched).\n" + StagingOps.ToJson(receipt);
+            var note = "Staged into sandbox (main vault untouched).\n";
+            if (receipt.ReplacedRecycledCopy) note += StagingOps.SupersededNote + "\n";
+            return note + StagingOps.ToJson(receipt);
         }
         catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
         {

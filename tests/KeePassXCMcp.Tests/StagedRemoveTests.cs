@@ -204,6 +204,47 @@ public class StagedRemoveTests
     }
 
     [RequiresCliFact]
+    public async Task RestageValue_After_StagedRemove_ReceiptAndTextSayTheCopyWasSuperseded()
+    {
+        // given/when: a VALUE-ingest staging write (the flow the 0.4.0-beta.7 drill found this
+        // gap in — vault_stage_entry reported ReplacedRecycledCopy, the value flows did not)…
+        using var harness = await VaultHarness.CreateAsync();
+        await using var client = await ConnectAsync(harness);
+
+        // then: an ordinary stage reports the flag as false and says nothing about superseding —
+        // the sentence appears only when a parked copy really was replaced
+        var first = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        {
+            ["label"] = "Inbox/WgKey", ["value"] = "wireguard-key-v1",
+        }));
+        first.Should().Contain("Staged into sandbox")
+            .And.Contain("\"ReplacedRecycledCopy\": false").And.NotContain("superseded");
+
+        // given: the entry is discarded, so a copy now sits in the staging Recycle Bin
+        Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+        {
+            ["entryPath"] = "Inbox/WgKey", ["confirm"] = "Inbox/WgKey",
+        })).Should().Contain("RECYCLED");
+
+        // when: the same label is staged again with a new value, then: the receipt reports the
+        // superseding AND the text says it in words — "ReplacedRecycledCopy": true alone left
+        // the caller unable to tell a re-created entry from an updated one
+        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        {
+            ["label"] = "Inbox/WgKey", ["value"] = "wireguard-key-v2",
+        }));
+        restage.Should().Contain("\"ReplacedRecycledCopy\": true").And.Contain("superseded");
+
+        // then: and the entry is genuinely LIVE — in the real listing with the new value, and
+        // nothing left parked under Recycle Bin
+        (await harness.StagedEntryPathsAsync()).Should().Contain("Inbox/WgKey");
+        (await harness.Cli.ReadAttributeAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/WgKey", "Password"))
+            .TrimEnd('\r', '\n').Should().Be("wireguard-key-v2");
+        var search = await harness.Cli.SearchAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "WgKey");
+        search.StdOut.Should().Contain("Inbox/WgKey").And.NotContain("Recycle Bin");
+    }
+
+    [RequiresCliFact]
     public async Task RecycleSemantics_BinPathPurgeFreesThePathForRecreate()
     {
         // pins the exact raw-CLI semantics the re-stage recovery is built on: a removed
