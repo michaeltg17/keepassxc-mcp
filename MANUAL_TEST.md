@@ -88,8 +88,10 @@ entry home.
 Close a reader both ways, and close an approver window mid-flow: each route owes something different.
 
 - **A reader closed politely** (`vault_reader_close`, or the reader's own close): the summary must be
-  honest — `vault writes : 0`, the copy and command counts matching what actually happened, and the line
-  saying it never read the clipboard;
+  honest - `vault writes : 0`, the copy and command counts matching what actually happened, the line
+  saying it never read the clipboard, and the `looked at:` list naming every search term and entry path
+  it answered (a count with no names is not a record you can check, and the entry you never asked for
+  must not be on it);
 - **A reader window closed by closing the window/tab** (the OS-level route, which is what an
   agent-launched window always is): no summary is expected, but nothing may be left that looks like a
   live session — `status` afterwards says `reader session  : none`, and the next read answers plainly
@@ -161,7 +163,7 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
 | stage/list/promote receipts, the manifest, the dry-run diff, merge + post-merge verification, the staging flush, the exit contract (3 wrong passwords, `n` at the confirm, no pending request, Ctrl+C as a no-op), external-edit warnings, entry UUIDs surviving a promote | `PromoteCliTests`, `McpE2ETests`, `MergeUuidStabilityTests` |
 | remove → re-stage: the entry really vanishes and comes back live, nothing parked under Recycle Bin, the receipt naming the superseded copy | `StagedRemoveTests` |
 | the four ingest origins and their provenance tags, generate/rotate, exposure counts, `audit` and its dismiss | `SecretFlowsTests`, `McpSecretToolsTests` |
-| the reader session: search returning paths only, no password line, protocol files value-free, the three password attempts, the identity banner, a window killed at the OS level leaving a stale session file, that a dead window never blocks a new one, the idle timeout and an out-of-range `readerIdleMinutes` | `ReaderTests`, `ReaderProtocolFilesTests`, `WindowVerbTests`, `ConsentKeystrokeTests` |
+| the reader session: search returning paths only, no password line, protocol files value-free, the close summary naming every search and entry it answered, the three password attempts, the identity banner, a window killed at the OS level leaving a stale session file, that a dead window never blocks a new one, the idle timeout and an out-of-range `readerIdleMinutes` | `ReaderTests`, `ReaderProtocolFilesTests`, `WindowVerbTests`, `ConsentKeystrokeTests` |
 | the copy and pipe permission contract at the prompt: no ask no copy, `y`/`a`/`n`, keys that are not answers, a standing yes never re-asked, a re-ask naming what it replaces, silence deciding nothing | `CopyConsentTests`, `ConsentKeystrokeTests` |
 | the clipboard mechanics: the value on the real clipboard and nowhere the agent can read, the newest copy owning the clear timer, a close ending a running copy | `ClipboardCopyTests` |
 | the pipe flow: permission for that exact command, the value masked in the child's output, a run spending a one-time permission, an unknown program answered honestly | `PipeFlowTests` |

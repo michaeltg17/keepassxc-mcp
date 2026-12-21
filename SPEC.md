@@ -133,6 +133,12 @@ human-promote gate for all vault writes.
 - **F4 Look up / describe (default)** — `vault_search(term)`, `vault_get(path)` return
   paths, titles, usernames, URLs, groups, fingerprint, provenance — **never** the
   password/OTP fields.
+  What a read session looked **at** is part of its record: the reader's close summary lists each
+  search term and each entry path it was asked for, how often, and which of those answers came
+  back an error. A count on its own ("reads served: 4") is not something a human can check after
+  the fact. Terms and paths are metadata the agent already has; a value never enters this window,
+  so the list cannot carry one (INV-A/INV-F). Repeats merge into one counted line and the list is
+  bounded — the protocol files remain the complete record.
 - **F6 Copy to clipboard** ✅ *(implemented in 0.5.0)* — `vault_copy_allow(entryPath)` then
   `vault_copy(entryPath)`: the reader
   process runs `keepassxc-cli clip`, which puts the entry's **password** on the desktop clipboard

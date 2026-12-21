@@ -73,6 +73,61 @@ public class ReaderTests
     }
 
     [RequiresPtyFact]
+    public async Task ReaderSummary_ListsEveryLookupItAnswered_NeverTheValue()
+    {
+        //Given the same main vault and a reader window — rendered rich, because the close summary is
+        // the rich record of what the session did.
+        using var h = await VaultHarness.CreateAsync();
+        const string secret = "reader-summary-secret-77";
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
+        var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+            "Inbox/SummaryEntry", new Secret(secret), "summary notes", "svc-user", "https://example.test");
+        Assert.True(add.Success, add.FailureSummary);
+
+        using var window = await PtyTerminal.StartAsync(h, "reader", PtyTerminal.Render.Rich);
+        await window.OpenReaderSessionAsync(h);
+
+        //When the agent searches, reads that entry, asks for one that is not there, searches again, and
+        // then asks to close — so the window writes its summary
+        var search = await ReaderClient.SendAsync(h.Paths, "search", "Summary", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        Assert.True(search.Ok, search.Error);
+        var get = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/SummaryEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        Assert.True(get.Ok, get.Error);
+        var missing = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/Absent", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        missing.Ok.Should().BeFalse("the entry does not exist — and the summary has to show that attempt too");
+        var again = await ReaderClient.SendAsync(h.Paths, "search", "Summary", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        Assert.True(again.Ok, again.Error);
+
+        var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Assert.True(close.Ok, close.Error);
+        window.WaitForExit(30_000).Should().BeTrue();
+
+        //Then: the summary names what it looked at, not only how many times — the term it searched
+        // with and how many entries that matched, the entry it read, and the repeat as a count.
+        var screen = PtyTerminal.Undrawn(await window.LogAtExitAsync());
+        screen.Should().Contain("Read session summary")
+            .And.Contain("search \"Summary\"")
+            .And.Contain("1 entry")
+            .And.Contain("×2")
+            .And.Contain("get Inbox/SummaryEntry");
+
+        //Then: the attempt that came back an error is on the record as an error — a human reading this
+        // after the fact cannot tell a lookup from a miss otherwise.
+        screen.Should().Contain("get Inbox/Absent").And.Contain("answered an error");
+
+        //Then: no value. The summary is a list of paths and terms — which is all this window ever
+        // held, since search answers with paths and get masks the password.
+        screen.Should().NotContain(secret);
+
+        //Then: each record is under its own heading. Two lists of paths printed one after another
+        // read as a single list, and these say different things — what was looked at, what was copied,
+        // what was run.
+        screen.Should().Contain("looked at:")
+            .And.Contain("copies, per entry:")
+            .And.Contain("commands, per entry:");
+    }
+
+    [RequiresPtyFact]
     public async Task Reader_WrongPasswords_ThreeTries_ThenHonestFailure_NoSession()
     {
         //Given a reader window at its own password gate. Three tries is the contract, and a wrong one is

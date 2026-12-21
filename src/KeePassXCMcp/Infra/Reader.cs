@@ -316,6 +316,7 @@ public static class ReaderRunner
             var readsServed = 0;
             var consent = new CopyConsent();
             var pipes = new PipeConsent();
+            var reads = new ReadLedger();
             void SessionSummary()
             {
                 // Honest close summary — content the plain output never carried, so it
@@ -333,8 +334,24 @@ public static class ReaderRunner
                 // able to tell the two apart.
                 s.Kv("pipe asks", pipes.Prompted.ToString(), 16, Tone.Muted);
                 s.Kv("commands run", pipes.Runs.ToString(), 16, pipes.Runs > 0 ? Tone.Accent : Tone.Muted);
+                // What the counts above only imply: WHICH lookups this session answered. A search term
+                // and an entry path are metadata (they are what the agent's own tool results show), and
+                // a value is never in this window's records, so listing them adds no exposure — it closes
+                // the gap between "reads served 4" and a human being able to see what was read.
+                s.Line("looked at:", Tone.Muted);
+                if (reads.Count == 0)
+                    s.Line("  - nothing was looked up: no search, no entry read", Tone.Muted);
+                else
+                {
+                    foreach (var r in reads.Shown()) s.Line($"  - {r}", Tone.Muted);
+                    if (reads.HiddenCount > 0)
+                        s.Line($"  - … {reads.HiddenCount} more not listed here — the protocol files hold the whole exchange", Tone.Muted);
+                }
                 // Per entry, and what the human had allowed for it: "2 copies" is only honest
-                // next to "you had allowed that entry for the session".
+                // next to "you had allowed that entry for the session". Each group of rows here is
+                // under its own heading: without one, a list of paths under a list of paths reads as
+                // one list, and these three say different things about the session.
+                s.Line("copies, per entry:", Tone.Muted);
                 foreach (var c in consent.Entries())
                     s.Line($"  - {c.Path} ×{c.Copies} · your permission: {consent.Describe(c.Grant)}" +
                         (c.Copies == 0 ? " · never copied" : ""), Tone.Muted);
@@ -344,6 +361,7 @@ public static class ReaderRunner
                     s.Line("the clipboard is write-only: this session never read it back", Tone.Muted);
                 // Per command, because for a pipe the permission is for the command, not just the
                 // entry — the thing a human is deciding to allow.
+                s.Line("commands, per entry:", Tone.Muted);
                 foreach (var p in pipes.Entries())
                     s.Line($"  - {p.Path} → {p.Command} ×{p.Runs} · your permission: {pipes.Describe(p.Grant)}" +
                         (p.Runs == 0 ? " · never run" : ""), Tone.Muted);
@@ -383,6 +401,11 @@ public static class ReaderRunner
                     // "reads served" counts lookups. A copy and a command run are counted in their
                     // own ledgers, and calling them reads would misstate what the session did.
                     if (cmd.Op is not ("copy" or "pipe")) readsServed++;
+                    // And the summary says WHICH lookups, not only how many: a human closing this
+                    // window is told what the agent looked at. Only search and get are recorded here —
+                    // the copy and pipe flows already carry their own per-entry record below, and a
+                    // value never reaches this window at all, so nothing here can hold one.
+                    reads.Note(cmd.Op, cmd.Arg, result);
                     ReaderProtocol.WriteAtomic(paths.ReaderResultFile, result);
                     continue;
                 }
@@ -1055,6 +1078,77 @@ public static class ReaderRunner
 
         public List<(string Path, string Command, int Runs, CopyGrant Grant)> Entries() =>
             _rows.ConvertAll(r => (r.Path, r.Command, r.Runs, r.Grant));
+    }
+
+    /// <summary>Which lookups this session answered — the search terms and entry paths it was asked
+    /// for, how often, and whether the answer came back an error. Only the close summary reads it.
+    ///
+    /// Nothing in here can be a secret: `search` answers with paths and `get` answers with the
+    /// password masked, so this process never holds a value that could be listed (SPEC.md INV-A/INV-F) —
+    /// what is recorded is exactly what the agent's own tool results already show. Repeats of the same
+    /// lookup merge into one line with a count, and the list is bounded: a terminal is a screen, and the
+    /// protocol files are the complete record.</summary>
+    private sealed class ReadLedger
+    {
+        /// <summary>How many rows the summary prints before it says how many it left out.</summary>
+        public const int MaxShown = 12;
+
+        private sealed record Row(string Op, string Target, bool Failed)
+        {
+            public int Times { get; set; } = 1;
+
+            /// <summary>Entries a successful search returned; -1 when the row is not a search answer.</summary>
+            public int Matches { get; set; } = -1;
+
+            public string Describe() => this switch
+            {
+                { Op: "search", Failed: false, Matches: >= 0 } =>
+                    $"search \"{Target}\" → {Matches} {(Matches == 1 ? "entry" : "entries")}{Suffix(Times)}",
+                { Op: "search", Failed: false } => $"search \"{Target}\"{Suffix(Times)}",
+                { Op: "search", Failed: true } => $"search \"{Target}\" — answered an error{Suffix(Times)}",
+                { Failed: false } => $"get {Target}{Suffix(Times)}",
+                _ => $"get {Target} — answered an error{Suffix(Times)}",
+            };
+
+            private static string Suffix(int times) => times > 1 ? $" ×{times}" : "";
+        }
+
+        private readonly List<Row> _rows = [];
+
+        public int Count => _rows.Count;
+
+        public IReadOnlyList<string> Shown() => _rows.Take(MaxShown).Select(r => r.Describe()).ToList();
+
+        public int HiddenCount => Math.Max(0, _rows.Count - MaxShown);
+
+        /// <summary>Records one answered request. Only a lookup is recorded: a copy and a command run
+        /// have their own per-entry record in the same summary, and an ask for permission is neither —
+        /// counting it as a read would misstate what the session did.</summary>
+        public void Note(string op, string arg, ReaderResult result)
+        {
+            if (op is not ("search" or "get")) return;
+
+            // The same path the consent ledgers use, so the summary's rows and the permission rows
+            // name an entry identically. A search term is not a path and is kept exactly as asked.
+            var target = op == "get" ? CopyConsent.Key(arg) : (arg ?? "").Trim();
+            var failed = !result.Ok;
+
+            var matches = -1;
+            if (op == "search" && !failed)
+                matches = result.Output
+                    .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(p => p.TrimStart('/'))
+                    .Distinct(StringComparer.Ordinal)
+                    .Count();
+
+            var row = _rows.Find(r => r.Op == op && r.Target == target && r.Failed == failed);
+            if (row is null) _rows.Add(new Row(op, target, failed) { Matches = matches });
+            else
+            {
+                row.Times++;
+                if (matches >= 0) row.Matches = matches;
+            }
+        }
     }
 
     private static ReaderResult Done(ReaderCommand cmd, string output, string password) => new()
