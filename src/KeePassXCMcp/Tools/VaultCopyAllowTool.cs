@@ -52,7 +52,11 @@ public static class VaultCopyAllowTool
         // The reader answers an already-decided entry without prompting the human again (it logs the
         // check in its window instead). A standing yes is named as such here on purpose: re-asking
         // can never change it, and an agent that does not know that keeps trying.
-        var stands = again && result.Output is "session" or "once"
+        // Only the reader knows whether it interrupted the human, and the answer is on the result now:
+        // the grant name alone cannot say, because "session" is what a standing answer returns AND
+        // what a reconsidered no becomes. Saying "you were not asked again" about an answer the human
+        // just typed would be the one sentence an agent acts on — it must not be a guess.
+        var stands = again && !result.Prompted && result.Output is "session" or "once"
             ? "You were not asked again, and the human was not interrupted — that permission already " +
               "stands, and re-asking cannot change it (it ends when the reader session ends).\n"
             : "";
@@ -68,8 +72,10 @@ public static class VaultCopyAllowTool
             "none" => "Nobody answered in the reader window within the time limit, so nothing is granted and nothing was copied. " +
                       "Ask the user in chat, or ask again when they are at the window.",
             "used" => $"'{path}' was allowed for one copy and that copy has already happened. Ask with again:true if you need another.",
-            // An already-decided entry answered without asking the human again.
-            _ => $"Already decided (the user was not asked again): {result.Output} for '{path}'.",
+            // A grant name this build does not recognise (an older reader answering a newer server):
+            // report only what the reader actually said it did.
+            _ => $"Already decided for '{path}': {result.Output} " +
+                 $"({(result.Prompted ? "the human was asked again" : "the human was not asked again")}).",
         });
     }
 

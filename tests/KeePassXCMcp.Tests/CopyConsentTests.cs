@@ -10,7 +10,8 @@ namespace KeePassXCMcp.Tests;
 /// deliberate re-ask; a key that is none of those three decides nothing; a yes that still stands is
 /// never asked about again; a spent permission can be re-asked, and the prompt says what it
 /// replaces; nobody answering grants nothing; and a human is never asked about something that does
-/// not exist.</summary>
+/// not exist; and the agent's receipt says whether the human was really asked, because the grant name
+/// alone cannot tell a standing answer from a changed one.</summary>
 public class CopyConsentTests
 {
     [RequiresClipboardFact]
@@ -181,6 +182,56 @@ public class CopyConsentTests
         asks[0].Should().NotContain("re-ask", "a first ask has no earlier answer to change");
         asks[1].Should().Contain("re-ask").And.Contain("you said no to this entry earlier in this session",
             "the window must tell the human this answer replaces the no they gave");
+    }
+
+    [RequiresPtyFact]
+    public async Task TheAgentIsToldWhetherTheHumanWasActuallyAsked()
+    {
+        // The agent decides whether to act on a grant from the receipt it gets, and the two cases read
+        // identically at the protocol level: "session" is what a standing answer returns AND what a
+        // reconsidered no becomes. So the receipt has to carry the difference. Asserted through real
+        // MCP — this is the sentence the agent acts on, not an internal flag.
+        using var h = await VaultHarness.CreateAsync();
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/ChangedMyMind", "consent-receipt-" + Guid.NewGuid().ToString("n"));
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/Stands", "consent-receipt2-" + Guid.NewGuid().ToString("n"));
+
+        using var reader = ClipboardHarness.StartReader(h, ["n", "a", "a"]); // refuse, then reconsider; then a session yes
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+        await using var client = await ClipboardHarness.ConnectAsync(h);
+
+        // a refusal, answered by the tool the agent actually calls
+        var refused = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow",
+            new Dictionary<string, object?> { ["entryPath"] = "Inbox/ChangedMyMind" }));
+        refused.Should().Contain("The user refused");
+
+        // re-asked on purpose, and the human CHANGED their answer: this is a new permission, so the
+        // receipt must not say the earlier one was merely standing.
+        var reconsidered = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>
+        {
+            ["entryPath"] = "Inbox/ChangedMyMind",
+            ["again"] = true,
+        }));
+        reconsidered.Should().Contain("Allowed for this session")
+            .And.NotContain("You were not asked again",
+                "the human was asked again and answered — a new grant is not an existing one");
+
+        // a session yes, then re-asked on purpose: the answer was returned without interrupting the
+        // human, and the agent has to be told that, or it keeps trying.
+        var granted = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow",
+            new Dictionary<string, object?> { ["entryPath"] = "Inbox/Stands" }));
+        granted.Should().Contain("Allowed for this session");
+        var held = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>
+        {
+            ["entryPath"] = "Inbox/Stands",
+            ["again"] = true,
+        }));
+        held.Should().Contain("You were not asked again");
+
+        await ClipboardHarness.CloseAndKillAsync(h, reader);
+        var log = await reader.Window;
+        // The only honest witness that the second half asked nothing: three prompts in this whole run.
+        Count(log, "clipboard ask").Should().Be(3, "a standing yes is never asked again — not even when asked for");
+        log.Should().Contain("your earlier answer stands");
     }
 
     [RequiresPtyFact]
