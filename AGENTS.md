@@ -44,10 +44,14 @@ Read before making changes in this repo.
   driven through a real pseudo-terminal (`tests/KeePassXCMcp.Tests/PtyTerminal.cs`): a child's
   `Console.IsInputRedirected` follows its real stdin handle, so no in-process fake reaches the
   `Console.ReadKey` branch — a pty is the only way to test the keystroke contract (`y`/`a`/`n`
-  with no Enter, masked password entry, the password typed at a prompt). One measured exception:
-  writing 0x03 into a Windows ConPTY reaches the child as neither a key nor a console signal, so
-  the Ctrl+C test says so and skips on Windows while the Linux half of the gate really drives it;
-  what a real terminal emulator sends is MANUAL_TEST.md step 8 and stays there.
+  with no Enter, masked password entry, the password typed at a prompt). One platform-bound
+  exception, and it is about the terminal, not about Windows: writing 0x03 into the ConPTY of a
+  Windows *desktop* host (the machine this file was written on, and what `PtyTerminal` measures there)
+  reaches the child as neither a key nor a console signal, so on that host the Ctrl+C test says so and
+  skips — while the GitHub `windows-latest` runner's ConPTY **does** deliver it, and the Windows leg of
+  the gate runs that test and passes it (measured: that leg reports 0 skipped, and reported 0 at 77/77
+  back on Dec 17). So never write "it skips on Windows" — name the host. What a real terminal emulator
+  sends is MANUAL_TEST.md step 8 and stays there.
 - `reader` and `promote` have ONE way to answer: a keystroke in a real terminal
   (`ApproverConsole`), and they refuse a piped stdin up front. Do not add a line-reading fallback
   back: it would be a second flow no human uses, and it would let a script type a master password
