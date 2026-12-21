@@ -312,9 +312,10 @@ not assumed away.
   memory and services main-vault reads (F4 only) over a file protocol — never a
   pipe this server owns, so the password has no channel to travel on. Agent-openable
   unconditionally: no config gate (there are no existing users to protect from the new
-  capability). The session ends on `vault_reader_close`, after a fixed idle timeout
-  (10 min), or when the server that started it exits (orphan guard). The human can always
-  run `keepassxc-mcp reader` themselves instead.
+  capability). The session ends on `vault_reader_close`, after its idle timeout — the user's
+  `readerIdleMinutes` setting, default 10 min, refused outside 1–240 rather than clamped, because the
+  banner and `status` advertise exactly that number — or when the server that started it exits (orphan
+  guard). The human can always run `keepassxc-mcp reader` themselves instead.
   That window has one way to answer: keystrokes. `reader` and `promote` refuse a piped
   stdin (usage error, exit 2) instead of falling back to a line reader — the Enter gate, the
   master password and a copy permission belong to the human at that keyboard, and a script must
@@ -353,12 +354,25 @@ users to protect, so config stays minimal. The reader window is agent-openable
 unconditionally, the idle timeout is fixed (10 min); no config key is added for a flow that
 does not exist.
 
-Config changes in 0.5.0: **none** — same rule. `vault_copy` has no parameters beyond the entry
+Config changes in 0.5.0: **one** — `readerIdleMinutes` (see the paragraph below). Nothing else:
+`vault_copy` has no parameters beyond the entry
 path, and `vault_copy_allow` only the path plus `again` (re-ask on purpose); the clipboard TTL is
 a code constant, and there is no option that turns the write-only-clipboard rule off (INV-F is not
 configurable, by design). Neither is the permission gate: **INV-G is not a setting**, because a
 switch an agent could reach for would be a switch an agent could get. It is per-session state in
 the reader process, not config — no key, no file, nothing that outlives the window.
+
+The one exception, `readerIdleMinutes` (default 10, allowed 1–240): how long a reader **window** waits
+for the next read before it closes itself and lets the main-vault password go. It is a setting for one
+reason and not a taste: it is the lifetime of a process holding the main vault unlocked, which is the
+number the security model already points at ("the session ends on its idle timeout", SECURITY.md), and
+the window's banner and `status` already print it. A number that is shown to a human and never
+changeable is a number that human never agreed to. **What is advertised is what runs.** Out of range the
+config is **refused, not clamped** — a corrected value would put a number on the banner that the user
+never wrote, the same disagreement the setting exists to remove. This does not make INV-G configurable:
+the permission gate stays per-session state with no key. It does not touch the clipboard TTL, which
+stays a code constant: that one is about how long a *value* sits on a clipboard, and it is asserted as
+one value across every receipt (F6).
 
 Config changes for F13: **none** — same rule. `vault_pipe` takes the entry path, the command and its
 arguments, plus one tunable: how long the command may run (`timeoutSeconds`, defaulting to a code

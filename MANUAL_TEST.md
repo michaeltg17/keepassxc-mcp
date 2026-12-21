@@ -207,7 +207,20 @@ never reach the conversation, and the agent must not go looking for it there.
     leaving a timer running`, the reader must exit within a second or two, and pasting afterwards must
     give nothing. A copy left standing on your desktop — or being cleared minutes later by a process
     you can no longer see — is the bug this checks.
-9. End the task the way the tool contract demands: `vault_audit`, and confirm you would
+9. The idle close, at a timeout **you chose** — the case the built-in 10 minutes hides. Put
+   `"readerIdleMinutes": 1` in the config, open a reader window (step 5), ask for one read so you know it works,
+   then ask it for **nothing** for a minute. Then:
+   - the window's banner said `idle timeout 1 min` when it started — the number you wrote, not the default 10 — and
+     `status`, while no session was open, named that same number;
+   - after the quiet minute the window says it is closing itself and exits: your main-vault password leaves memory
+     without anyone pressing Ctrl+C;
+   - the next read answers plainly (no session is open) instead of hanging, and `status` agrees;
+   - remove the key and the window says `idle timeout 10 min` again; write a number outside 1-240 (say `0`) and the
+     config is **refused**, with the range named — not quietly corrected.
+
+   Until 0.5.0 this step could not be run at all: the timeout was fixed and no test could wait out 10 minutes, so
+   the whole path — banner, timer, close, the read afterwards — had never been seen by anything.
+10. End the task the way the tool contract demands: `vault_audit`, and confirm you would
    surface anything flagged. Then `keepassxc-mcp status`: provenance summary consistent
    with the audit (tracked = 4, exposed = 0 after the rotate).
 

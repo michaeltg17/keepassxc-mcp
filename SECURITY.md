@@ -47,7 +47,10 @@ from that.
    as the approver. The password lives only in that process's memory, is never written to
    a pipe this server owns (reader commands/results travel as files), is redacted from
    every reader result as belt-and-braces, and is zeroed when the session closes
-   (explicit close, idle timeout, or the orphan guard when its server exits).
+   (explicit close, idle timeout, or the orphan guard when its server exits). That idle timeout is the
+   user's own setting (`readerIdleMinutes`, default 10 minutes, refused outside 1–240): how long a
+   process may hold the main vault unlocked is their decision, and the window that prints the number is
+   the window that acts on it.
 10. **Main-vault reads are label-only.** `vault_search` returns entry paths; `vault_get`
     returns title/username/URL/UUID/notes/attachment names. The password field is never
     printable through this path: keepassxc-cli `show` masks it as `PROTECTED`, and no
