@@ -10,11 +10,13 @@ namespace KeePassXCMcp.Tests;
 /// the themed path — the hook that lets the e2e suite assert the CONTENT of rich
 /// surfaces (entry paths, redaction markers, section titles, hints). No pixel asserts:
 /// what matters is that the real terminal path carries the same truth as the plain one
-/// (and never leaks secret values), and that without the flag the plain bytes win.</summary>
+/// (and never leaks secret values), and that without the flag the plain bytes win — and that NO_COLOR
+/// wins over the flag, which is the one case a suite that forces rich can never notice by itself.</summary>
 public class ConsoleUiTests
 {
     private static async Task<(int Exit, string StdOut, string StdErr)> RunAsync(
-        VaultHarness harness, bool rich, string mode, string? stdin = null, VaultConfig? configOverride = null)
+        VaultHarness harness, bool rich, string mode, string? stdin = null, VaultConfig? configOverride = null,
+        string? noColor = null)
     {
         if (configOverride is not null)
             harness.WriteConfigFile(configOverride);
@@ -32,7 +34,16 @@ public class ConsoleUiTests
         };
         foreach (var a in mode.Split(' ')) psi.ArgumentList.Add(a);
         psi.Environment["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile;
-        if (rich) psi.Environment["KEEPASSXC_MCP_RICH"] = "1";
+        if (rich)
+        {
+            // NO_COLOR is cleared for the rich cases on purpose. Now that NO_COLOR beats the force flag
+            // (the standard contract), a developer who keeps NO_COLOR in their own shell would otherwise
+            // turn this whole file's subject off — a red suite explaining nothing about the product. The
+            // tests state the environment they mean, they do not inherit one.
+            psi.Environment["KEEPASSXC_MCP_RICH"] = "1";
+            psi.Environment["NO_COLOR"] = "";
+        }
+        if (noColor is not null) psi.Environment["NO_COLOR"] = noColor;
 
         using var proc = Process.Start(psi)!;
         if (stdin is not null)
@@ -102,6 +113,52 @@ public class ConsoleUiTests
         exit.Should().Be(0);
         stdout.Should().Contain("app version   : " + AppInfo.Version) // exact plain alignment
             .And.NotContain("\u001b[");
+    }
+
+    [RequiresCliFact]
+    public async Task NoColorWinsOverForcedRich_PlainBytesExactly_McpStdioStaysJsonRpc()
+    {
+        // given: content the themed path would render as cards…
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Inbox", "NoColorEntry", "no-color probe");
+
+        // when: BOTH the harness's force flag and NO_COLOR are set — the one combination nothing set
+        // before, which is exactly how "NO_COLOR always wins" stayed a docstring claim with an
+        // unreachable branch — then: the human's request wins. Not "fewer colours": plain bytes, with
+        // zero escapes and no box drawing at all, in the exact plain alignment.
+        var (exit, stdout, _) = await RunAsync(h, rich: true, "status", noColor: "1");
+        exit.Should().Be(0);
+        stdout.Should().Contain("app version   : " + AppInfo.Version)
+            .And.Contain("Inbox/NoColor")                       // the same truths, plainly
+            .And.NotContain("\u001b[").And.NotContain("┌");
+
+        // and: NO_COLOR's value does not matter, only that it is set (the no-color.org contract) — a
+        // machine consumer that sets it to something odd still gets plain bytes.
+        var (oddExit, oddOut, _) = await RunAsync(h, rich: true, "status", noColor: "0");
+        oddExit.Should().Be(0);
+        oddOut.Should().NotContain("\u001b[");
+
+        // and: the protocol channel is clean either way. The theme is a presentation for a person at a
+        // terminal; nothing it draws may ever reach the MCP stdout. The SDK client is the strict reader
+        // here — a banner written where JSON belongs breaks the call rather than passing quietly — and it
+        // connects with BOTH flags set, because that combination is where a stray decoration would hide.
+        await using (var both = await ClipboardHarness.ConnectAsync(h, new Dictionary<string, string?>
+                   { ["KEEPASSXC_MCP_RICH"] = "1", ["NO_COLOR"] = "1" }))
+        {
+            var listed = ClipboardHarness.Text(await both.CallToolAsync("vault_list_staged",
+                new Dictionary<string, object?>()));
+            listed.Should().Contain("Inbox/NoColorEntry"); // the same content as the plain CLI, no decoration
+        }
+
+        // and once more with the theme actually forced on, so "clean" is not the same as "the theme never
+        // loaded": the protocol answer must be identical under either rendering.
+        await using (var forced = await ClipboardHarness.ConnectAsync(h, new Dictionary<string, string?>
+                     { ["KEEPASSXC_MCP_RICH"] = "1" }))
+        {
+            var listed = ClipboardHarness.Text(await forced.CallToolAsync("vault_list_staged",
+                new Dictionary<string, object?>()));
+            listed.Should().Contain("Inbox/NoColorEntry");
+        }
     }
 
     [RequiresCliFact]

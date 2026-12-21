@@ -17,14 +17,24 @@ internal static class ClipboardHarness
     public static string Text(CallToolResult result) =>
         string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
 
-    public static async Task<McpClient> ConnectAsync(VaultHarness harness)
+    /// <summary>An MCP client over the real stdio transport, against this harness's config.
+    /// <paramref name="extraEnvironment"/> is for tests whose subject is the environment the server was
+    /// started with (a console rendering flag, for instance): the protocol channel is the one output that
+    /// must be identical either way, and the SDK client is a strict reader — a decorated byte written to
+    /// stdout instead of JSON fails the call, which is exactly what such a test wants to know.</summary>
+    public static async Task<McpClient> ConnectAsync(
+        VaultHarness harness, IDictionary<string, string?>? extraEnvironment = null)
     {
+        var environment = new Dictionary<string, string?> { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile };
+        if (extraEnvironment is not null)
+            foreach (var (name, value) in extraEnvironment) environment[name] = value;
+
         var transport = new StdioClientTransport(new StdioClientTransportOptions
         {
             Name = "keepassxc-mcp",
             Command = VaultHarness.ServerExePath,
             Arguments = ["mcp"],
-            EnvironmentVariables = new Dictionary<string, string?> { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
+            EnvironmentVariables = environment,
         });
         return await McpClient.CreateAsync(transport);
     }

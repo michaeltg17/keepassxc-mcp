@@ -73,15 +73,29 @@ internal static class ApproverWindowCloser
             }
             foreach (var window in windows)
             {
+                // The mode the window hosts (reader/promote) is a grandchild of the verb. Closing the
+                // console normally takes it with — but that is only true of a console that CLOSES: a hard
+                // kill of the cmd leaves the hosted process running at its prompt, orphaned, holding the
+                // test binary's files. So the children are noted first and checked afterwards.
+                var hosted = parentOf.Where(kv => kv.Value == window).Select(kv => kv.Key).ToList();
                 CloseConsoleGracefully(window);
                 try
                 {
                     using var w = Process.GetProcessById(window);
                     if (!w.WaitForExit(2000)) w.Kill(entireProcessTree: true); // fallback only
-                    else w.WaitForExit(); // the keepassxc-mcp mode it hosts ends with the console
+                    else w.WaitForExit(); // its children (promote) end with the console
                 }
                 catch (ArgumentException) { } // already gone
-                catch (InvalidOperationException) { } // already gone
+                foreach (var child in hosted)
+                {
+                    try
+                    {
+                        using var c = Process.GetProcessById(child);
+                        if (!c.HasExited) c.Kill(entireProcessTree: true);
+                    }
+                    catch (ArgumentException) { } // ended with the console, as expected
+                    catch (InvalidOperationException) { } // already gone
+                }
             }
             return;
         }

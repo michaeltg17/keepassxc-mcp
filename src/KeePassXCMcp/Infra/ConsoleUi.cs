@@ -77,17 +77,28 @@ public sealed class ConsoleUi
         return new ConsoleUi(writer, ansi);
     }
 
-    /// <summary>Rich only on a real interactive terminal; NO_COLOR and CI always win.
-    /// KEEPASSXC_MCP_RICH=1 forces rich rendering even on a pipe — the e2e hook for
-    /// asserting the CONTENT of rich surfaces; it never affects any plain-path byte.</summary>
+    /// <summary>Which rendering this process produces. The precedence, in order:
+    /// <c>NO_COLOR</c> always wins → an explicit <c>KEEPASSXC_MCP_RICH</c> → a real interactive terminal
+    /// that is not <c>CI</c>.
+    ///
+    /// <c>NO_COLOR</c> is checked first and beats the force flag: it is a person saying "no colour" in
+    /// the one spelling every tool understands, and the themed path is a presentation the harness asked
+    /// for, not a reason to overrule the human standing at that terminal.
+    ///
+    /// <c>KEEPASSXC_MCP_RICH=1</c> forces rich rendering on a pipe — the e2e hook for asserting the
+    /// CONTENT of rich surfaces — and it deliberately beats <c>CI</c>: CI=1 is set on the very runners
+    /// whose suite asserts that content, so honouring CI over the flag would switch that coverage off.
+    /// It never changes a plain-path byte.</summary>
     private static bool TerminalWantsRich(bool redirected)
     {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR")))
+            return false;
+
         var force = Environment.GetEnvironmentVariable("KEEPASSXC_MCP_RICH");
         if (!string.IsNullOrEmpty(force))
             return force is "1" or "true" or "yes";
-        return !redirected
-               && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR"))
-               && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"));
+
+        return !redirected && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"));
     }
 
     private static int TerminalWidth(bool redirected)

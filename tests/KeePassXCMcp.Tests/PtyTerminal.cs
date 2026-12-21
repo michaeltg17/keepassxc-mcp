@@ -121,7 +121,11 @@ internal static class PtyTerminal
             env["NO_COLOR"] = "1"; // a terminal with colour off: the same bytes here and on a runner
         else
         {
-            env["KEEPASSXC_MCP_RICH"] = "1"; // forced, so the themed path is exercised in CI too
+            // Forced rich, and NO_COLOR explicitly empty: a person's own NO_COLOR wins over the force
+            // flag now (no-color.org), so a suite that is HERE to look at the themed path has to say so
+            // in the child's environment rather than hope the developer's shell agrees.
+            env["KEEPASSXC_MCP_RICH"] = "1";
+            env["NO_COLOR"] = "";
             env["KEEPASSXC_MCP_WIDTH"] = "200";
         }
         return env;
