@@ -42,7 +42,7 @@ public static class VaultGenerateTool
                    "not from this conversation — this flow is value-free by design.\n" +
                    StagingOps.ToJson(receipt);
         }
-        catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
+        catch (Exception ex) when (ex is ArgumentException or KeePassXCCliException or InvalidOperationException)
         {
             return "Error: " + Redact.Apply(ex.Message, VaultContext.Config.KnownSecrets);
         }

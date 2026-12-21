@@ -8,7 +8,7 @@ public static class VaultContext
 {
     public static VaultConfig Config { get; private set; } = null!;
     public static ConfigPaths Paths { get; private set; } = null!;
-    public static KeePassCli Cli { get; private set; } = null!;
+    public static KeePassXCCli Cli { get; private set; } = null!;
     public static StagingMaintenance Staging { get; private set; } = null!;
     public static bool Initialized => Cli is not null;
 
@@ -16,7 +16,7 @@ public static class VaultContext
     {
         Config = cfg;
         Paths = paths;
-        Cli = new KeePassCli(cfg.KeepassxcCliPath);
+        Cli = new KeePassXCCli(cfg.KeepassxcCliPath);
         Staging = new StagingMaintenance(Cli, cfg);
     }
 }

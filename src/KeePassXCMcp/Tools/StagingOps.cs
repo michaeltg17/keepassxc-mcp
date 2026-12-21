@@ -40,7 +40,7 @@ public static class StagingOps
     /// then VERIFY by reading the entry back with show --show-attachments and re-hashing
     /// each attachment as it is actually stored in the staging database.</summary>
     public static async Task<StageReceipt> StageEntryAsync(
-        VaultConfig cfg, KeePassCli cli, StagingMaintenance staging,
+        VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging,
         string? group, string title, string? notes, IReadOnlyList<string>? files,
         CancellationToken ct = default)
     {
@@ -66,7 +66,7 @@ public static class StagingOps
                 preexisted = false;
                 var retry = await cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
                 if (!retry.Success)
-                    throw new KeePassCliException("add failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
+                    throw new KeePassXCCliException("add failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
                 superseded = true;
             }
             else
@@ -74,12 +74,12 @@ public static class StagingOps
                 preexisted = true;
                 var edit = await cli.EditNotesAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
                 if (!edit.Success)
-                    throw new KeePassCliException("edit failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
+                    throw new KeePassXCCliException("edit failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
             }
         }
         else
         {
-            throw new KeePassCliException("add failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
+            throw new KeePassXCCliException("add failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
         }
 
         var receipts = new List<AttachmentReceipt>();
@@ -101,7 +101,7 @@ public static class StagingOps
         superseded |= await VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
         var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct)).StdOut);
         if (show.Title != safeTitle || receipts.Any(r => show.Attachments.All(a => a.Name != r.Name)))
-            throw new KeePassCliException($"Staging verification failed for {entryPath}.");
+            throw new KeePassXCCliException($"Staging verification failed for {entryPath}.");
 
         return new StageReceipt(entryPath, preexisted, receipts, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
@@ -119,17 +119,17 @@ public static class StagingOps
     ///     too: it was explicitly removed, and re-staging this name is the clear intent.
     /// Returns whether any recycled copy was superseded.</summary>
     public static async Task<bool> VerifyLiveAndSupersedeRecycledAsync(
-        VaultConfig cfg, KeePassCli cli, StagingMaintenance staging, string entryPath, CancellationToken ct = default)
+        VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, string entryPath, CancellationToken ct = default)
     {
         var raw = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct);
         if (!raw.Contains(entryPath))
-            throw new KeePassCliException($"Staging verification failed: '{entryPath}' is not visible in the live staging listing after writing.");
+            throw new KeePassXCCliException($"Staging verification failed: '{entryPath}' is not visible in the live staging listing after writing.");
 
         var binPath = RecycledPathFor(entryPath);
         if (!raw.Contains(binPath)) return false;
         var purge = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, binPath, ct);
         if (!purge.Success)
-            throw new KeePassCliException($"Could not supersede the removed copy at '{binPath}': " + Redact.Apply(purge.FailureSummary, cfg.KnownSecrets));
+            throw new KeePassXCCliException($"Could not supersede the removed copy at '{binPath}': " + Redact.Apply(purge.FailureSummary, cfg.KnownSecrets));
         return true;
     }
 
@@ -146,7 +146,7 @@ public static class StagingOps
     /// with bin contents — verified — so this is the guard for the variant that does).
     /// Returns true when the caller should retry the create.</summary>
     public static async Task<bool> PurgeParkedCollisionAsync(
-        VaultConfig cfg, KeePassCli cli, StagingMaintenance staging, string entryPath, CancellationToken ct = default)
+        VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, string entryPath, CancellationToken ct = default)
     {
         if ((await staging.ListEntryPathsAsync(ct)).Contains(entryPath)) return false;
         var raw = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct);
@@ -161,7 +161,7 @@ public static class StagingOps
 
     /// <summary>Export an attachment from a database to a temp file and hash what is actually stored.</summary>
     public static async Task<(string Sha256, long Size)> HashStoredAttachmentAsync(
-        VaultConfig cfg, KeePassCli cli, string dbPath, string password, string? keyfile,
+        VaultConfig cfg, KeePassXCCli cli, string dbPath, string password, string? keyfile,
         string entryPath, string attachmentName, CancellationToken ct = default)
     {
         var tmp = Path.Combine(Path.GetTempPath(), $"kpxc-mcp-verify-{Guid.NewGuid():N}");
@@ -178,7 +178,7 @@ public static class StagingOps
 
     /// <summary>Full snapshot of staging: entries, notes, and per-attachment name/size/sha256
     /// as actually stored in the staging kdbx.</summary>
-    public static async Task<StagingSnapshot> SnapshotStagingAsync(VaultConfig cfg, KeePassCli cli, StagingMaintenance staging, CancellationToken ct = default)
+    public static async Task<StagingSnapshot> SnapshotStagingAsync(VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, CancellationToken ct = default)
     {
         await staging.EnsureStagingAsync(ct);
         var paths = await staging.ListEntryPathsAsync(ct);
@@ -206,7 +206,7 @@ public static class StagingOps
     /// gone from the active listing. Sidecars on success only: the manifest record is
     /// dropped and the provenance record removed — so neither can go stale.</summary>
     public static async Task<StagedRemovalReceipt> RemoveStagedAsync(
-        VaultConfig cfg, ConfigPaths paths, KeePassCli cli, StagingMaintenance staging,
+        VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli, StagingMaintenance staging,
         string entryPath, string confirm, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(entryPath))
@@ -223,13 +223,13 @@ public static class StagingOps
 
         var rm = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct);
         if (!rm.Success)
-            throw new KeePassCliException("rm failed: " + Redact.Apply(rm.FailureSummary, cfg.KnownSecrets));
+            throw new KeePassXCCliException("rm failed: " + Redact.Apply(rm.FailureSummary, cfg.KnownSecrets));
 
         // Post-removal verification: gone from the ACTIVE listing (recycled entries are
         // invisible to ls by design — StagingMaintenance.ListEntryPathsAsync filters them).
         var after = await staging.ListEntryPathsAsync(ct);
         if (after.Contains(entryPath))
-            throw new KeePassCliException($"Removal verification failed: '{entryPath}' is still in the staged listing.");
+            throw new KeePassXCCliException($"Removal verification failed: '{entryPath}' is still in the staged listing.");
 
         DropManifestRecord(paths, entryPath);
         var provenance = ProvenanceStore.Load(paths);

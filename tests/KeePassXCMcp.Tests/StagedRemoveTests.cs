@@ -278,7 +278,7 @@ public class StagedRemoveTests
         Func<Task> showParked = async () => await harness.Cli.ShowAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Pinned");
 
         //Then: it does not resolve the parked copy — show exits 1 (verified against the real CLI)
-        await Assert.ThrowsAsync<KeePassCliException>(showParked);
+        await Assert.ThrowsAsync<KeePassXCCliException>(showParked);
 
         //When `rm` runs on the BIN path
         var purge = await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Recycle Bin/Pinned");

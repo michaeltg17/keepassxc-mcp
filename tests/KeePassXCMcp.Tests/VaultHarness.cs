@@ -19,7 +19,7 @@ public sealed class VaultHarness : IDisposable
     public string KeyfilePath { get; }
     public ConfigPaths Paths { get; }
     public VaultConfig Config { get; }
-    public KeePassCli Cli { get; }
+    public KeePassXCCli Cli { get; }
     public StagingMaintenance Staging { get; }
     public string AttachmentsSourceDir { get; }
 
@@ -44,7 +44,7 @@ public sealed class VaultHarness : IDisposable
         AttachmentsSourceDir = Path.Combine(dir, "files");
         Directory.CreateDirectory(AttachmentsSourceDir);
         Paths = new ConfigPaths(dir, Path.Combine(dir, "config.json"));
-        Cli = new KeePassCli(CliProbe.Path);
+        Cli = new KeePassXCCli(CliProbe.Path);
         Staging = new StagingMaintenance(Cli, ConfigPlaceholder);
         Config = ConfigPlaceholder;
         if (MainHasKeyfile) File.WriteAllText(KeyfilePath, GenerateXmlKeyfileContents());

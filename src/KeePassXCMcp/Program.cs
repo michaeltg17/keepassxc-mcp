@@ -122,7 +122,7 @@ static async Task<int> RunPromoteAsync()
         Environment.Exit((int)Promoter.Exit.Cancelled);
     };
 
-    return (int)await Promoter.RunAsync(cfg, paths, new KeePassCli(cfg.KeepassxcCliPath));
+    return (int)await Promoter.RunAsync(cfg, paths, new KeePassXCCli(cfg.KeepassxcCliPath));
 }
 
 static int RunPromoteWindow()
@@ -179,7 +179,7 @@ static async Task<int> RunReaderAsync(string[] args)
     // The idle timeout comes from config: the window that advertises "idle timeout N min" is then the
     // window that closes after N minutes. The reader-window paths (vault_reader_open, reader-window)
     // need nothing extra — that window is a new process which reads the same config.
-    return await ReaderRunner.RunAsync(cfg, paths, new KeePassCli(cfg.KeepassxcCliPath), serverPid, cfg.ReaderIdleTimeoutMinutes);
+    return await ReaderRunner.RunAsync(cfg, paths, new KeePassXCCli(cfg.KeepassxcCliPath), serverPid, cfg.ReaderIdleTimeoutMinutes);
 }
 
 static int RunReaderWindow()
@@ -226,7 +226,7 @@ static async Task<int> RunGenerateAsync(string[] args)
 
     try
     {
-        var cli = new KeePassCli(cfg.KeepassxcCliPath);
+        var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
         var receipt = await SecretOps.GenerateAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg), label, new GenProfile(length));
         var ui = ConsoleUi.ForStdout();
         ui.Line("Generated (inside keepassxc-cli) and staged — value never printed anywhere. Provenance: generated.", Tone.Success);
@@ -235,7 +235,7 @@ static async Task<int> RunGenerateAsync(string[] args)
         ui.Line("Promote to move it into the vault.", Tone.Faint);
         return 0;
     }
-    catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
+    catch (Exception ex) when (ex is ArgumentException or KeePassXCCliException or InvalidOperationException)
     {
         ConsoleUi.ForStderr().Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
         return 1;
@@ -300,7 +300,7 @@ static async Task<int> RunStageVerbAsync(string[] args)
 
     try
     {
-        var cli = new KeePassCli(cfg.KeepassxcCliPath);
+        var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
         var receipt = await SecretOps.StageValueAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg),
             label, value, origin, Flag(args, "--notes"));
         var ui = ConsoleUi.ForStdout();
@@ -312,7 +312,7 @@ static async Task<int> RunStageVerbAsync(string[] args)
         ui.Line("Promote to move it into the vault.", Tone.Faint);
         return 0;
     }
-    catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
+    catch (Exception ex) when (ex is ArgumentException or KeePassXCCliException or InvalidOperationException)
     {
         ConsoleUi.ForStderr().Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
         return 1;
@@ -382,7 +382,7 @@ static int RunStatus()
     // Same content in the same order always; on a real terminal it arrives as themed
     // cards over the same rows.
     var ui = ConsoleUi.ForStdout();
-    var cli = new KeePassCli(cfg.KeepassxcCliPath);
+    var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
     var staging = new StagingMaintenance(cli, cfg);
 
     using (ui.Section("Setup"))

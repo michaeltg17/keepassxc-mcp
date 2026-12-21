@@ -4,9 +4,9 @@ using KeePassXCMcp.Tools;
 
 namespace KeePassXCMcp.Tests;
 
-/// <summary>KeePassCli wrapper integration tests against throwaway kdbx databases —
+/// <summary>KeePassXCCli wrapper integration tests against throwaway kdbx databases —
 /// the spike's guarantees (stdin passwords, keyfile combo, attachment round-trip) as tests.</summary>
-public class KeePassCliTests
+public class KeePassXCCliTests
 {
     [RequiresCliFact]
     public async Task DbCreate_Then_ListAndAddEntry_ShowRoundTrip()

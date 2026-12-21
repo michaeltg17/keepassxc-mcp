@@ -28,7 +28,7 @@ public static class ClipboardProbe
         {
             Directory.CreateDirectory(dir);
             var db = Path.Combine(dir, "probe.kdbx");
-            var cli = new KeePassCli(CliProbe.Path);
+            var cli = new KeePassXCCli(CliProbe.Path);
             cli.DbCreateAsync(db, pw).GetAwaiter().GetResult();
             cli.EnsureGroupAsync(db, pw, null, "Probe").GetAwaiter().GetResult();
             var add = cli.AddWithValueAsync(db, pw, null, "Probe/item", new Secret(value), "probe", null, null)

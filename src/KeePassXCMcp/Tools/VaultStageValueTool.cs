@@ -48,7 +48,7 @@ public static class VaultStageValueTool
             if (receipt.ReplacedRecycledCopy) note += StagingOps.SupersededNote + "\n";
             return note + StagingOps.ToJson(receipt);
         }
-        catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
+        catch (Exception ex) when (ex is ArgumentException or KeePassXCCliException or InvalidOperationException)
         {
             return "Error: " + Redact.Apply(ex.Message, VaultContext.Config.KnownSecrets);
         }

@@ -22,7 +22,7 @@ public static class VaultListStagedTool
                    "Call vault_promote to record a promotion request for the human approver.\n" +
                    StagingOps.ToJson(snapshot);
         }
-        catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
+        catch (Exception ex) when (ex is ArgumentException or KeePassXCCliException or InvalidOperationException)
         {
             return "Error: " + Redact.Apply(ex.Message, VaultContext.Config.KnownSecrets);
         }

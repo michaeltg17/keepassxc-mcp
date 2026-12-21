@@ -31,7 +31,7 @@ public static class VaultStagedRemoveTool
                    "(open the staging database → Recycle Bin → restore). Main vault untouched.\n" +
                    StagingOps.ToJson(receipt);
         }
-        catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
+        catch (Exception ex) when (ex is ArgumentException or KeePassXCCliException or InvalidOperationException)
         {
             return "Error: " + Redact.Apply(ex.Message, VaultContext.Config.KnownSecrets);
         }

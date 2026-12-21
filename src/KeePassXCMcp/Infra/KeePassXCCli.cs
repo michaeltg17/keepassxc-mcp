@@ -14,7 +14,7 @@ public sealed record CliResult(int ExitCode, string StdOut, string StdErr)
     private static string Shorten(string s) => s.Length <= 400 ? s : s[..400] + "…";
 }
 
-public sealed class KeePassCliException(string message) : Exception(message);
+public sealed class KeePassXCCliException(string message) : Exception(message);
 
 /// <summary>A keepassxc-cli child the caller deliberately does NOT wait for.
 ///
@@ -127,7 +127,7 @@ public sealed record GenProfile(int Length = 32)
 /// never shell strings — and unlock passwords are fed ONLY through stdin, never argv.
 /// This repo implements no kdbx crypto; every vault operation is keepassxc-cli's.
 /// </summary>
-public sealed class KeePassCli(string exePath)
+public sealed class KeePassXCCli(string exePath)
 {
     public string ExePath { get; } = exePath;
 
@@ -139,7 +139,7 @@ public sealed class KeePassCli(string exePath)
         var psi = BuildStartInfo(args, stdinLines is not null);
         using var proc = new Process { StartInfo = psi };
         if (!proc.Start())
-            throw new KeePassCliException($"Could not start '{ExePath}'. Is KeePassXC installed? (config key: keepassxcCliPath)");
+            throw new KeePassXCCliException($"Could not start '{ExePath}'. Is KeePassXC installed? (config key: keepassxcCliPath)");
 
         var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
         var stderrTask = proc.StandardError.ReadToEndAsync(ct);
@@ -164,7 +164,7 @@ public sealed class KeePassCli(string exePath)
     {
         var result = await RunAsync(args, stdinLines, ct);
         if (!result.Success)
-            throw new KeePassCliException(result.FailureSummary);
+            throw new KeePassXCCliException(result.FailureSummary);
         return result;
     }
 
@@ -200,7 +200,7 @@ public sealed class KeePassCli(string exePath)
                 WithKeyfile(["mkdir", "-q"], keyfilePath).Concat([dbPath, path]).ToList(),
                 [password], ct);
             if (!result.Success && !result.StdErr.Contains("already exists", StringComparison.OrdinalIgnoreCase))
-                throw new KeePassCliException($"mkdir {path}: {result.FailureSummary}");
+                throw new KeePassXCCliException($"mkdir {path}: {result.FailureSummary}");
         }
     }
 
@@ -360,7 +360,7 @@ public sealed class KeePassCli(string exePath)
         var psi = BuildStartInfo(args, feedsStdin: true);
         var proc = new Process { StartInfo = psi };
         if (!proc.Start())
-            throw new KeePassCliException($"Could not start '{ExePath}'. Is KeePassXC installed? (config key: keepassxcCliPath)");
+            throw new KeePassXCCliException($"Could not start '{ExePath}'. Is KeePassXC installed? (config key: keepassxcCliPath)");
 
         var stdoutTask = proc.StandardOutput.ReadToEndAsync();
         var stderrTask = proc.StandardError.ReadToEndAsync();

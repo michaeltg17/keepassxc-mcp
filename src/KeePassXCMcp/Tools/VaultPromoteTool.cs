@@ -40,7 +40,7 @@ public static class VaultPromoteTool
                 "after you ask them and they agree, vault_open_approver pops that window for them.\n" +
                 StagingOps.ToJson(request);
         }
-        catch (Exception ex) when (ex is ArgumentException or KeePassCliException or InvalidOperationException)
+        catch (Exception ex) when (ex is ArgumentException or KeePassXCCliException or InvalidOperationException)
         {
             return "Error: " + Redact.Apply(ex.Message, VaultContext.Config.KnownSecrets);
         }

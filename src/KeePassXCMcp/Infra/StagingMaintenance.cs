@@ -3,7 +3,7 @@ namespace KeePassXCMcp.Infra;
 /// <summary>Staging-database lifecycle: creation, listing, post-merge flush.
 /// Flush = delete + re-create with the config password (kdbx can't have no credentials),
 /// which guarantees no stale entries and no merge history bloat.</summary>
-public sealed class StagingMaintenance(KeePassCli cli, VaultConfig cfg)
+public sealed class StagingMaintenance(KeePassXCCli cli, VaultConfig cfg)
 {
     public async Task EnsureStagingAsync(CancellationToken ct = default)
     {

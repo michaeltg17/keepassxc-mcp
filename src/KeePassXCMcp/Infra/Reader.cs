@@ -220,7 +220,7 @@ public static class ReaderRunner
     private const int MaxPasswordAttempts = 3;
     private const int PollMs = 200;
 
-    public static async Task<int> RunAsync(VaultConfig cfg, ConfigPaths paths, KeePassCli cli,
+    public static async Task<int> RunAsync(VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli,
         int serverPid = 0, int idleMinutes = ReaderProtocol.DefaultIdleMinutes, CancellationToken ct = default)
     {
         // A reader window is a terminal-only experience; on a pipe this is today's exact text.
@@ -422,7 +422,7 @@ public static class ReaderRunner
         }
     }
 
-    private static async Task<ReaderResult> ServiceAsync(VaultConfig cfg, KeePassCli cli, string password, ReaderCommand cmd,
+    private static async Task<ReaderResult> ServiceAsync(VaultConfig cfg, KeePassXCCli cli, string password, ReaderCommand cmd,
         ClipboardCopies copies, CopyConsent consent, PipeConsent pipes, ConsoleUi ui, CancellationToken ct)
     {
         try
@@ -713,7 +713,7 @@ public static class ReaderRunner
                     return new ReaderResult { Id = cmd.Id, Ok = false, Error = $"unknown op '{cmd.Op}'" };
             }
         }
-        catch (KeePassCliException ex)
+        catch (KeePassXCCliException ex)
         {
             return new ReaderResult { Id = cmd.Id, Ok = false, Error = Redact.Apply(ex.Message, [password, .. cfg.KnownSecrets]) };
         }
@@ -727,7 +727,7 @@ public static class ReaderRunner
     /// `show`: `clip` resolves paths the way search prints them, so a stricter check here would
     /// reject entries that copy fine. Returns null when the path is real, otherwise the honest
     /// answer to send back in its place.</summary>
-    private static async Task<ReaderResult?> UnknownEntryAsync(ReaderCommand cmd, VaultConfig cfg, KeePassCli cli,
+    private static async Task<ReaderResult?> UnknownEntryAsync(ReaderCommand cmd, VaultConfig cfg, KeePassXCCli cli,
         string password, string path, CancellationToken ct)
     {
         var leaf = path.Contains('/') ? path[(path.LastIndexOf('/') + 1)..] : path;
@@ -802,7 +802,7 @@ public static class ReaderRunner
         /// written before this runs, so the agent is not kept waiting; only the reader process lingers
         /// long enough to finish what it started, instead of holding the vault password for the whole
         /// remaining TTL.</summary>
-        public async Task FinishAtSessionEndAsync(KeePassCli cli, VaultConfig cfg, string password, ConsoleUi ui)
+        public async Task FinishAtSessionEndAsync(KeePassXCCli cli, VaultConfig cfg, string password, ConsoleUi ui)
         {
             if (_live.Count == 0) return;
             var path = _live[^1].Path; // the newest copy is the one that owns the desktop's value

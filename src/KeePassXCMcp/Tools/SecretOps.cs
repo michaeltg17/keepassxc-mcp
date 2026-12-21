@@ -37,7 +37,7 @@ public static class SecretOps
     /// <summary>F1: generate a new password inside keepassxc-cli and stage it. The value
     /// never enters this conversation; the caller only ever gets the receipt.</summary>
     public static async Task<SecretReceipt> GenerateAsync(
-        VaultConfig cfg, ConfigPaths paths, KeePassCli cli, StagingMaintenance staging,
+        VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli, StagingMaintenance staging,
         string label, GenProfile profile, string? notes = null,
         CancellationToken ct = default)
     {
@@ -58,13 +58,13 @@ public static class SecretOps
                     superseded = true;
                     var retry = await cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, ct);
                     if (!retry.Success)
-                        throw new KeePassCliException("add -g failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
+                        throw new KeePassXCCliException("add -g failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
                 }
                 else
                     throw new InvalidOperationException($"An entry already exists at '{entryPath}'. Use vault_rotate to replace its password.");
             }
             else
-                throw new KeePassCliException("add -g failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
+                throw new KeePassXCCliException("add -g failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
         }
 
         superseded |= await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
@@ -104,7 +104,7 @@ public static class SecretOps
     /// piped via CLI stdin, imported-from-file via a path argument, or seen-by-model via
     /// the literal tool parameter).</summary>
     public static async Task<SecretReceipt> StageValueAsync(
-        VaultConfig cfg, ConfigPaths paths, KeePassCli cli, StagingMaintenance staging,
+        VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli, StagingMaintenance staging,
         string label, Secret value, string origin,
         string? notes = null, string? username = null, string? url = null,
         CancellationToken ct = default)
@@ -124,11 +124,11 @@ public static class SecretOps
             preexisted = true;
             var edit = await cli.EditWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, ct);
             if (!edit.Success)
-                throw new KeePassCliException("edit -p failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
+                throw new KeePassXCCliException("edit -p failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
         }
         else
         {
-            throw new KeePassCliException("add -p failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
+            throw new KeePassXCCliException("add -p failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
         }
 
         // Verify-after-write (live listing) + supersede any copy an earlier
@@ -145,7 +145,7 @@ public static class SecretOps
     /// Main-vault rotation runs through the promote flow: rotate the staged entry, or
     /// generate a replacement and promote it. Returns the new fingerprint.</summary>
     public static async Task<SecretReceipt> RotateAsync(
-        VaultConfig cfg, ConfigPaths paths, KeePassCli cli, StagingMaintenance staging,
+        VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli, StagingMaintenance staging,
         string label, GenProfile profile,
         CancellationToken ct = default)
     {
@@ -159,7 +159,7 @@ public static class SecretOps
 
         var edit = await cli.EditGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, ct);
         if (!edit.Success)
-            throw new KeePassCliException("edit -g failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
+            throw new KeePassXCCliException("edit -g failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
 
         var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
 
@@ -168,7 +168,7 @@ public static class SecretOps
         return new SecretReceipt(entryPath, uuid, Origin.Generated, profile.Length, fingerprint, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
-    private static async Task PrepareStagingAsync(VaultConfig cfg, KeePassCli cli, StagingMaintenance staging, string? group, CancellationToken ct)
+    private static async Task PrepareStagingAsync(VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, string? group, CancellationToken ct)
     {
         await staging.EnsureStagingAsync(ct);
         if (!string.IsNullOrEmpty(group))
@@ -177,7 +177,7 @@ public static class SecretOps
 
     /// <summary>UUID + fingerprint by reading the entry back from STAGING (its password is
     /// a config secret by design — staging is not a confidentiality boundary, see SECURITY.md).</summary>
-    private static async Task<(string Uuid, string Fingerprint)> FingerprintAsync(VaultConfig cfg, KeePassCli cli, string entryPath, CancellationToken ct)
+    private static async Task<(string Uuid, string Fingerprint)> FingerprintAsync(VaultConfig cfg, KeePassXCCli cli, string entryPath, CancellationToken ct)
     {
         var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, showAttachments: false, ct: ct)).StdOut);
         var secret = new Secret(await cli.ReadAttributeAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, "Password", ct));

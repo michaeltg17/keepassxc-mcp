@@ -23,7 +23,7 @@ public static class CliProbe
         {
             try
             {
-                var result = new KeePassCli(candidate).RunAsync(["--version"]).GetAwaiter().GetResult();
+                var result = new KeePassXCCli(candidate).RunAsync(["--version"]).GetAwaiter().GetResult();
                 if (result.Success) return candidate;
             }
             catch (Exception)

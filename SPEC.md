@@ -144,7 +144,7 @@ human-promote gate for all vault writes.
   "the agent can always read the clipboard" is withdrawn, and so is "the session authorises every
   copy" — see the last bullet below).
   Design facts established against the real CLI (see "Verified CLI capabilities" below), and
-  encoded in `KeePassCli.StartClipboardCopy` / `ReaderRunner`:
+  encoded in `KeePassXCCli.StartClipboardCopy` / `ReaderRunner`:
   - `clip <db> <entry> <ttl>` **blocks for the whole TTL** and has already cleared the clipboard
     when it exits — so the reader starts it detached. Confirmation is by liveness: the CLI fails
     within ~100 ms when the path is missing or no clipboard provider exists; being alive past the
@@ -401,7 +401,7 @@ side would be a weaker version of the thing the gate is for.
     `-a Password` without `-s` prints an empty value. On the 2.7.6 CI image it is exercised by the
     existing fingerprint paths in `SecretOps`, so a version where it did not work was already failing
     there). F13 depends on this being the only such channel, and
-    `KeePassCli.ReadAttributeAsync` is the only place that asks for it.
+    `KeePassXCCli.ReadAttributeAsync` is the only place that asks for it.
 - `edit` supports only title/username/url/notes/password — **no kdbx custom attributes**,
   hence provenance lives in the sidecar (INV-D).
 - `rm` = recycle-bin move, and merge propagates recycle moves dependably enough to never

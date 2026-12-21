@@ -26,7 +26,7 @@ public static class Promoter
         Cancelled = 130,
     }
 
-    public static async Task<Exit> RunAsync(VaultConfig cfg, ConfigPaths paths, KeePassCli cli, CancellationToken ct = default)
+    public static async Task<Exit> RunAsync(VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli, CancellationToken ct = default)
     {
         // stderr carries the review (stdout stays reserved for the dry-run diff itself);
         // on a real terminal both arrive themed — and a terminal has one screen, so the human reads
@@ -247,12 +247,12 @@ public static class Promoter
     /// <summary>Clears the Recycle Bin group of a staging database file — `rmdir` removes
     /// the group WITH its entries (verified against the real CLI). An absent bin is a
     /// no-op (that is the normal clean-staging case).</summary>
-    private static async Task<bool> ClearRecycleBinAsync(KeePassCli cli, VaultConfig cfg, string dbPath, CancellationToken ct)
+    private static async Task<bool> ClearRecycleBinAsync(KeePassXCCli cli, VaultConfig cfg, string dbPath, CancellationToken ct)
     {
         var result = await cli.RemoveGroupAsync(dbPath, cfg.StagingPassword, null, StagingMaintenance.RecycleBinGroupName, ct);
         if (result.Success) return true;
         if (result.StdErr.Contains("not found", StringComparison.OrdinalIgnoreCase)) return false;
-        throw new KeePassCliException("Could not clear the Recycle Bin in the merge source: " + Redact.Apply(result.FailureSummary, cfg.KnownSecrets));
+        throw new KeePassXCCliException("Could not clear the Recycle Bin in the merge source: " + Redact.Apply(result.FailureSummary, cfg.KnownSecrets));
     }
 
     /// <summary>Entry paths in the MAIN vault that sit under a group named like the
@@ -260,7 +260,7 @@ public static class Promoter
     /// arbitrary group (/Passwords/Recycle Bin/…), so a prefix check is not enough.
     /// A legitimate pre-existing main bin is handled by the before/after delta at the
     /// call site, not here.</summary>
-    private static async Task<HashSet<string>> BinPathsInMainAsync(VaultConfig cfg, KeePassCli cli, string password, CancellationToken ct)
+    private static async Task<HashSet<string>> BinPathsInMainAsync(VaultConfig cfg, KeePassXCCli cli, string password, CancellationToken ct)
     {
         var paths = await cli.ListEntryPathsAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, ct);
         return paths
