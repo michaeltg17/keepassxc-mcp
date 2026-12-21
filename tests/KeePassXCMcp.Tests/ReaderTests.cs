@@ -110,6 +110,150 @@ public class ReaderTests
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
 
+    /// <summary>The reader's identity banner — the same contract the approver's is tested on
+    /// (ApproverWindowTests), never tested here until now. This window is the one that asks for the
+    /// MAIN vault master password, so it must say which binary is asking: path, version, sha256 — and
+    /// it must say it before anything is read. Config deliberately points at vaults that do not exist:
+    /// the banner prints first whatever happens next, and the refusal afterwards is plain.</summary>
+    [RequiresPtyFact]
+    public async Task Reader_BannerIdentifiesItsOwnExecutable_BeforeAnythingIsRead()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "kpxc-mcp-rbanner-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var configFile = Path.Combine(dir, "config.json");
+        File.WriteAllText(configFile, """
+            { "mainVaultPath": "unused.kdbx", "stagingVaultPath": "unused-staging.kdbx",
+              "stagingPassword": "unused", "keepassxcCliPath": "keepassxc-cli" }
+            """);
+        var paths = new ConfigPaths(dir, configFile);
+        try
+        {
+            using var window = await PtyTerminal.StartAsync(configFile, "reader");
+
+            // then: no Enter, no password, no vault touched — and still the human knows exactly what
+            // they are being asked to authenticate, and that this window only reads.
+            await window.WaitUntilAsync(t => t.Contains("its sha256"), "the identity banner with its sha256", 60);
+            window.Text.Should().Contain(VaultHarness.ServerExePath)
+                .And.Contain($"(v{AppInfo.Version})")
+                .And.MatchRegex(@"its sha256\s*: [0-9a-f]{64}")
+                .And.Contain("reads only; a vault write can never happen here");
+            window.Text.Should().NotContain("attempt 1/3", "the identity comes before any password is asked for");
+
+            // when: the human does press Enter, then: the missing vault is said plainly, with a non-zero
+            // exit — and no session file is left for the agent to mistake for a live reader.
+            await window.WaitUntilShownAsync(PtyTerminal.EnterGate, "the reader's Enter gate", 60);
+            await window.PressAsync("\r");
+            window.WaitForExit(30_000).Should().BeTrue();
+            window.ExitCode.Should().Be(1);
+            window.Text.Should().Contain("Main vault not found at");
+            File.Exists(paths.ReaderSessionFile).Should().BeFalse();
+            _ = await window.LogAtExitAsync();
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    /// <summary>The reader's 3-attempt rule, in the shape a person actually hits it: wrong, then an
+    /// accidental empty Enter, then the right one. An empty password is not tried against the vault
+    /// (it would be a wasted unlock) and does not end the session — the human gets their three
+    /// genuine tries. Ending on attempt 3 is the point: nothing may treat the third try as already
+    /// spent. And because the entry is masked, no password — wrong or right — is ever on the screen.</summary>
+    [RequiresPtyFact]
+    public async Task Reader_PasswordWrongThenEmptyThenRight_OpensOnThirdAttempt_EchoesNoPassword()
+    {
+        using var h = await VaultHarness.CreateAsync();
+        const string wrong = "totally-wrong-reader-password";
+        using var window = await PtyTerminal.StartAsync(h, "reader");
+
+        await window.WaitUntilShownAsync(PtyTerminal.EnterGate, "the reader's Enter gate", 60);
+        await window.PressAsync("\r");
+
+        // attempt 1: wrong — told, not guessed at
+        await window.WaitUntilShownAsync("attempt 1/3", "the master-password prompt, attempt 1/3", 30);
+        await window.PressAsync(wrong + "\r");
+        await window.WaitUntilShownAsync("Attempt failed", "the honest answer to a wrong password", 30);
+
+        // attempt 2: an Enter with nothing typed — not tried, and not the end of the flow
+        var attemptsTriedBefore = System.Text.RegularExpressions.Regex.Matches(window.Text, "Attempt failed").Count;
+        await window.WaitUntilShownAsync("attempt 2/3", "the master-password prompt, attempt 2/3", 30);
+        await window.PressAsync("\r");
+        await window.WaitUntilShownAsync("Empty password", "the honest answer to an empty password", 30);
+        System.Text.RegularExpressions.Regex.Matches(window.Text, "Attempt failed").Count.Should()
+            .Be(attemptsTriedBefore, "an empty password was never tried against the vault, so it earns no failure line");
+
+        // attempt 3: right — the last try still counts, and the session opens
+        await window.WaitUntilShownAsync("attempt 3/3", "the master-password prompt, attempt 3/3", 30);
+        await window.PressAsync(VaultHarness.MainPassword + "\r");
+        await window.WaitUntilShownAsync(PtyTerminal.SessionOpen, "the open read session", 60);
+        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeTrue();
+
+        // and: what the window showed is what a human can screenshot — the attempts and their reasons,
+        // never a password. The typed text was masked, so neither the wrong one nor the right one is there.
+        window.Text.Should().NotContain(wrong).And.NotContain(VaultHarness.MainPassword);
+
+        // then: the session works, and reads still carry no value
+        const string secret = "third-attempt-secret-7";
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
+        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+            "Inbox/ThirdTry", new Secret(secret), "notes", "svc-user", null)).Success);
+        var get = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/ThirdTry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        Assert.True(get.Ok, get.Error);
+        get.Output.Should().Contain("ThirdTry").And.NotContain(secret);
+
+        var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Assert.True(close.Ok, close.Error);
+        window.WaitForExit(30_000).Should().BeTrue();
+        _ = await window.LogAtExitAsync();
+    }
+
+    /// <summary>Closing the window (the exit every prompt points a human at) ends the session —
+    /// including the rude version: a window killed at the OS level, which leaves a session FILE behind
+    /// because nothing was there to delete it. A file whose process is gone is not a session, and every
+    /// later answer must say so instead of waiting for a reader that will never reply.</summary>
+    [RequiresPtyFact]
+    public async Task ReaderWindowKilled_OffTheRecord_NoSessionIsTrusted_AndEveryLaterAnswerSaysSo()
+    {
+        using var h = await VaultHarness.CreateAsync();
+        const string secret = "killed-window-secret-3";
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
+        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+            "Inbox/Gone", new Secret(secret), "notes", "svc-user", null)).Success);
+
+        using var window = await PtyTerminal.StartReaderAsync(h);
+        await window.OpenReaderSessionAsync(h);
+        var pid = window.Pid;
+
+        // when: the window goes away the way a closed terminal tab does — no chance to clean up
+        System.Diagnostics.Process.GetProcessById(pid).Kill(entireProcessTree: true);
+        window.WaitForExit(15_000).Should().BeTrue("the killed window is gone");
+
+        // then: the session file may well still be on disk — and it must not be believed
+        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse(
+            "a session file whose pid no longer exists is a record, not a session");
+
+        // and: the next read answers in seconds with the honest reason, rather than hanging until the
+        // caller's deadline — this is the answer the agent forwards, and no test produced it before.
+        var after = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/Gone", TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        after.Ok.Should().BeFalse();
+        after.Error.Should().Contain("No reader session is open").And.Contain("vault_reader_open");
+
+        // and: `status` says the same thing to the human, in the same words
+        var (exit, stdout, _) = await h.RunVerbAsync("status");
+        exit.Should().Be(0);
+        stdout.Should().Contain("reader session  : none");
+
+        // and: a new window can open — the dead one's file never blocks it (one reader per config,
+        // and only a LIVE one counts)
+        using var second = await PtyTerminal.StartReaderAsync(h);
+        await second.OpenReaderSessionAsync(h);
+        ReaderProtocol.TryGetLiveSession(h.Paths, out var live).Should().BeTrue();
+        live.Pid.Should().NotBe(pid);
+        var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Assert.True(close.Ok, close.Error);
+        second.WaitForExit(30_000).Should().BeTrue();
+        _ = await window.LogAtExitAsync();
+        _ = await second.LogAtExitAsync();
+    }
+
     /// <summary>The idle close — and the setting that makes it reachable (readerIdleMinutes). This path
     /// had no coverage at all before: the timeout was a parameter nothing ever passed, so the only value
     /// that ever ran was 10, and no test could wait for it. Deliberately ONE case: it is the slowest
@@ -158,7 +302,7 @@ public class ReaderTests
         // and: `status` tells the human the same thing (the label column is padded - this is the
         // exact line, as StatusModeTests pins the others), and it names the configured number rather
         // than the built-in default, so the two places that advertise the timeout cannot disagree
-        var (exit, stdout, _) = await RunVerbAsync(h, "status");
+        var (exit, stdout, _) = await h.RunVerbAsync("status");
         exit.Should().Be(0);
         stdout.Should().Contain("reader session  : none")
             .And.Contain($"it waits {configuredIdleMinutes} min between reads")
@@ -175,33 +319,13 @@ public class ReaderTests
         foreach (var bad in new[] { 0, -5, ReaderProtocol.MaxIdleMinutes + 1 })
         {
             h.WriteConfigFile(h.Config with { ReaderIdleMinutes = bad });
-            var (exit, _, stderr) = await RunVerbAsync(h, "status");
+            var (exit, _, stderr) = await h.RunVerbAsync("status");
             exit.Should().Be(2, $"readerIdleMinutes {bad} must not be accepted");
             stderr.Should().Contain("readerIdleMinutes").And.Contain($"got {bad}");
         }
 
         // and: the ends of the range are accepted — 1 is what the idle test above runs with
         h.WriteConfigFile(h.Config with { ReaderIdleMinutes = ReaderProtocol.MinIdleMinutes });
-        (await RunVerbAsync(h, "status")).Exit.Should().Be(0);
-    }
-
-    private static async Task<(int Exit, string StdOut, string StdErr)> RunVerbAsync(VaultHarness h, params string[] argv)
-    {
-        var psi = new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var a in argv) psi.ArgumentList.Add(a);
-        psi.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
-
-        using var proc = System.Diagnostics.Process.Start(psi)!;
-        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
-        return (proc.ExitCode, stdout, stderr);
+        (await h.RunVerbAsync("status")).Exit.Should().Be(0);
     }
 }

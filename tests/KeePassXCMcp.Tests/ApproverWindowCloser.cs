@@ -51,6 +51,50 @@ internal static class ApproverWindowCloser
         // Not found: nothing to clean up; the test's verdict is unaffected.
     }
 
+    /// <summary>Closes a window opened by one of the window-launching CLI verbs (promote-window /
+    /// reader-window). Those verbs exit immediately, so the window's <c>cmd</c> is a child of a pid
+    /// that is already gone — the chain walk in <see cref="CloseOpenedWindowAsync"/> cannot find it.
+    /// Here the test knows the verb's pid, so it asks for that one child directly. Same rule as
+    /// above: hygiene for the machine, never part of a verdict.</summary>
+    internal static async Task CloseWindowOpenedByAsync(int verbPid, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        for (var attempt = 0; attempt < 10; attempt++) // the window takes a moment to appear
+        {
+            var parentOf = SnapshotParentPids();
+            var windows = parentOf.Where(kv => kv.Value == verbPid)
+                .Where(kv => ProcessName(kv.Key) == "cmd")
+                .Select(kv => kv.Key)
+                .ToList();
+            if (windows.Count == 0)
+            {
+                await Task.Delay(300, ct);
+                continue;
+            }
+            foreach (var window in windows)
+            {
+                CloseConsoleGracefully(window);
+                try
+                {
+                    using var w = Process.GetProcessById(window);
+                    if (!w.WaitForExit(2000)) w.Kill(entireProcessTree: true); // fallback only
+                    else w.WaitForExit(); // the keepassxc-mcp mode it hosts ends with the console
+                }
+                catch (ArgumentException) { } // already gone
+                catch (InvalidOperationException) { } // already gone
+            }
+            return;
+        }
+        // Not found: nothing to clean up; the test's verdict is unaffected.
+    }
+
+    private static string ProcessName(int pid)
+    {
+        try { return Process.GetProcessById(pid).ProcessName; }
+        catch (ArgumentException) { return ""; }
+        catch (InvalidOperationException) { return ""; }
+    }
+
     private static bool TracesToThisProcess(int pid, IReadOnlyDictionary<int, int> parentOf)
     {
         for (var hop = 0; hop < 8 && parentOf.TryGetValue(pid, out var parent); pid = parent)

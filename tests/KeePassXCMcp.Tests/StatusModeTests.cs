@@ -35,24 +35,11 @@ public class StatusModeTests
         await harness.StageAsync("Inbox", "StatusEntry", "body");
         await harness.RecordPromotionRequestAsync();
 
-        var psi = new ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("status");
-        psi.Environment["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile;
-
         // when: `status` runs, then: it shows the human state — version, staged content,
         // pending request — with the staging password REDACTED, never printed…
-        using var proc = Process.Start(psi)!;
-        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var (exit, stdout, _) = await harness.RunVerbAsync("status");
 
-        proc.ExitCode.Should().Be(0);
+        exit.Should().Be(0);
         stdout.Should().Contain("app version   : " + AppInfo.Version)
             .And.Contain("staged entries: 1").And.Contain("StatusEntry")
             .And.Contain("pending request : 1 entries")

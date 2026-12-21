@@ -92,6 +92,16 @@ public class PromoteCliTests
         var state = PromoterState.Load(h.Paths);
         state.LastPromotedUtc.Should().NotBeNull();
         state.LastMainMtimeUtc.Should().NotBeNull();
+
+        // and: the human's own view agrees with what the flow claims. This is the screen they are told to
+        // check after a promote ("run status"), so an empty staging, a cleared request and a dated
+        // last-promote line have to be TRUE there — a promote that only reports success inside the window
+        // and leaves the state page saying otherwise is not finished.
+        var (statusExit, statusOut, _) = await h.RunVerbAsync("status");
+        statusExit.Should().Be(0);
+        statusOut.Should().Contain("staged entries: 0")
+            .And.Contain("pending request : none")
+            .And.MatchRegex(@"last promote\s+: \d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2}) \(1 entries\)");
     }
 
     [RequiresPtyFact]

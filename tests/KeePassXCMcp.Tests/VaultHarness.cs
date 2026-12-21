@@ -95,6 +95,38 @@ public sealed class VaultHarness : IDisposable
         return request;
     }
 
+    /// <summary>Runs one CLI verb as a real child process against THIS config and hands back what a
+    /// human would see: exit code, stdout, stderr. Used by the tests that assert what a verb says
+    /// (status, the window launchers) rather than what a tool returns — the two are different
+    /// surfaces, and only one of them is a person at a keyboard.</summary>
+    public async Task<(int Exit, string StdOut, string StdErr)> RunVerbAsync(params string[] argv) =>
+        await RunVerbCapturingPidAsync(null, argv);
+
+    /// <summary>Same as <see cref="RunVerbAsync"/>, but reports the child's pid the moment it starts.
+    /// The window-launching verbs need this: the window they open is a child of THAT pid, and the verb
+    /// itself exits at once, so a test that wants to tidy up the window it caused has to know which one
+    /// was its own — and must not go closing some other keepassxc-mcp window on the machine.</summary>
+    public async Task<(int Exit, string StdOut, string StdErr)> RunVerbCapturingPidAsync(Action<int>? onStarted, params string[] argv)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = ServerExePath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var a in argv) psi.ArgumentList.Add(a);
+        psi.Environment["KEEPASSXC_MCP_CONFIG"] = Paths.ConfigFile;
+
+        using var proc = System.Diagnostics.Process.Start(psi)!;
+        onStarted?.Invoke(proc.Id);
+        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        return (proc.ExitCode, stdout, stderr);
+    }
+
     // ---- main-vault assertions (always via keepassxc-cli with the main password) ----
 
     public async Task<string> ShowMainAsync(string entryPath) =>
