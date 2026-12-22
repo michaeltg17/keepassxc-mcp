@@ -27,7 +27,7 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
     case "stage":
         return await StageCommand.RunAsync(args);
     case "audit":
-        return RunAuditVerb();
+        return AuditCommand.Run();
     case "status":
         return RunStatus();
     case "console-probe":
@@ -79,34 +79,6 @@ static async Task<int> RunMcpAsync()
 
 
 
-static int RunAuditVerb()
-{
-    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
-
-    var store = ProvenanceStore.Load(paths);
-    var ui = ConsoleUi.ForStdout();
-    using (ui.Section("Exposure audit"))
-    {
-        ui.Line($"tracked secrets: {store.Records.Count} (exposed to a model: {store.Exposed.Count})",
-            store.Exposed.Count > 0 ? Tone.Warning : Tone.Success);
-        if (ui.Rich)
-        {
-            // recent-requests style table; seen-by-model rows are the ones to act on.
-            ui.Table(
-                ["entry path", "origin", "changed", "remedy"],
-                store.Records.Select(r => new[] { r.Path, r.Origin.ToString(), r.LastChangedUtc.ToString("O"), r.Origin == Origin.SeenByModel ? "rotate or dismiss" : "" }).ToList(),
-                store.Records.Select(r => r.Origin == Origin.SeenByModel ? Tone.Accent : Tone.Muted).ToList());
-        }
-        else
-        {
-            foreach (var r in store.Records)
-                ui.Line($"  {r.Path}: {r.Origin} (changed {r.LastChangedUtc:O})" + (r.Origin == Origin.SeenByModel ? "  <-- rotate or dismiss" : ""));
-        }
-        if (store.Exposed.Count > 0)
-            ui.Line("Rotate the seen-by-model entries (vault_rotate before promote, or at the service), or delete this file to start fresh — it never contains secret values.", Tone.Faint);
-    }
-    return 0;
-}
 
 static int RunStatus()
 {
