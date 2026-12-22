@@ -93,6 +93,11 @@ public class PromoteCliTests
         state.LastPromotedUtc.Should().NotBeNull();
         state.LastMainMtimeUtc.Should().NotBeNull();
 
+        //Then: and the throwaway merge source is gone. It is a copy of staging with the Recycle Bin
+        // removed, sitting beside a person's real staging file for the whole run; nothing in the suite
+        // looked at the filesystem before, so "every path cleans up after itself" was an unread promise.
+        File.Exists(h.StagingPath + ".merge-source").Should().BeFalse("the merge source is temporary by name");
+
         //Then: the human's own view agrees with what the flow claims. This is the screen they are told to
         // check after a promote ("run status"), so an empty staging, a cleared request and a dated
         // last-promote line have to be TRUE there — a promote that only reports success inside the window
@@ -400,5 +405,200 @@ public class PromoteCliTests
         var show = ShowParser.Parse(await h.ShowMainAsync("Inbox/First"));
         show.Notes.Should().Contain("edited in the GUI after promote");   // external edit survives the merge
         (await h.MainHasEntryAsync("Inbox/Second")).Should().BeTrue();    // and the new content landed
+    }
+
+    [RequiresPtyFact]
+    public async Task MissingMainVault_StopsBeforeTheQuestion_KeepsStagingAndRequest()
+    {
+        //Given staged content and a recorded request, and then the main vault file is gone — the case a
+        // person reaches by moving or syncing the vault while the agent was working.
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Inbox", "Stranded", "body");
+        await h.RecordPromotionRequestAsync();
+        File.Delete(h.MainPath);
+
+        //When the human opens the approver and presses Enter at the review gate, and answers nothing
+        // because no question is asked
+        var (exit, window) = await RunPromoteAsync(h);
+
+        //Then: the window names the file it could not open and stops. It does not show a diff or ask
+        // whether to merge: a yes here would be a decision about a file that is not there.
+        exit.Should().Be(Promoter.Exit.Error);
+        window.Should().Contain($"Main vault not found at {h.MainPath}").And.Contain("Nothing changed");
+        window.Should().NotContain("Merge these").And.NotContain("merge --dry-run");
+
+        //Then: the work is where it was — the entry is still staged and the request is still pending, so
+        // once the file is back the review is the same one, not a rebuilt guess.
+        (await h.StagedEntryPathsAsync()).Should().Contain("Inbox/Stranded");
+        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+
+        //Then: nothing was left beside staging. The merge source is a copy of a file that was never read
+        // here, and no path through promote leaves it behind (#56: the filesystem was never inspected).
+        File.Exists(h.StagingPath + ".merge-source").Should().BeFalse();
+    }
+
+    [RequiresPtyFact]
+    public async Task MissingStagingVault_StopsBeforeTheQuestion_TheRequestIsKept()
+    {
+        //Given the same request, and then the STAGING file is gone (a sync tool moved it, or a person
+        // renamed it after the agent asked). The main vault is fine and untouched.
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Inbox", "Homeless", "body");
+        await h.RecordPromotionRequestAsync();
+        var mainBefore = new FileInfo(h.MainPath).LastWriteTimeUtc;
+        File.Delete(h.StagingPath);
+
+        //When the human opens the approver and answers nothing
+        var (exit, window) = await RunPromoteAsync(h);
+
+        //Then: the window says which file is missing, and says what happens to the request — the wording
+        // differs from the main-vault case on purpose, because here there IS a request to keep.
+        exit.Should().Be(Promoter.Exit.Error);
+        window.Should().Contain($"Staging database not found at {h.StagingPath}")
+            .And.Contain("the request is kept");
+        window.Should().NotContain("Merge these");
+
+        //Then: the request really is kept, and the main vault was not opened, written, or created.
+        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+        (await h.MainHasEntryAsync("Inbox/Homeless")).Should().BeFalse();
+        new FileInfo(h.MainPath).LastWriteTimeUtc.Should().Be(mainBefore);
+
+        //Then: no merge source was ever made — there was nothing to copy.
+        File.Exists(h.StagingPath + ".merge-source").Should().BeFalse();
+    }
+
+    [RequiresPtyFact]
+    public async Task MergeFailsAfterTheDryRun_NamesTheFailure_AndTheMainVaultReallyWasNotWritten()
+    {
+        //Given a staged entry, a recorded request, and a main vault file that cannot be written to —
+        // read-only, which is how a person hits it (the vault is open in a GUI with the file locked, or
+        // the file is read-only on disk). The dry-run only READS the main vault, so the review still
+        // happens; only the real merge fails. Nothing here is faked: keepassxc-cli decides.
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Inbox", "Blocked", "body");
+        await h.RecordPromotionRequestAsync();
+        var mainBefore = new FileInfo(h.MainPath).LastWriteTimeUtc;
+        File.SetAttributes(h.MainPath, FileAttributes.ReadOnly);
+        try
+        {
+            //When the human approves and types the password
+            var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+
+            //Then: the review came first, exactly as it does on the success path — the human saw the diff
+            // that was about to be written, then the failure.
+            exit.Should().Be(Promoter.Exit.Error);
+            window.Should().Contain("merge --dry-run").And.MatchRegex("Added:|Creating missing");
+
+            //Then: the failure is named as a merge failure, with what the CLI said, and the claim that
+            // followed it is the one this test exists to check.
+            window.Should().Contain("merge failed:").And.Contain("The main vault was not written.");
+
+            //Then: that claim is true, measured from outside the process — the file's bytes are untouched
+            // and nothing was merged into it.
+            new FileInfo(h.MainPath).LastWriteTimeUtc.Should().Be(mainBefore);
+            (await h.MainHasEntryAsync("Inbox/Blocked")).Should().BeFalse();
+
+            //Then: a failed merge is a no-op on both sides: staging still holds the entry, the request is
+            // still pending, and the throwaway copy is gone anyway.
+            (await h.StagedEntryPathsAsync()).Should().Contain("Inbox/Blocked");
+            PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+            File.Exists(h.StagingPath + ".merge-source").Should().BeFalse();
+        }
+        finally
+        {
+            File.SetAttributes(h.MainPath, FileAttributes.Normal);   // the harness must be able to clean up
+        }
+    }
+
+    [RequiresPtyFact]
+    public async Task AttachmentChangedAfterTheRequest_MismatchIsNamed_AndSaysWhichBytesItFound()
+    {
+        //Given a request that records an attachment by name, sha256 and size, and then the bytes under
+        // that name are replaced in staging between vault_promote and the approval — the same move
+        // VerificationFailure_WhenStagingChangedAfterRequest makes, done to an attachment instead of an
+        // entry. This is the failure the entry check cannot see: the entry arrives, the attachment does
+        // not match what was reviewed.
+        using var h = await VaultHarness.CreateAsync();
+        var original = h.CreateAttachmentFile("contract.pdf", 1024);
+        await h.StageAsync("Inbox/Legal", "Revised", "signed copy", original);
+        var request = await h.RecordPromotionRequestAsync();
+        var recorded = Assert.Single(request.Attachments);
+        var replacement = h.CreateAttachmentFile("contract-revised.pdf", 2048);
+
+        var import = await h.Cli.ImportAttachmentAsync(h.StagingPath, VaultHarness.StagingPassword, null,
+            "Inbox/Legal/Revised", recorded.Name, replacement);
+        Assert.True(import.Success, import.FailureSummary);
+
+        //When the human approves the merge they reviewed
+        var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+
+        //Then: verification compares the merged entry against the RECORDED bytes and reports the mismatch,
+        // naming the attachment, the entry, and the size it actually found.
+        exit.Should().Be(Promoter.Exit.Error);
+        window.Should().Contain("verification FAILED")
+            .And.Contain($"attachment hash/size mismatch: {recorded.Name} on Inbox/Legal/Revised")
+            .And.Contain($"got {new FileInfo(replacement).Length} B")
+            .And.Contain("Staging was NOT flushed");
+
+        //Then: the finding is real, not a reporting artifact — the bytes that reached the main vault are the
+        // new ones, which is exactly why the recorded hash no longer matches. `merge` has already written,
+        // so this failure cannot be rolled back; the contract is that everything else is kept.
+        var (mergedSha, mergedSize) = await StagingOps.HashStoredAttachmentAsync(
+            h.Config, h.Cli, h.MainPath, VaultHarness.MainPassword, null, "Inbox/Legal/Revised", recorded.Name);
+        mergedSize.Should().Be(new FileInfo(replacement).Length);
+        mergedSha.Should().NotBe(recorded.Sha256);
+
+        //Then: staging is not flushed and the request is kept, so the review can be re-run after the
+        // surprise is understood.
+        (await h.StagedEntryPathsAsync()).Should().Contain("Inbox/Legal/Revised");
+        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+    }
+
+    [RequiresPtyFact]
+    public async Task AttachmentRemovedAfterTheRequest_MissingAttachmentIsNamed_NotJustADifferentHash()
+    {
+        //Given the same recorded attachment, and then someone removes it from the staged entry with
+        // `keepassxc-cli attachment-rm` — the entry still exists and still merges, so the entry-level
+        // check passes and only the attachment check can notice anything at all.
+        using var h = await VaultHarness.CreateAsync();
+        var original = h.CreateAttachmentFile("contract.pdf", 1024);
+        await h.StageAsync("Inbox/Legal", "Emptied", "signed copy", original);
+        var request = await h.RecordPromotionRequestAsync();
+        var recorded = Assert.Single(request.Attachments);
+        await RemoveStagedAttachmentAsync(h, "Inbox/Legal/Emptied", recorded.Name);
+
+        //When the human approves a merge whose entry has quietly lost its attachment
+        var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+
+        //Then: the absence is named as an absence — not as a hash mismatch, and not missed.
+        exit.Should().Be(Promoter.Exit.Error);
+        window.Should().Contain("verification FAILED")
+            .And.Contain($"attachment missing after merge: {recorded.Name} on Inbox/Legal/Emptied");
+        window.Should().NotContain("hash/size mismatch")
+            .And.Contain("Staging was NOT flushed and the request is kept");
+
+        //Then: the entry did merge (it exists in main) and it has no attachment there — the human is told
+        // about the difference instead of finding out later.
+        (await h.MainHasEntryAsync("Inbox/Legal/Emptied")).Should().BeTrue();
+        ShowParser.Parse(await h.ShowMainAsync("Inbox/Legal/Emptied")).Attachments.Should().BeEmpty();
+
+        //Then: and again, staging and the request survive the failed verification.
+        (await h.StagedEntryPathsAsync()).Should().Contain("Inbox/Legal/Emptied");
+        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+    }
+
+    /// <summary>Removes an attachment from a STAGED entry — what a person types in a terminal
+    /// (<c>attachment-rm</c>), not something this program does, so <see cref="VaultHarness.Cli"/> has no
+    /// verb for it. The raw argv goes through the same CLI runner the product uses, so the child is real;
+    /// adding a production method that nothing in the product calls, only so a test could call it, would
+    /// put dead code in the shipped binary.</summary>
+    private static async Task RemoveStagedAttachmentAsync(VaultHarness h, string entryPath, string attachmentName)
+    {
+        var rm = await h.Cli.RunAsync(["attachment-rm", "-q", h.StagingPath, entryPath, attachmentName],
+            [VaultHarness.StagingPassword]);
+
+        // A setup step that failed quietly would leave the test asserting a merge that still has its
+        // attachment, and the "missing" claim would be measuring nothing.
+        rm.Success.Should().BeTrue($"attachment-rm has to really remove it: {rm.FailureSummary}");
     }
 }
