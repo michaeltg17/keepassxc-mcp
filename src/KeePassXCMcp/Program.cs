@@ -19,9 +19,9 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
     case "promote-window":
         return PromoteCommand.RunWindow();
     case "reader":
-        return await RunReaderAsync(args);
+        return await ReaderVerb.RunAsync(args);
     case "reader-window":
-        return RunReaderWindow();
+        return ReaderVerb.RunWindow();
     case "generate":
         return await RunGenerateAsync(args);
     case "stage":
@@ -76,52 +76,6 @@ static async Task<int> RunMcpAsync()
 }
 
 
-/// <summary>Human-run reader mode: types the master password once, then services main-vault
-/// reads over the file protocol (SPEC.md E1). `--server <pid>` from vault_reader_open
-/// enables the orphan guard; human-launched sessions have none (they idle out instead).</summary>
-static async Task<int> RunReaderAsync(string[] args)
-{
-    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
-
-    if (!Preflight.HumanAtATerminal("reader")) return 2;
-
-    var serverPid = 0;
-    if (Preflight.Flag(args, "--server") is { } s)
-    {
-        if (!int.TryParse(s, out serverPid))
-        {
-            ConsoleUi.ForStderr().Line("--server expects a numeric pid.", Tone.Error);
-            return 2;
-        }
-    }
-
-    Console.CancelKeyPress += (_, e) =>
-    {
-        e.Cancel = true;
-        Console.Error.WriteLine();
-        Console.Error.WriteLine("Closed (Ctrl+C). Nothing was ever read or written.");
-        Environment.Exit(0);
-    };
-
-    // The idle timeout comes from config: the window that advertises "idle timeout N min" is then the
-    // window that closes after N minutes. The reader-window paths (vault_reader_open, reader-window)
-    // need nothing extra — that window is a new process which reads the same config.
-    return await ReaderRunner.RunAsync(cfg, paths, new KeePassXCCli(cfg.KeepassxcCliPath), serverPid, cfg.ReaderIdleTimeoutMinutes);
-}
-
-static int RunReaderWindow()
-{
-    var result = ApproverLauncher.TryOpenReaderWindow(serverPid: 0); // CLI-launched: no orphan watch, idles out
-    if (result.Launched)
-    {
-        var ui = ConsoleUi.ForStdout();
-        ui.Line($"Reader window opened: {result.Detail}", Tone.Success);
-        ui.Line("Type the master password once in that window; reads are served until it closes.", Tone.Faint);
-        return 0;
-    }
-    ConsoleUi.ForStderr().Line("Could not open a reader window: " + result.Detail, Tone.Error);
-    return 1;
-}
 
 /// <summary>Human/agent CLI front door for F1 (same operation as vault_generate).</summary>
 static async Task<int> RunGenerateAsync(string[] args)
