@@ -53,35 +53,58 @@ public static class StagingOps
             await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, safeGroup, ct);
 
         var entryPath = BuildEntryPath(safeGroup, safeTitle);
+        var (preexisted, superseded) = await AddOrEditEntryAsync(cfg, cli, staging, entryPath, notes, ct);
+        var receipts = await ImportAttachmentsAsync(cfg, cli, entryPath, files, ct);
+
+        // Verify-after-write (the live listing) + supersede any recycled same-title copy,
+        // THEN the content readback. Both verifications or nothing was staged.
+        superseded |= await VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+        await VerifyStagedContentAsync(cfg, cli, entryPath, safeTitle, receipts, ct);
+
+        return new StageReceipt(entryPath, preexisted, receipts, DateTimeOffset.UtcNow.ToString("O"), superseded);
+    }
+
+    /// <summary>The add-vs-edit decision. `add` on a path that already exists fails with "Could not create
+    /// entry", and two different situations look identical in that answer: an earlier vault_staged_remove
+    /// parked a copy at this very path (that copy is superseded — the human removed it, and re-staging this
+    /// name is the clear intent), or the entry is really there and this call is a notes edit. Told apart by
+    /// purging the parked copy and retrying the create, so the receipt says which one actually happened
+    /// rather than the caller having to guess from the exit.</summary>
+    private static async Task<(bool Preexisted, bool Superseded)> AddOrEditEntryAsync(
+        VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, string entryPath, string notes, CancellationToken ct)
+    {
         var add = await cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
-        bool preexisted, superseded = false;
-        if (add.Success) preexisted = false;
-        else if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase)
-              && add.StdOut.Length == 0)
+        if (add.Success) return (false, false);
+
+        if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase)
+            && add.StdOut.Length == 0)
         {
             if (await PurgeParkedCollisionAsync(cfg, cli, staging, entryPath, ct))
             {
                 // a previous vault_staged_remove parked a copy at this very path: it is
                 // superseded — create fresh, and the receipt says so
-                preexisted = false;
                 var retry = await cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
                 if (!retry.Success)
                     throw new KeePassXCCliException("add failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
-                superseded = true;
+                return (false, true);
             }
-            else
-            {
-                preexisted = true;
-                var edit = await cli.EditNotesAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
-                if (!edit.Success)
-                    throw new KeePassXCCliException("edit failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
-            }
-        }
-        else
-        {
-            throw new KeePassXCCliException("add failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
+
+            var edit = await cli.EditNotesAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
+            if (!edit.Success)
+                throw new KeePassXCCliException("edit failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
+            return (true, false);
         }
 
+        throw new KeePassXCCliException("add failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
+    }
+
+    /// <summary>Imports each file and immediately re-hashes it AS STORED in the staging database: the sha256
+    /// and size on the receipt are what staging really holds, and `SourceMatches` says whether that equals
+    /// what was asked for — an import that silently dropped or re-encoded bytes is visible on the receipt
+    /// instead of at the next promote.</summary>
+    private static async Task<List<AttachmentReceipt>> ImportAttachmentsAsync(
+        VaultConfig cfg, KeePassXCCli cli, string entryPath, IReadOnlyList<string>? files, CancellationToken ct)
+    {
         var receipts = new List<AttachmentReceipt>();
         foreach (var source in files ?? [])
         {
@@ -96,14 +119,19 @@ public static class StagingOps
                 SourceMatches: storedSha == sourceSha && storedSize == sourceSize));
         }
 
-        // Verify-after-write (the live listing) + supersede any recycled same-title copy,
-        // THEN the content readback. Both verifications or nothing was staged.
-        superseded |= await VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+        return receipts;
+    }
+
+    /// <summary>The content read-back: the entry is fetched from staging again and checked against what this
+    /// call was asked to write — the title it should carry, and every attachment the receipts claim is there.
+    /// This runs after the live-listing check above, so a success receipt means both that the entry is visible
+    /// where staging is listed and that its own fields say the same thing.</summary>
+    private static async Task VerifyStagedContentAsync(
+        VaultConfig cfg, KeePassXCCli cli, string entryPath, string safeTitle, IReadOnlyList<AttachmentReceipt> receipts, CancellationToken ct)
+    {
         var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct)).StdOut);
         if (show.Title != safeTitle || receipts.Any(r => show.Attachments.All(a => a.Name != r.Name)))
             throw new KeePassXCCliException($"Staging verification failed for {entryPath}.");
-
-        return new StageReceipt(entryPath, preexisted, receipts, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
     /// <summary>The live listing — the single oracle for "staged" (same one F12a's
