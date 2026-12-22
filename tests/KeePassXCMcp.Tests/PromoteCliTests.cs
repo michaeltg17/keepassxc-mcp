@@ -478,9 +478,20 @@ public class PromoteCliTests
         await h.StageAsync("Inbox", "Blocked", "body");
         await h.RecordPromotionRequestAsync();
         var mainBefore = new FileInfo(h.MainPath).LastWriteTimeUtc;
-        File.SetAttributes(h.MainPath, FileAttributes.ReadOnly);
         try
         {
+            File.SetAttributes(h.MainPath, FileAttributes.ReadOnly);
+
+            // A guard, not a phase, and it asks the OS instead of trusting a platform name: if this
+            // host's user may write a read-only file, `merge` would just succeed and the test would be
+            // asserting a failure that never happened. That is not hypothetical — the Linux leg's
+            // container runs as uid 0, which ignores the permission bits (measured: `id -u` is 0 in the
+            // image ci/Dockerfile.test builds), and its first run of this case reported Exit.Ok. The
+            // Windows leg of the gate runs it, which is where the write really is refused.
+            if (WritesAllowedDespiteReadOnly(h.MainPath))
+                Assert.Skip("this host writes a file marked read-only, so `merge` cannot be made to fail " +
+                    "that way here — the refusal this case checks never happened");
+
             //When the human approves and types the password
             var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
 
@@ -585,6 +596,26 @@ public class PromoteCliTests
         //Then: and again, staging and the request survive the failed verification.
         (await h.StagedEntryPathsAsync()).Should().Contain("Inbox/Legal/Emptied");
         PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+    }
+
+    /// <summary>Does this host still let the current user WRITE a file whose read-only bit is set? This
+    /// is asked of the OS rather than answered from a platform name, because that is the honest form of
+    /// the claim: for an ordinary Windows or POSIX user the write is refused — which is what makes the
+    /// failed-merge case real — while uid 0 ignores the permission bits and lets it through (and the
+    /// Linux test container runs as root, measured: `id -u` is 0 in the image the Linux leg builds).</summary>
+    private static bool WritesAllowedDespiteReadOnly(string path)
+    {
+        try
+        {
+            using var handle = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
+            return true;
+        }
+        // .NET reports "this file is not yours to write" as UnauthorizedAccessException on both platforms,
+        // and as IOException when the directory entry itself refuses (a sharing violation on Windows).
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Removes an attachment from a STAGED entry — what a person types in a terminal
