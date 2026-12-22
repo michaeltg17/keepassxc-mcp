@@ -23,7 +23,7 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
     case "reader-window":
         return ReaderVerb.RunWindow();
     case "generate":
-        return await RunGenerateAsync(args);
+        return await GenerateCommand.RunAsync(args);
     case "stage":
         return await RunStageVerbAsync(args);
     case "audit":
@@ -77,36 +77,6 @@ static async Task<int> RunMcpAsync()
 
 
 
-/// <summary>Human/agent CLI front door for F1 (same operation as vault_generate).</summary>
-static async Task<int> RunGenerateAsync(string[] args)
-{
-    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
-
-    var label = Preflight.Flag(args, "--label");
-    if (string.IsNullOrWhiteSpace(label))
-    {
-        ConsoleUi.ForStderr().Line("usage: keepassxc-mcp generate --label <group/entry> [--length N]", Tone.Error);
-        return 2;
-    }
-    var length = 32;
-    if (Preflight.Flag(args, "--length") is { } l && !int.TryParse(l, out length))
-    {
-        ConsoleUi.ForStderr().Line("--length expects a number.", Tone.Error);
-        return 2;
-    }
-
-    return await Preflight.GuardedAsync(cfg, async () =>
-    {
-        var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
-        var receipt = await SecretOps.GenerateAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg), label, new GenProfile(length));
-        var ui = ConsoleUi.ForStdout();
-        ui.Line("Generated (inside keepassxc-cli) and staged — value never printed anywhere. Provenance: generated.", Tone.Success);
-        if (receipt.ReplacedRecycledCopy) ui.Line(StagingOps.SupersededNote, Tone.Warning);
-        ui.Line(SecretOps.ToJson(receipt)); // the machine-readable receipt stays raw JSON, theme or not
-        ui.Line("Promote to move it into the vault.", Tone.Faint);
-        return 0;
-    });
-}
 
 /// <summary>F2.1/F2.2: put a service-generated value into staging WITHOUT any agent
 /// seeing it: `gh api … | keepassxc-mcp stage --label Services/github-token` (value on
