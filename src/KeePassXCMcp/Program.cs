@@ -15,9 +15,9 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
     case "mcp":
         return await RunMcpAsync();
     case "promote":
-        return await RunPromoteAsync();
+        return await PromoteCommand.RunAsync();
     case "promote-window":
-        return RunPromoteWindow();
+        return PromoteCommand.RunWindow();
     case "reader":
         return await RunReaderAsync(args);
     case "reader-window":
@@ -75,36 +75,6 @@ static async Task<int> RunMcpAsync()
     }
 }
 
-static async Task<int> RunPromoteAsync()
-{
-    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
-
-    if (!Preflight.HumanAtATerminal("promote")) return 2;
-
-    Console.CancelKeyPress += (_, e) =>
-    {
-        e.Cancel = true;
-        Console.Error.WriteLine();
-        Console.Error.WriteLine("Aborted (Ctrl+C). Staging and vault untouched.");
-        Environment.Exit((int)Promoter.Exit.Cancelled);
-    };
-
-    return (int)await Promoter.RunAsync(cfg, paths, new KeePassXCCli(cfg.KeepassxcCliPath));
-}
-
-static int RunPromoteWindow()
-{
-    var result = ApproverLauncher.TryOpenPromoteWindow();
-    if (result.Launched)
-    {
-        var ui = ConsoleUi.ForStdout();
-        ui.Line($"Approver window opened: {result.Detail}", Tone.Success);
-        ui.Line("Review the manifest, confirm y, and type the master password in that window.", Tone.Faint);
-        return 0;
-    }
-    ConsoleUi.ForStderr().Line("Could not open an approver window: " + result.Detail, Tone.Error);
-    return 1;
-}
 
 /// <summary>Human-run reader mode: types the master password once, then services main-vault
 /// reads over the file protocol (SPEC.md E1). `--server <pid>` from vault_reader_open
