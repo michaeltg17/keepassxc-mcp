@@ -1,10 +1,5 @@
 using KeePassXCMcp.Cli;
 using KeePassXCMcp.Infra;
-using KeePassXCMcp.Tools;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using ModelContextProtocol.Server;
 
 // Single executable, two modes. `mcp` is the agent-facing stdio server; `promote` is the
 // human approver. They are separate processes on purpose: an MCP stdio server owns its
@@ -13,7 +8,7 @@ using ModelContextProtocol.Server;
 switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
 {
     case "mcp":
-        return await RunMcpAsync();
+        return await McpCommand.RunAsync();
     case "promote":
         return await PromoteCommand.RunAsync();
     case "promote-window":
@@ -45,35 +40,6 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
         return 2;
 }
 
-static async Task<int> RunMcpAsync()
-{
-    if (Preflight.LoadOrNull(plainStderr: true) is not (var cfg, var paths)) return 2; // stderr only: stdout belongs to JSON-RPC
-
-    VaultContext.Init(cfg, paths);
-
-    var builder = Host.CreateApplicationBuilder([]);
-    builder.Logging.ClearProviders();
-    builder.Logging.AddConsole(consoleLogOptions =>
-    {
-        // ALL logging to stderr: stdout must carry only JSON-RPC frames.
-        consoleLogOptions.LogToStandardErrorThreshold = LogLevel.Trace;
-    });
-    builder.Services
-        .AddMcpServer()
-        .WithStdioServerTransport()
-        .WithToolsFromAssembly();
-
-    try
-    {
-        await builder.Build().RunAsync();
-        return 0;
-    }
-    catch (Exception ex)
-    {
-        await Console.Error.WriteLineAsync("MCP server error: " + Redact.Apply(ex.Message, cfg.KnownSecrets));
-        return 1;
-    }
-}
 
 
 
