@@ -6,7 +6,7 @@ namespace KeePassXCMcp.Cli;
 /// the master password ONCE and then services main-vault reads over the file protocol (SPEC.md E1), so the
 /// MCP server can ask it for paths, metadata and one allowed clipboard copy. No write ever happens here.
 ///
-/// `--server <pid>`, passed by vault_reader_open, enables the orphan guard; a human-launched session has no
+/// `--server &lt;pid&gt;`, passed by vault_reader_open, enables the orphan guard; a human-launched session has no
 /// such parent and idles out instead. The main vault password stays inside the reader process and its CLI
 /// child — it never reaches the MCP server — and a session ends by `vault_reader_close`, by Ctrl+C in this
 /// window, or by the idle timeout. Like `promote`, this verb answers only at a real terminal (a piped stdin

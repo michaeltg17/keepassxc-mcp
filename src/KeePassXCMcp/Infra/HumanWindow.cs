@@ -14,9 +14,9 @@ namespace KeePassXCMcp.Infra;
 /// gate, vault identity — is shared, so a mode can be honest in its own words without forking the
 /// identity check that makes the words worth reading.
 ///
-/// Deliberately NOT part of <see cref="ApproverConsole">: that class is the raw stdin / masked-echo
-/// layer and knows nothing about config, file hashing or <see cref="ConsoleUi">. This class is the
-/// layer above it — it composes <see cref="ApproverConsole.WaitEnter"> rather than joining it.</summary>
+/// Deliberately NOT part of <see cref="ApproverConsole" />: that class is the raw stdin / masked-echo
+/// layer and knows nothing about config, file hashing or <see cref="ConsoleUi" />. This class is the
+/// layer above it — it composes <see cref="ApproverConsole.WaitEnter" /> rather than joining it.</summary>
 public static class HumanWindow
 {
     /// <summary>Who is speaking: the title line for this mode, then this executable's own path, version

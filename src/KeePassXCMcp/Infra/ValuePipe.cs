@@ -18,7 +18,7 @@ public sealed record PipeOutcome(bool TimedOut, int ExitCode, string StdOut, str
 /// The channel is stdin on purpose, and it is the whole design:
 /// - not argv: an argument is visible in the process list, in shell history, in any audit log or
 ///   crash dump, and in every error message that echoes the command line;
-/// - not the environment: on Linux `/proc/<pid>/environ` is readable by that uid (and root) and
+/// - not the environment: on Linux `/proc/&lt;pid&gt;/environ` is readable by that uid (and root) and
 ///   `ps e` shows it, and the block outlives the value's one use;
 /// - stdin: written once, read once by the child, gone when the pipe closes, and it never appears
 ///   in the process list at all.

@@ -4,7 +4,7 @@ using KeePassXCMcp.Tools;
 namespace KeePassXCMcp.Cli;
 
 /// <summary>`keepassxc-mcp stage` — F2.1/F2.2: get a value a service already generated into staging without
-/// any agent seeing it: `gh api … | keepassxc-mcp stage --label Services/github-token`, or `--file <path>`
+/// any agent seeing it: `gh api … | keepassxc-mcp stage --label Services/github-token`, or `--file &lt;path&gt;`
 /// to read the one-line value from a file. The value never appears in this command's output, and the
 /// channel it arrived on is what decides the provenance tag.
 ///

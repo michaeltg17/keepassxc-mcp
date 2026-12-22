@@ -53,12 +53,14 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
 
 
 
-/// <summary>A card inside a card, with a row before the inner card, one inside it, and one after it.
-/// Test hook (issue #46): no shipped surface nests today, so without this the nesting case could only
-/// be exercised from inside the assembly — and the bug it pins renders in the wrong ORDER rather than
-/// throwing, which is how it stayed invisible. Deliberately absent from the help block and deliberately
-/// config-free: like the KEEPASSXC_MCP_RICH / KEEPASSXC_MCP_WIDTH hooks it runs under, it is a probe of
-/// the renderer, not a command a person is meant to type.</summary>
+// A card inside a card, with a row before the inner card, one inside it, and one after it.
+// Test hook (issue #46): no shipped surface nests today, so without this the nesting case could only
+// be exercised from inside the assembly — and the bug it pins renders in the wrong ORDER rather than
+// throwing, which is how it stayed invisible. Deliberately absent from the help block and deliberately
+// config-free: like the KEEPASSXC_MCP_RICH / KEEPASSXC_MCP_WIDTH hooks it runs under, it is a probe of
+// the renderer, not a command a person is meant to type.
+// (Plain `//` on purpose: this is a local function, and a `///` block here is not attached to any
+// language element — the compiler says so, CS1587.)
 static int RunConsoleProbe()
 {
     var ui = ConsoleUi.ForStdout();

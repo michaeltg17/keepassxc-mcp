@@ -221,7 +221,7 @@ public sealed class ConsoleUi
     }
 
     /// <summary>A key/value row in the status shape. Plain: exactly today's
-    /// `key<padding>: value` bytes. Rich: muted key, tinted value — padding is a
+    /// `key&lt;padding&gt;: value` bytes. Rich: muted key, tinted value - padding is a
     /// plain-alignment device, not something a themed terminal needs.</summary>
     public void Kv(string key, string value, int pad, Tone valueTone = Tone.Text)
     {

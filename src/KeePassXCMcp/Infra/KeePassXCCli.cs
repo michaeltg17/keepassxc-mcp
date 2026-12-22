@@ -175,7 +175,7 @@ public sealed class KeePassXCCli(string exePath)
     public Task<CliResult> UnlockProbeAsync(string dbPath, string password, string? keyfilePath, CancellationToken ct = default)
         => RunAsync(WithKeyfile(["ls", "-q", "-f"], keyfilePath).Concat([dbPath]).ToList(), [password], ct);
 
-    /// <summary>`db-create -p <db>` (+ optional keyfile). kdbx cannot have empty password
+    /// <summary>`db-create -p &lt;db&gt;` (+ optional keyfile). kdbx cannot have empty password
     /// AND empty keyfile, so the password is format-mandatory. Prompts twice: pw, repeat.</summary>
     public Task<CliResult> DbCreateAsync(string dbPath, string password, string? keyfilePath = null, CancellationToken ct = default)
     {
