@@ -311,17 +311,59 @@ public class StagedRemoveTests
     }
 
     [RequiresCliFact]
+    public async Task RestageValueAtRoot_After_StagedRemove_CreatesFresh_LeavesNothingInTheBin()
+    {
+        //Given a value staged at the VAULT ROOT (no group) and then discarded through the tool. This is the
+        // field shape behind #90 — a discarded entry left a copy in the staging bin and the same name was
+        // staged again at the root — and the shape no staging test took before #63 asked for it, which is
+        // exactly why the root/group difference in the CLI's path resolution stayed invisible (measured pair:
+        // RecycleSemantics_BinPathPurgeFreesThePathForRecreate below).
+        using var harness = await VaultHarness.CreateAsync();
+        await using var client = await ConnectAsync(harness);
+        Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        {
+            ["label"] = "RootRestage", ["value"] = "before-root-value",
+        })).Should().Contain("Staged into sandbox");
+        Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+        {
+            ["entryPath"] = "RootRestage", ["confirm"] = "RootRestage",
+        })).Should().Contain("DELETED");
+
+        //Then: the RAW listing holds neither the entry nor a parked copy of it — the discard cleared the bin,
+        // so the root path is free. Proven at the root as well as at a grouped path, because at the root the
+        // bin child is what would have blocked the create.
+        var raw = await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
+        raw.Should().NotContain("RootRestage").And.NotContain("Recycle Bin/RootRestage");
+
+        //When the same root label is staged again
+        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        {
+            ["label"] = "RootRestage", ["value"] = "after-root-value",
+        }));
+
+        //Then: it creates a live entry at the root and claims no supersede — there was nothing to supersede.
+        // This is the case that says the parked-collision purge #63 removes is not what makes the flow a
+        // human actually takes work: the bin is already empty by the time the create is asked for.
+        restage.Should().Contain("Staged into sandbox")
+            .And.Contain("\"ReplacedRecycledCopy\": false").And.NotContain("superseded");
+        (await harness.StagedEntryPathsAsync()).Should().Contain("RootRestage");
+        (await harness.ReadStagedValueAsync("RootRestage")).Should().Be("after-root-value");
+        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+            .Should().NotContain("Recycle Bin/RootRestage");
+    }
+
+    [RequiresCliFact]
     public async Task RecycleSemantics_BinPathPurgeFreesThePathForRecreate()
     {
         //Given the raw-CLI semantics the supersede guards assume: an entry staged into the staging
         // database and then removed from it, with no flow of ours involved.
         //
-        // This is where those CLI facts live, on purpose. The purge branch in
-        // StagingOps.CreateOrUpdateAsync exists for a keepassxc-cli variant whose `add` DOES collide with
-        // Recycle Bin contents; measured against the CLI here (and pinned by
-        // BinCopyDoesNotCollideWithAnAdd_AtTheOriginalPath below), today's `add` does not collide, and
-        // since #64 no flow of ours leaves a bin copy at all. So the branch is insurance for a hypothetical
-        // variant, and if the CLI ever changes, that test fails at the CLI call — not in production code.
+        // This is where those CLI facts live, on purpose. The rule is NOT "an add never collides with
+        // Recycle-Bin contents" — that is only true for a path with a group in it. Measured, and pinned
+        // below for both shapes (#63): a single-segment path at the vault root is resolved against EVERY
+        // entry whose leaf has that title, the Recycle-Bin child included, while a "Group/Title" path is
+        // resolved only inside its own group. What makes the production guard dead is not the path shape but
+        // #64: `vault_staged_remove` clears the bin, so no flow of ours leaves a copy there.
         using var harness = await VaultHarness.CreateAsync();
         await harness.StageAsync("Inbox", "Pinned", "v1");
         (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Pinned"))
@@ -353,6 +395,45 @@ public class StagedRemoveTests
         //Then: it succeeds, and the entry is live and listed — the purge freed the path
         recreate.Success.Should().BeTrue();
         (await harness.StagedEntryPathsAsync()).Should().Contain("Inbox/Pinned");
+
+        // ── the other half of the rule, measured for #63: the same shape asked at the VAULT ROOT, where the
+        // path has ONE segment. A single-segment path is resolved against every entry whose leaf has that
+        // title — the Recycle-Bin child included — while a group-qualified path is resolved only inside its
+        // own group. That is the whole difference, and every case above is grouped.
+        (await harness.Cli.AddEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootPinned", "v1"))
+            .Success.Should().BeTrue();
+        (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootPinned"))
+            .Success.Should().BeTrue();
+        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+            .Should().Contain("Recycle Bin/RootPinned");
+
+        //Then: a single-segment create at that title IS refused, and the answer has exactly the shape the
+        // collision test in StagingOps matched on — "Could not create entry" with EMPTY stdout (an answer
+        // this code does not understand was never treated as a collision)
+        var collide = await harness.Cli.AddEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootPinned", "v2");
+        collide.Success.Should().BeFalse();
+        collide.StdErr.Should().Contain("Could not create entry");
+        collide.StdOut.Should().BeEmpty();
+
+        //Then: `show` DOES resolve the parked copy at the root (contrast with 'Inbox/Pinned' above, which
+        // exits 1) — the root name found it. And a write falls THROUGH into it: `edit` exits 0 and puts the
+        // notes in the copy in the Recycle Bin, which `show` reads back while the live listing stays empty.
+        // That is what create-collides-then-edits does at the root, and it is why the live listing, not
+        // `show`, is the oracle for "staged": show cannot tell a live entry from a parked one.
+        (await harness.Cli.ShowAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootPinned")).StdOut
+            .Should().Contain("Title: RootPinned");
+        (await harness.Cli.EditNotesAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootPinned", "edited-into-the-bin"))
+            .Success.Should().BeTrue();
+        (await harness.Cli.ShowAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootPinned")).StdOut
+            .Should().Contain("edited-into-the-bin");
+        (await harness.StagedEntryPathsAsync()).Should().NotContain("RootPinned");
+
+        //When that bin copy is purged, the root path is free again, and the next create lands live
+        (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Recycle Bin/RootPinned"))
+            .Success.Should().BeTrue();
+        (await harness.Cli.AddEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootPinned", "v3"))
+            .Success.Should().BeTrue();
+        (await harness.StagedEntryPathsAsync()).Should().Contain("RootPinned");
     }
 
     [RequiresCliFact]
@@ -373,9 +454,11 @@ public class StagedRemoveTests
         //When `add` is asked for the ORIGINAL path while that copy sits in the bin
         var add = await harness.Cli.AddEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Guarded", "v2");
 
-        //Then: it succeeds. The CLI does not collide a create with Recycle-Bin contents — the fact
-        // StagingOps.PurgeParkedCollisionAsync has no way to reach today, and the reason that branch is
-        // insurance for a hypothetical CLI variant rather than a path any flow of ours takes.
+        //Then: it succeeds. For a GROUPED path the CLI does not collide a create with Recycle-Bin contents —
+        // which is the half every flow of ours takes (all staging writes name a group), and the reason the
+        // parked-collision purge in StagingOps had no reachable input. The other half is pinned next door:
+        // at the vault root a single-segment create IS refused by the bin copy
+        // (RecycleSemantics_BinPathPurgeFreesThePathForRecreate).
         add.Success.Should().BeTrue();
 
         //Then: and the two coexist — the entry is live and listed, and the bin copy is untouched. Nothing
@@ -383,5 +466,23 @@ public class StagedRemoveTests
         (await harness.StagedEntryPathsAsync()).Should().Contain("Inbox/Guarded");
         (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
             .Should().Contain("Recycle Bin/Guarded");
+
+        //When the same leaf name is created in ANOTHER group while that copy is still parked, and the group
+        // exists — which is what every staging write does first, through EnsureGroupAsync
+        await harness.Cli.EnsureGroupAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "OtherGuarded");
+
+        //Then: it succeeds as well. A group-qualified path is resolved inside its own group, so it never
+        // reaches the Recycle-Bin child: a parked copy does not block that name anywhere but at the root.
+        (await harness.Cli.AddEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "OtherGuarded/Guarded", "v2"))
+            .Success.Should().BeTrue();
+
+        //Then: what does answer "Could not create entry" for a group-qualified path is a MISSING group —
+        // measured because the collision test in StagingOps reads exactly those words (with empty stdout) as
+        // "the path is taken". Those two answers are indistinguishable from the CLI's output, so the safety of
+        // reading them as a collision rests on the caller having created the group first — never on the words.
+        var noGroup = await harness.Cli.AddEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "NoSuchGroup/Guarded", "v3");
+        noGroup.Success.Should().BeFalse();
+        noGroup.StdErr.Should().Contain("Could not create entry");
+        noGroup.StdOut.Should().BeEmpty();
     }
 }

@@ -220,6 +220,38 @@ public class SecretFlowsTests
     }
 
     [RequiresCliFact]
+    public async Task StageVerb_RootLevelLabelWithASpace_NoGroup_StaysAtTheRoot_AndIsLive()
+    {
+        //Given a value to stage and a label with NO group in front of it. No staging case in this suite
+        // took that shape before #63 — every other one stages under "Svcs/" or "Inbox/" — and the shape is
+        // not cosmetic: keepassxc-cli resolves a single-segment path differently from "Group/Title" (the
+        // measured pair is pinned at the CLI call in
+        // StagedRemoveTests.RecycleSemantics_BinPathPurgeFreesThePathForRecreate).
+        using var h = await VaultHarness.CreateAsync();
+        const string value = "root-level-service-key-4c7d";
+
+        //When it is staged at the vault root through the `stage` verb, under a title with a space in it
+        var (exit, stdout, stderr) = await RunVerbAsync(h, value + "\n", "stage", "--label", "root token");
+
+        //Then: it succeeds and the receipt names the path with no group in front of it
+        exit.Should().Be(0);
+        stdout.Should().Contain("\"Entry\": \"root token\"");
+
+        //Then: it really is AT THE ROOT — the raw recursive listing holds that exact path, and no group was
+        // created to hold it (a group would appear as another path ending in the same title)
+        var raw = await h.Cli.ListEntryPathsAsync(h.StagingPath, VaultHarness.StagingPassword, null);
+        raw.Should().Contain("root token");
+        raw.Should().NotContain(p => p != "root token" && p.Contains("root token", StringComparison.Ordinal));
+        (await h.StagedEntryPathsAsync()).Should().Contain("root token");
+
+        //Then: the value is in the entry, and the root path is no freer with secrets than a grouped one —
+        // neither the value nor anything derived from it is echoed on the way in
+        (await h.ReadStagedValueAsync("root token")).Should().Be(value);
+        stdout.Should().NotContain(value);
+        stderr.Should().NotContain(value);
+    }
+
+    [RequiresCliFact]
     public async Task AuditVerb_ListsTrackedAndExposedCounts()
     {
         //Given two entries created by the honest flows (generated, piped) plus one
