@@ -116,29 +116,22 @@ public static class SecretOps
         await PrepareStagingAsync(cfg, cli, staging, group, ct);
         var entryPath = StagingOps.BuildEntryPath(group, title);
 
-        var add = await cli.AddWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, ct);
-        if (!add.Success)
-        {
-            // A collision means the staged copy is being updated, not a second entry created — the
-            // same rule the entry flow follows. (It used to be remembered in `preexisted` to mark the
-            // provenance record "rotated"; nothing distinguishes those any more, because the record
-            // holds no value hash to retire.)
-            if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase) && add.StdOut.Length == 0)
-            {
-                var edit = await cli.EditWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, ct);
-                if (!edit.Success)
-                    throw new KeePassXCCliException("edit -p failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
-            }
-            else
-            {
-                throw new KeePassXCCliException("add -p failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
-            }
-        }
+        // The same decision the entry and generate flows make. A collision here means the staged copy is
+        // being updated, not a second entry created. (It used to be remembered in `preexisted` to mark the
+        // provenance record "rotated"; nothing distinguishes those any more, because the record holds no
+        // value hash to retire.)
+        var superseded = await StagingOps.CreateOrUpdateAsync(
+            cfg, cli, staging, entryPath,
+            "add -p",
+            t => cli.AddWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, t),
+            "edit -p",
+            t => cli.EditWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, t),
+            ct: ct) == StageOutcome.Recreated;
 
         // Verify-after-write (live listing) + supersede any copy an earlier
         // vault_staged_remove parked at this title — same invariant as StageEntryAsync:
         // a write the listing cannot see is an error, never a success receipt.
-        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+        superseded |= await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
 
         var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, origin);
@@ -165,7 +158,7 @@ public static class SecretOps
 
         var edit = await cli.EditGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, ct);
         if (!edit.Success)
-            throw new KeePassXCCliException("edit -g failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
+            throw StagingOps.Fail(cfg, "edit -g", edit);
 
         var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
 

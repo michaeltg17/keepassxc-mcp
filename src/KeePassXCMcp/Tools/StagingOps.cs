@@ -287,7 +287,7 @@ public static class StagingOps
 
         var rm = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct);
         if (!rm.Success)
-            throw new KeePassXCCliException("rm failed: " + Redact.Apply(rm.FailureSummary, cfg.KnownSecrets));
+            throw Fail(cfg, "rm", rm);
 
         // Post-removal verification: gone from the ACTIVE listing (recycled entries are
         // invisible to ls by design — StagingMaintenance.ListEntryPathsAsync filters them).
