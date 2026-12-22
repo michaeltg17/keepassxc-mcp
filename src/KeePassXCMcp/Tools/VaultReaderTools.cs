@@ -33,7 +33,8 @@ public static class VaultReaderTools
         return
             $"Reader window opened via {result.Method}: {result.Detail}\n" +
             "The human must press Enter, verify the identity banner, and type the master password " +
-            "IN THAT WINDOW (max 3 attempts). This server cannot see the password or the prompt. " +
+            "IN THAT WINDOW — it keeps asking until the password matches, and Ctrl+C in that window " +
+            "gives up with nothing changed. This server cannot see the password or the prompt. " +
             "Then vault_search / vault_get work against the MAIN vault until the session closes " +
             $"(idle {VaultContext.Config.ReaderIdleTimeoutMinutes} min — the readerIdleMinutes setting — " +
             "or vault_reader_close). If the window did not appear, have the human " +

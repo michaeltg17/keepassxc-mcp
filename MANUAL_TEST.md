@@ -52,14 +52,15 @@ password.
 ## 2. The human path, walked once
 
 For feel, not for measurement. In the approver window: Enter → the manifest matches what was staged →
-`y` → the master-password prompt draws a star per key, never the characters → the live `merge
+`y` → the master-password prompt draws a star per key, never the characters, and asks again after a
+wrong one — it never counts the tries and it does not stop on its own → the live `merge
 --dry-run` diff reads as `+`/`-` lines you can follow → `y` → merge, `Verifying promoted entries…`,
 then `OK: 1 entries promoted …`. Ask yourself only: would a person know what to press, and would they
 trust the diff?
 
-The mechanics of that flow — attempt counting, exit codes, denial, the post-merge verification, the
-staging flush, the Recycle-Bin exclusion — are `PromoteCliTests`' job, not yours. Do not re-check them
-here.
+The mechanics of that flow — the password prompt re-asking until a password matches, exit codes,
+denial, the post-merge verification, the staging flush, the Recycle-Bin exclusion — are
+`PromoteCliTests`' job, not yours. Do not re-check them here.
 
 ## 3. The paste, on your own desktop
 
@@ -113,6 +114,9 @@ Ctrl+C stays as a probe, in **a terminal you opened yourself** — not merely a 
 
 - at a `promote` prompt: `Aborted (Ctrl+C). Staging and vault untouched.` — nothing changes, and
   staging and the pending request are still there afterwards;
+- at a `promote` **password** prompt, after typing it wrong as many times as you like: the window is
+  still asking (it never numbers the tries and it never gives up by itself), and Ctrl+C there ends the
+  run — exit 130, staging, the pending request and the vault exactly as they were;
 - in a `reader` window: the window closes. Afterwards `status` must say `reader session  : none`, and
   the next read must answer plainly that no session is open — a reader that ends in any way must leave
   nothing that could be mistaken for a live one.
@@ -160,10 +164,10 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
 
 | you might re-check | already proven by |
 |---|---|
-| stage/list/promote receipts, the manifest, the dry-run diff, merge + post-merge verification (including the merged entry's password arriving byte-for-byte, read back through a second keepassxc-cli child), the staging flush, the exit contract (3 wrong passwords, `n` at the confirm, no pending request, Ctrl+C as a no-op), external-edit warnings, entry UUIDs surviving a promote | `PromoteCliTests`, `McpE2ETests`, `MergeUuidStabilityTests` |
+| stage/list/promote receipts, the manifest, the dry-run diff, merge + post-merge verification (including the merged entry's password arriving byte-for-byte, read back through a second keepassxc-cli child), the staging flush, the exit contract (a password typed wrong as often as the human likes, closed input at the password prompt, `n` at the confirm, no pending request, Ctrl+C as a no-op), external-edit warnings, entry UUIDs surviving a promote | `PromoteCliTests`, `McpE2ETests`, `MergeUuidStabilityTests` |
 | remove → re-stage: the entry really vanishes and comes back live, nothing parked under Recycle Bin, the receipt naming the superseded copy | `StagedRemoveTests` |
 | the four ingest origins and their provenance tags, generate/rotate, exposure counts, `audit` and its dismiss, and receipts and `provenance.json` carrying no value, length or hash of one | `SecretFlowsTests`, `McpSecretToolsTests` |
-| the reader session: search returning paths only, no password line, protocol files value-free, the close summary naming every search and entry it answered, the three password attempts, the identity banner, a window killed at the OS level leaving a stale session file, that a dead window never blocks a new one, the idle timeout and an out-of-range `readerIdleMinutes` | `ReaderTests`, `ReaderProtocolFilesTests`, `WindowVerbTests`, `ConsentKeystrokeTests` |
+| the reader session: search returning paths only, no password line, protocol files value-free, the close summary naming every search and entry it answered, the password prompt asking again after every wrong answer (no cap, no counter) and closed input leaving no session, the identity banner, a window killed at the OS level leaving a stale session file, that a dead window never blocks a new one, the idle timeout and an out-of-range `readerIdleMinutes` | `ReaderTests`, `ReaderProtocolFilesTests`, `WindowVerbTests`, `ConsentKeystrokeTests` |
 | the copy and pipe permission contract at the prompt: no ask no copy, `y`/`a`/`n`, keys that are not answers, a standing yes never re-asked, a re-ask naming what it replaces, silence deciding nothing | `CopyConsentTests`, `ConsentKeystrokeTests` |
 | the clipboard mechanics: the value on the real clipboard and nowhere the agent can read, the newest copy owning the clear timer, a close ending a running copy | `ClipboardCopyTests` |
 | the pipe flow: permission for that exact command, the value masked in the child's output, a run spending a one-time permission, an unknown program answered honestly | `PipeFlowTests` |

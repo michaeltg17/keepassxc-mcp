@@ -45,7 +45,7 @@ public static class ReaderClient
             {
                 Id = id,
                 Ok = false,
-                Error = "The reader did not answer (it may have hit its idle timeout, been closed, or the password attempt failed in the window). Re-open it with vault_reader_open and retry.",
+                Error = "The reader did not answer (it may have hit its idle timeout, been closed, or no password has been typed in that window yet). Re-open it with vault_reader_open and retry.",
             };
         }
         finally

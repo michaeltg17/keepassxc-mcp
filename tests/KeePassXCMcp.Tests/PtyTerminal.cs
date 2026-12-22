@@ -174,6 +174,24 @@ internal static class PtyTerminal
 
         public Task PressCtrlCAsync() => PressAsync("\x03");
 
+        /// <summary>Ends the window's input: no more keys will ever arrive, so the next read finds the
+        /// input path closed. A person gives up with Ctrl+C; this is the other end of the same prompt,
+        /// and it is the only way a test can produce it — the app must answer it as a clean no-op
+        /// (#66), never as a guess or a crash.</summary>
+        public Task CloseInputAsync()
+        {
+            try
+            {
+                _pty.WriterStream.Flush();
+                _pty.WriterStream.Dispose();
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+            {
+                // The window is already gone: the input ended, which is the fact being asked for.
+            }
+            return Task.CompletedTask;
+        }
+
         /// <summary>Unlocks a read session the way a person at the window does: Enter at the gate, then
         /// the master password typed at the prompt, one key at a time.</summary>
         public async Task OpenReaderSessionAsync(VaultHarness h, string? password = null)

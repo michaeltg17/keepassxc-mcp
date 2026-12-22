@@ -213,11 +213,11 @@ public static class ReaderProtocol
 }
 
 /// <summary>The HUMAN side (`keepassxc-mcp reader`), run in a real terminal window.
-/// Reads the master password interactively (masked, max 3 attempts — the ls-probe doubles
-/// as the credential check), then services the file protocol until close/idle/orphan.</summary>
+/// Reads the master password interactively (masked, and asked again after every answer that the
+/// ls-probe rejects — the ls-probe doubles as the credential check; Ctrl+C gives up, #66), then
+/// services the file protocol until close/idle/orphan.</summary>
 public static class ReaderRunner
 {
-    private const int MaxPasswordAttempts = 3;
     private const int PollMs = 200;
 
     public static async Task<int> RunAsync(VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli,
@@ -265,11 +265,16 @@ public static class ReaderRunner
             return 1;
         }
 
+        // Password: the ls-probe IS the credential check, so nothing is read from the main vault until
+        // a typed password passed it. No attempt budget (#66) — the same prompt comes back after every
+        // wrong answer, and an empty one (an accidental Enter, or Esc) is reported and costs nothing.
+        // Ctrl+C is the only give-up gesture (Program.cs: exit 0, no session ever opened); a terminal
+        // that goes away mid-typing is the other end.
         var password = string.Empty;
-        for (var attempt = 1; attempt <= MaxPasswordAttempts; attempt++)
+        while (true)
         {
-            var passwordPrompt = $"Master password for the main vault (attempt {attempt}/{MaxPasswordAttempts}, input hidden): ";
-            ui.PromptBox(passwordPrompt, "unlocking READS ONLY · no vault write can happen in this session");
+            const string passwordPrompt = "Master password for the main vault (input hidden): ";
+            ui.PromptBox(passwordPrompt, "ctrl+c gives up · unlocking READS ONLY · no vault write can happen here");
             var entered = ApproverConsole.ReadPassword(ui.Rich ? "" : passwordPrompt);
             if (entered is null)
             {
@@ -288,11 +293,6 @@ public static class ReaderRunner
                 break;
             }
             ui.Line("Attempt failed: " + Redact.Apply(probe.FailureSummary, cfg.KnownSecrets), Tone.Error);
-        }
-        if (password.Length == 0)
-        {
-            ui.Line($"{MaxPasswordAttempts} password attempts failed — no session opened.", Tone.Error);
-            return 1;
         }
 
         // Declared outside the try so the finally below can reach it: no `clip` child of this

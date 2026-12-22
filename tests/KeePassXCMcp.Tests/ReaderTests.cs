@@ -128,34 +128,35 @@ public class ReaderTests
     }
 
     [RequiresPtyFact]
-    public async Task Reader_WrongPasswords_ThreeTries_ThenHonestFailure_NoSession()
+    public async Task Reader_KeepsAskingAfterEveryWrongAnswer_NoCap_NoSession()
     {
-        //Given a reader window at its own password gate. Three tries is the contract, and a wrong one is
-        // told, not guessed at; with a real terminal there is no "input closed" shortcut, so the honest
-        // failure is a human who typed it wrong three times — that is what this drives.
+        //Given a reader window at its own password gate. The window asks until a password matches, so
+        // a run with only wrong answers never ends on its own — that is the whole point of #66, and
+        // this drives it past the 3 tries the old cap allowed. How such a run DOES end (Ctrl+C, or a
+        // closed input) is the other tests' subject, not this one's.
         using var h = await VaultHarness.CreateAsync();
         using var window = await PtyTerminal.StartAsync(h, "reader");
 
-        //When the human presses Enter and then types a wrong password three times
+        //When the human presses Enter and then types a wrong password five times
         await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the reader's Enter gate", 60);
         await window.PressAsync("\r");
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt), "the master-password prompt", 30);
 
-        for (var attempt = 1; attempt <= 3; attempt++)
+        for (var tried = 1; tried <= 5; tried++)
         {
-            await window.WaitUntilAsync(t => t.Contains($"attempt {attempt}/3"), $"the master-password prompt, attempt {attempt}/3", 30);
-            await window.PressAsync($"totally-wrong-password-{attempt}\r");
+            await window.PressAsync($"totally-wrong-password-{tried}\r");
 
             //Then: each wrong try is answered honestly — the window says the attempt failed instead of
-            // silently taking it
-            await window.WaitUntilAsync(t => t.Contains("Attempt failed"), $"the honest answer to attempt {attempt}/3", 30);
+            // silently taking it, and asks again. No try is numbered: there is no budget to run out of.
+            await window.WaitUntilAsync(
+                t => System.Text.RegularExpressions.Regex.Matches(t, "Attempt failed").Count >= tried,
+                $"the honest answer to wrong try {tried}", 30);
         }
 
-        //Then: after the third the window closes itself with a failing exit and says why in words
-        window.WaitForExit(30_000).Should().BeTrue();
-        window.ExitCode.Should().Be(1);
-        window.Text.Should().Contain("3 password attempts failed");
-
-        //Then: no session file is left behind for the agent to mistake for a live reader
+        //Then: the fifth answer is not the last one. Nothing ended the run, and nothing counted it —
+        // and a window that never unlocked has no session for the agent to mistake for a live one.
+        window.HasExited.Should().BeFalse("a window that has not been given a matching password keeps asking");
+        window.Text.Should().NotMatchRegex(@"attempt \d+/\d+");
         ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("a reader that never unlocked has no session");
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
@@ -209,7 +210,7 @@ public class ReaderTests
                 .And.Contain($"(v{AppInfo.Version})")
                 .And.MatchRegex(@"its sha256\s*: [0-9a-f]{64}")
                 .And.Contain("reads only; a vault write can never happen here");
-            window.Text.Should().NotContain("attempt 1/3", "the identity comes before any password is asked for");
+            window.Text.Should().NotContain(PtyTerminal.PasswordPrompt, "the identity comes before any password is asked for");
 
             //When the human does press Enter
             await window.WaitUntilShownAsync(PtyTerminal.EnterGate, "the reader's Enter gate", 60);
@@ -226,13 +227,13 @@ public class ReaderTests
         finally { Directory.Delete(dir, recursive: true); }
     }
 
-    /// <summary>The reader's 3-attempt rule, in the shape a person actually hits it: wrong, then an
-    /// accidental empty Enter, then the right one. An empty password is not tried against the vault
-    /// (it would be a wasted unlock) and does not end the session — the human gets their three
-    /// genuine tries. Ending on attempt 3 is the point: nothing may treat the third try as already
-    /// spent. And because the entry is masked, no password — wrong or right — is ever on the screen.</summary>
+    /// <summary>The password prompt in the shape a person actually hits it: wrong, then an accidental
+    /// empty Enter, then wrong again twice, then the right one. An empty password is not tried against
+    /// the vault (it would be a wasted unlock) and it costs nothing — there is no budget to spend
+    /// (#66), so nothing treats the fourth or fifth try as already spent, and the window never numbers
+    /// them. And because the entry is masked, no password — wrong or right — is ever on the screen.</summary>
     [RequiresPtyFact]
-    public async Task Reader_PasswordWrongThenEmptyThenRight_OpensOnThirdAttempt_EchoesNoPassword()
+    public async Task Reader_PasswordWrongThenEmptyThenRight_OpensWhenAPasswordMatches_EchoesNoPassword()
     {
         using var h = await VaultHarness.CreateAsync();
         const string wrong = "totally-wrong-reader-password";
@@ -241,37 +242,47 @@ public class ReaderTests
         await window.WaitUntilShownAsync(PtyTerminal.EnterGate, "the reader's Enter gate", 60);
         await window.PressAsync("\r");
 
-        // attempt 1: wrong — told, not guessed at
-        await window.WaitUntilShownAsync("attempt 1/3", "the master-password prompt, attempt 1/3", 30);
+        // a wrong one: told, not guessed at, and the prompt comes back
+        await window.WaitUntilShownAsync(PtyTerminal.PasswordPrompt, "the master-password prompt", 30);
         await window.PressAsync(wrong + "\r");
         await window.WaitUntilShownAsync("Attempt failed", "the honest answer to a wrong password", 30);
 
-        // attempt 2: an Enter with nothing typed — not tried, and not the end of the flow
+        // an Enter with nothing typed — not tried, and not the end of the flow
         var attemptsTriedBefore = System.Text.RegularExpressions.Regex.Matches(window.Text, "Attempt failed").Count;
-        await window.WaitUntilShownAsync("attempt 2/3", "the master-password prompt, attempt 2/3", 30);
         await window.PressAsync("\r");
         await window.WaitUntilShownAsync("Empty password", "the honest answer to an empty password", 30);
         System.Text.RegularExpressions.Regex.Matches(window.Text, "Attempt failed").Count.Should()
             .Be(attemptsTriedBefore, "an empty password was never tried against the vault, so it earns no failure line");
 
-        // attempt 3: right — the last try still counts, and the session opens
-        await window.WaitUntilShownAsync("attempt 3/3", "the master-password prompt, attempt 3/3", 30);
+        // two more wrong ones, past the 3 the old cap allowed — the window is still asking, and it
+        // never started counting
+        for (var extra = 1; extra <= 2; extra++)
+        {
+            await window.PressAsync($"{wrong}-{extra}\r");
+            await window.WaitUntilAsync(
+                t => System.Text.RegularExpressions.Regex.Matches(t, "Attempt failed").Count >= attemptsTriedBefore + extra,
+                $"the honest answer to wrong try {extra}", 30);
+        }
+        window.Text.Should().NotMatchRegex(@"attempt \d+/\d+");
+        window.HasExited.Should().BeFalse("no answer has been accepted yet, so the window is still at its prompt");
+
+        // the right one: the window opens the session
         await window.PressAsync(VaultHarness.MainPassword + "\r");
         await window.WaitUntilShownAsync(PtyTerminal.SessionOpen, "the open read session", 60);
         ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeTrue();
 
-        //Then: what the window showed is what a human can screenshot — the attempts and their reasons,
+        //Then: what the window showed is what a human can screenshot — the refusals and their reasons,
         // never a password. The typed text was masked, so neither the wrong one nor the right one is there.
         window.Text.Should().NotContain(wrong).And.NotContain(VaultHarness.MainPassword);
 
         //Then: the session works, and reads still carry no value
-        const string secret = "third-attempt-secret-7";
+        const string secret = "fifth-attempt-secret-7";
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
         Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Inbox/ThirdTry", new Secret(secret), "notes", "svc-user", null)).Success);
-        var get = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/ThirdTry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+            "Inbox/FifthTry", new Secret(secret), "notes", "svc-user", null)).Success);
+        var get = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/FifthTry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(get.Ok, get.Error);
-        get.Output.Should().Contain("ThirdTry").And.NotContain(secret);
+        get.Output.Should().Contain("FifthTry").And.NotContain(secret);
 
         var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         Assert.True(close.Ok, close.Error);

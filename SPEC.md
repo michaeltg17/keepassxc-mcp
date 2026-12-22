@@ -320,9 +320,10 @@ not assumed away.
 ## E. Enablers (mechanisms, not flows)
 
 - **E1 Reader session** — `vault_reader_open` pops a terminal window (same identity-banner
-  pattern as the approver): the human presses Enter, verifies the binary, and types the
-  master password once (3 attempts, masked). A separate **reader process** holds it in
-  memory and services main-vault reads (F4 only) over a file protocol — never a
+  pattern as the approver): the human presses Enter, verifies the binary, and types the master
+  password (masked; the window asks again after every answer that does not unlock it — there is
+  no attempt cap, and Ctrl+C in that window is the only give-up, #66). A separate **reader
+  process** holds it in memory and services main-vault reads (F4 only) over a file protocol — never a
   pipe this server owns, so the password has no channel to travel on. Agent-openable
   unconditionally: no config gate (there are no existing users to protect from the new
   capability). The session ends on `vault_reader_close`, after its idle timeout — the user's

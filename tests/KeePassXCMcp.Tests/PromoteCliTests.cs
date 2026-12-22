@@ -41,22 +41,42 @@ public class PromoteCliTests
             answered = 1;
         }
 
-        // Each remaining answer waits for its OWN numbered attempt: three tries is the contract, and
-        // typing the third into a prompt that never came would be the test inventing a step the
-        // human never had.
+        // Each answer waits for its OWN prompt: the previous try must have been answered honestly
+        // first, because typing the next password into a window that has not asked again would be
+        // the test inventing a step the human never had. There is no attempt number to wait for
+        // (#66): the window asks until a password matches, so the honest anchor is how many answers
+        // it has admitted.
         for (var i = answered; i < answers.Length; i++)
         {
-            var attempt = i - answered + 1;
+            var admitted = i - answered;
             if (!await window.WaitUntilOrEndAsync(
-                    t => t.Contains(PtyTerminal.PasswordPrompt) && t.Contains($"attempt {attempt}/"), 60))
+                    t => t.Contains(PtyTerminal.PasswordPrompt) && AdmittedPasswordAnswers(t) >= admitted, 60))
                 break;
             await window.PressAsync(KeysFor(answers[i], atPasswordPrompt: true));
         }
 
         var text = await window.LogAtExitAsync();
-        window.WaitForExit(0).Should().BeTrue("the approver window ends when its work is done");
+        // A run that never ended is only diagnosable from the last thing the window said, and the
+        // screen is long: the tail is where a stuck prompt would be.
+        window.WaitForExit(0).Should().BeTrue("the approver window ends when its work is done. " +
+            "last words of the window: " + Tail(text));
         return ((Promoter.Exit)window.ExitCode, text);
     }
+
+    /// <summary>The last part of a window's words — long enough to see a prompt and what came after
+    /// it, short enough to read inside a failure message.</summary>
+    private static string Tail(string windowText, int chars = 1200) =>
+        windowText.Length <= chars ? windowText : "…" + windowText[^chars..];
+
+    /// <summary>How many password answers the window has admitted so far. Every one is reported to
+    /// the human — <c>Attempt failed: …</c> when it was tried and rejected, <c>Empty password …</c>
+    /// when nothing was typed — so this count is what a person at the window can see, and with the
+    /// attempt cap gone it is the only honest way to know the next prompt is standing there. Counted
+    /// without the sentence's dash on purpose: an assertion here is about the fact the window said,
+    /// not about how one character of it reached the test's terminal.</summary>
+    private static int AdmittedPasswordAnswers(string windowText) =>
+        System.Text.RegularExpressions.Regex.Matches(windowText, "Attempt failed").Count
+        + System.Text.RegularExpressions.Regex.Matches(windowText, "Empty password").Count;
 
     [RequiresPtyFact]
     public async Task Approve_MergesVerifiesFlushesAndClearsRequest()
@@ -261,11 +281,11 @@ public class PromoteCliTests
         await window.WaitUntilShownAsync(PtyTerminal.MergeQuestion, "the merge question", 60);
         await window.PressAsync("y");
 
-        //When one password is wrong, so the window is standing at attempt 2/3, and the human decides
-        // to stop there: Ctrl+C in the window.
-        await window.WaitUntilShownAsync("attempt 1/3", "the first password prompt", 60);
+        //When one password is wrong, so the window has answered honestly and is asking again, and the
+        // human decides to stop there: Ctrl+C in the window.
+        await window.WaitUntilShownAsync(PtyTerminal.PasswordPrompt, "the first password prompt", 60);
         await window.PressAsync("totally-wrong-password\r");
-        await window.WaitUntilShownAsync("attempt 2/3", "the second password prompt", 60);
+        await window.WaitUntilShownAsync("Attempt failed", "the honest answer to a wrong password", 60);
         await window.PressCtrlCAsync();
 
         if (!await window.WaitUntilShownOrEndAsync("Aborted (Ctrl+C)", "the window taking the interrupt", 20))
@@ -290,19 +310,28 @@ public class PromoteCliTests
     }
 
     [RequiresPtyFact]
-    public async Task WrongThenEmptyThenCorrect_MergesOnThirdAttempt()
+    public async Task KeepsAskingAfterEveryWrongAnswer_MergesWhenAPasswordMatches()
     {
         //Given a staged entry and a recorded request
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "Retryable", "body", h.CreateAttachmentFile("z.bin", 64));
         await h.RecordPromotionRequestAsync();
 
-        //When attempt 1 is wrong, attempt 2 is empty, attempt 3 is right
-        var (exit, window) = await RunPromoteAsync(h, "y", "wrong-one", "", VaultHarness.MainPassword);
+        //When the human is wrong, then presses Enter with nothing typed, then is wrong three more
+        // times — five answers, past the 3 the old cap allowed — and only then types the right one
+        var (exit, window) = await RunPromoteAsync(h, "y", "wrong-one", "", "wrong-two", "wrong-three", "wrong-four", VaultHarness.MainPassword);
 
-        //Then: it still merges — and the failures are reported honestly, attempt by attempt
+        //Then: it asks until a password matches. Nothing ended the run at the third try: the right
+        // answer is the sixth, and it merged.
         exit.Should().Be(Promoter.Exit.Ok);
-        window.Should().Contain("attempt 1/3").And.Contain("Empty password");
+        AdmittedPasswordAnswers(window).Should().Be(5, "every wrong or empty answer is reported, and none of them is the last one");
+        window.Should().Contain("Empty password");
+
+        //Then: the window never counted tries out loud. The counter is gone from the contract, so an
+        // `attempt N/M` line anywhere would mean the cap came back with it.
+        window.Should().NotMatchRegex(@"attempt \d+/\d+");
+
+        //Then: the merge itself happened normally — the asking loop changed nothing after a match
         window.Should().MatchRegex("Added:|Creating missing");
         (await h.MainHasEntryAsync("Inbox/Retryable")).Should().BeTrue();
         (await h.StagedEntryPathsAsync()).Should().BeEmpty();
@@ -310,20 +339,47 @@ public class PromoteCliTests
     }
 
     [RequiresPtyFact]
-    public async Task ThreeFailedAttempts_StopsCleanly_KeepsEverything()
+    public async Task ClosedInputAtThePasswordPrompt_EndsAsANoOp_KeepsEverything()
     {
-        //Given a staged entry and a recorded request
+        //Given a staged entry and a recorded request, and a window that has already rejected two
+        // passwords — so it is standing at the prompt again, with no cap behind it
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "Guarded", "body", h.CreateAttachmentFile("w.bin", 64));
         await h.RecordPromotionRequestAsync();
 
-        //When all three password attempts are wrong
-        var (exit, window) = await RunPromoteAsync(h, "y", "wrong-1", "wrong-2", "wrong-3");
+        using var window = await PtyTerminal.StartAsync(h, "promote");
+        await window.WaitUntilShownAsync(PtyTerminal.EnterGate, "the review gate", 60);
+        await window.PressAsync("\r");
+        await window.WaitUntilShownAsync(PtyTerminal.MergeQuestion, "the merge question", 60);
+        await window.PressAsync("y");
+        await window.WaitUntilShownAsync(PtyTerminal.PasswordPrompt, "the first password prompt", 60);
+        await window.PressAsync("wrong-one\r");
+        await window.WaitUntilShownAsync("Attempt failed", "the honest answer to the first wrong password", 60);
+        await window.PressAsync("wrong-two\r");
+        await window.WaitUntilShownAsync("Attempt failed", "the honest answer to the second wrong password", 60);
 
-        //Then: it stops cleanly after the third try, counts them honestly, and keeps
-        // staging + request exactly as they were
-        exit.Should().Be(Promoter.Exit.Error);
-        window.Should().Contain("attempt 3/3").And.Contain("3 password attempts failed");
+        //When the input path itself ends (the terminal's input closes): no more answers are possible,
+        // and nothing here may invent one.
+        await window.CloseInputAsync();
+
+        if (!window.WaitForExit(15_000))
+            // Asked, not assumed. On this machine the pty's input closing is never handed to the child
+            // as end-of-input: the window sat at its prompt and kept asking, which is the correct
+            // behaviour for a prompt that was not ended (measured with this test before the guard
+            // existed). A host whose pty does report the closed input takes the branch below. The skip
+            // names the host's pty, never "Windows".
+            Assert.Skip("this host's pty does not deliver a closed input to the child: the window was still waiting at its prompt");
+
+        //Then: a clean no-op with the documented exit, said in words, not a crash and not a retry loop
+        window.ExitCode.Should().Be((int)Promoter.Exit.Denied);
+        var text = await window.LogAtExitAsync();
+        text.Should().Contain("went away at the password prompt").And.Contain("Nothing changed");
+        text.Should().NotMatchRegex(@"attempt \d+/\d+");
+        File.Exists(h.StagingPath + ".merge-source").Should().BeFalse("the temporary merge source does not outlive the run");
+
+        //Then: everything is exactly as it was, and the tries that were answered honestly are still
+        // the only record of them
+        AdmittedPasswordAnswers(text).Should().Be(2, "both wrong passwords were answered, and neither ended the run");
         (await h.MainHasEntryAsync("Inbox/Guarded")).Should().BeFalse();
         (await h.StagedEntryPathsAsync()).Should().ContainSingle(); // staging kept
         PendingRequest.TryLoad(h.Paths).Should().NotBeNull();        // request kept

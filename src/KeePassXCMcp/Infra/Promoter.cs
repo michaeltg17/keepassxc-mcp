@@ -18,7 +18,8 @@ public static class Promoter
     {
         /// <summary>Merged, verified, staging flushed, request cleared.</summary>
         Ok = 0,
-        /// <summary>Error: no request, CLI/merge failure, 3 failed password attempts, or post-merge verification problems.</summary>
+        /// <summary>Error: no request, CLI/merge failure, or post-merge verification problems. (A
+        /// password that does not match is not an error: the prompt asks again — #66.)</summary>
         Error = 1,
         /// <summary>The human denied or the input closed (EOF) — a clean no-op.</summary>
         Denied = 2,
@@ -117,7 +118,7 @@ public static class Promoter
 
             // ─── main-vault password scope ───────────────────────────────────────────────
             // The password name exists inside this block and nowhere after it. It is read by the
-            // attempts loop, used by the dry-run, the merge and the verification, and then it cannot
+            // password loop, used by the dry-run, the merge and the verification, and then it cannot
             // be written again: handing the main password to a staging call (which must use
             // cfg.StagingPassword) stops being a convention to remember and becomes a compile error.
             // A bare block is the whole mechanism — it costs nothing and cannot drift out of sync the
@@ -125,17 +126,21 @@ public static class Promoter
             // security measure. .NET strings are immutable, and the value had already been copied into
             // the stdin write path of every CLI child, so nothing here ever erased anything.
             {
-                // Password attempts: the dry-run doubles as a READ-ONLY credential probe —
-                // nothing is written to the main vault until a password has passed it.
-                // A wrong or empty password consumes an attempt and re-prompts (max 3).
-                // EOF at this password prompt cannot be re-read, so it aborts as a clean no-op.
-                const int MaxPasswordAttempts = 3;
+                // Password: the dry-run doubles as a READ-ONLY credential probe — nothing is written
+                // to the main vault until a typed password has passed it, and every try re-runs it
+                // against the current main vault. There is NO attempt budget (#66): a wrong answer is
+                // reported and the same prompt comes back, because a run that never merged already
+                // keeps staging and the request — the cap never limited the human's chances, it only
+                // ended one sitting, and an accidental Enter or Esc (which arrives here as an empty
+                // answer) spent budget without ever touching the vault. Ctrl+C is the only give-up
+                // gesture (Program.cs: exit 130, nothing written); a terminal that goes away mid-typing
+                // is the other end, and it aborts as a clean no-op. The loop has no exit but a match.
                 var password = string.Empty;
-                CliResult? dry = null;
-                for (var attempt = 1; attempt <= MaxPasswordAttempts; attempt++)
+                CliResult dryRun; // assigned on the loop's only way out — see the check below
+                while (true)
                 {
-                    var passwordPrompt = $"Master password for the main vault (attempt {attempt}/{MaxPasswordAttempts}, input hidden): ";
-                    ui.PromptBox(passwordPrompt, "typed here only · nothing is written until it passes");
+                    const string passwordPrompt = "Master password for the main vault (input hidden): ";
+                    ui.PromptBox(passwordPrompt, "ctrl+c gives up · nothing is written until a password passes");
                     var entered = ApproverConsole.ReadPassword(ui.Rich ? "" : passwordPrompt);
                     if (entered is null)
                     {
@@ -144,27 +149,30 @@ public static class Promoter
                     }
                     if (entered.Length == 0)
                     {
+                        // Not tried against the vault (a wasted unlock), and it costs nothing: there is
+                        // no budget to spend. This is the accidental-Enter case the cap used to punish.
                         ui.Line("Empty password — not tried against the vault.", Tone.Warning);
                         continue;
                     }
-                    password = entered;
 
                     ui.Line();
                     ui.Line("merge --dry-run (computed now against the current main vault):", Tone.Muted);
-                    dry = await cli.MergeAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct);
-                    if (dry.Success) break;
+                    var probe = await cli.MergeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct);
+                    if (probe.Success)
+                    {
+                        // The one way out of this loop: a typed password that the read-only probe
+                        // accepted. The same result is the diff the human reviews below, so nothing is
+                        // computed twice and nothing was written to the main vault yet.
+                        password = entered;
+                        dryRun = probe;
+                        break;
+                    }
 
-                    ui.Line("Attempt failed: " + Redact.Apply(dry.FailureSummary, cfg.KnownSecrets), Tone.Error);
-                    password = string.Empty;
-                }
-                if (dry is not { Success: true })
-                {
-                    ui.Line($"{MaxPasswordAttempts} password attempts failed — nothing was written; staging and request kept. Run `keepassxc-mcp promote` again when ready.", Tone.Error);
-                    return Exit.Error;
+                    ui.Line("Attempt failed: " + Redact.Apply(probe.FailureSummary, cfg.KnownSecrets), Tone.Error);
                 }
 
                 // The dry-run diff itself: stdout, raw bytes when piped; +/- diff colors on a terminal.
-                ConsoleUi.ForStdout().Diff(dry.StdOut
+                ConsoleUi.ForStdout().Diff(dryRun.StdOut
                     .Replace("\r\n", "\n")
                     .Split('\n', StringSplitOptions.RemoveEmptyEntries)
                     .Where(line => !line.TrimStart().StartsWith("Enter password to unlock"))
