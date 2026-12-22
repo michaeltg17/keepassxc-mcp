@@ -1,3 +1,4 @@
+using KeePassXCMcp.Cli;
 using KeePassXCMcp.Infra;
 using KeePassXCMcp.Tools;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,18 +47,7 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
 
 static async Task<int> RunMcpAsync()
 {
-    VaultConfig cfg;
-    ConfigPaths paths;
-    try
-    {
-        (cfg, paths) = ConfigLoader.Load();
-    }
-    catch (ConfigException ex)
-    {
-        // stdout belongs to JSON-RPC — config errors go to stderr, never stdout.
-        await Console.Error.WriteLineAsync(ex.Message);
-        return 2;
-    }
+    if (Preflight.LoadOrNull(plainStderr: true) is not (var cfg, var paths)) return 2; // stderr only: stdout belongs to JSON-RPC
 
     VaultContext.Init(cfg, paths);
 
@@ -85,36 +75,11 @@ static async Task<int> RunMcpAsync()
     }
 }
 
-/// <summary>The two human-facing modes have exactly one way to answer: a keystroke in a real
-/// terminal (ApproverConsole). A piped stdin is refused here, up front, instead of silently
-/// switching to a line reader — a script must not be able to type the master password or grant a
-/// copy on a human's behalf. The window-launching verbs (promote-window / reader-window) and
-/// vault_reader_open start this in a real console window, which is the supported way.</summary>
-static bool HumanAtATerminal(string verb)
-{
-    if (!Console.IsInputRedirected) return true;
-    var ui = ConsoleUi.ForStderr();
-    ui.Line($"`keepassxc-mcp {verb}` needs a real terminal: the manifest and the master password are " +
-            "answered by keystrokes in that window, never piped in.", Tone.Error);
-    ui.Line($"Run it from a terminal window, or open one with `keepassxc-mcp {verb}-window`.", Tone.Faint);
-    return false;
-}
-
 static async Task<int> RunPromoteAsync()
 {
-    VaultConfig cfg;
-    ConfigPaths paths;
-    try
-    {
-        (cfg, paths) = ConfigLoader.Load();
-    }
-    catch (ConfigException ex)
-    {
-        ConsoleUi.ConfigError(ex.Message);
-        return 2;
-    }
+    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
 
-    if (!HumanAtATerminal("promote")) return 2;
+    if (!Preflight.HumanAtATerminal("promote")) return 2;
 
     Console.CancelKeyPress += (_, e) =>
     {
@@ -146,22 +111,12 @@ static int RunPromoteWindow()
 /// enables the orphan guard; human-launched sessions have none (they idle out instead).</summary>
 static async Task<int> RunReaderAsync(string[] args)
 {
-    VaultConfig cfg;
-    ConfigPaths paths;
-    try
-    {
-        (cfg, paths) = ConfigLoader.Load();
-    }
-    catch (ConfigException ex)
-    {
-        ConsoleUi.ConfigError(ex.Message);
-        return 2;
-    }
+    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
 
-    if (!HumanAtATerminal("reader")) return 2;
+    if (!Preflight.HumanAtATerminal("reader")) return 2;
 
     var serverPid = 0;
-    if (Flag(args, "--server") is { } s)
+    if (Preflight.Flag(args, "--server") is { } s)
     {
         if (!int.TryParse(s, out serverPid))
         {
@@ -201,32 +156,22 @@ static int RunReaderWindow()
 /// <summary>Human/agent CLI front door for F1 (same operation as vault_generate).</summary>
 static async Task<int> RunGenerateAsync(string[] args)
 {
-    VaultConfig cfg;
-    ConfigPaths paths;
-    try
-    {
-        (cfg, paths) = ConfigLoader.Load();
-    }
-    catch (ConfigException ex)
-    {
-        ConsoleUi.ConfigError(ex.Message);
-        return 2;
-    }
+    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
 
-    var label = Flag(args, "--label");
+    var label = Preflight.Flag(args, "--label");
     if (string.IsNullOrWhiteSpace(label))
     {
         ConsoleUi.ForStderr().Line("usage: keepassxc-mcp generate --label <group/entry> [--length N]", Tone.Error);
         return 2;
     }
     var length = 32;
-    if (Flag(args, "--length") is { } l && !int.TryParse(l, out length))
+    if (Preflight.Flag(args, "--length") is { } l && !int.TryParse(l, out length))
     {
         ConsoleUi.ForStderr().Line("--length expects a number.", Tone.Error);
         return 2;
     }
 
-    try
+    return await Preflight.GuardedAsync(cfg, async () =>
     {
         var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
         var receipt = await SecretOps.GenerateAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg), label, new GenProfile(length));
@@ -236,12 +181,7 @@ static async Task<int> RunGenerateAsync(string[] args)
         ui.Line(SecretOps.ToJson(receipt)); // the machine-readable receipt stays raw JSON, theme or not
         ui.Line("Promote to move it into the vault.", Tone.Faint);
         return 0;
-    }
-    catch (Exception ex) when (ex is ArgumentException or KeePassXCCliException or InvalidOperationException)
-    {
-        ConsoleUi.ForStderr().Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
-        return 1;
-    }
+    });
 }
 
 /// <summary>F2.1/F2.2: put a service-generated value into staging WITHOUT any agent
@@ -251,20 +191,10 @@ static async Task<int> RunGenerateAsync(string[] args)
 /// in this command's output.</summary>
 static async Task<int> RunStageVerbAsync(string[] args)
 {
-    VaultConfig cfg;
-    ConfigPaths paths;
-    try
-    {
-        (cfg, paths) = ConfigLoader.Load();
-    }
-    catch (ConfigException ex)
-    {
-        ConsoleUi.ConfigError(ex.Message);
-        return 2;
-    }
+    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
 
-    var label = Flag(args, "--label");
-    var file = Flag(args, "--file");
+    var label = Preflight.Flag(args, "--label");
+    var file = Preflight.Flag(args, "--file");
     if (string.IsNullOrWhiteSpace(label))
     {
         ConsoleUi.ForStderr().Line("usage: echo <value> | keepassxc-mcp stage --label <group/entry> [--notes text]   (value is read from stdin, one line) — or --file <path> to read the one-line value from a file", Tone.Error);
@@ -272,68 +202,57 @@ static async Task<int> RunStageVerbAsync(string[] args)
     }
 
     // The value channel decides the provenance tag: stdin → 'piped', file path → 'imported-from-file'.
-    Secret value; string origin;
-    if (!string.IsNullOrWhiteSpace(file))
-    {
-        try { value = SecretOps.ReadValueFile(file); }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-        {
-            ConsoleUi.ForStderr().Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
-            return 1;
-        }
-        origin = Origin.Imported;
-    }
-    else
-    {
-        if (!Console.IsInputRedirected)
-        {
-            ConsoleUi.ForStderr().Line("stdin is not a pipe — this verb takes the value on stdin (or --file <path>) so it never enters a conversation.", Tone.Error);
-            return 2;
-        }
-        var line = Console.ReadLine();
-        if (string.IsNullOrEmpty(line))
-        {
-            ConsoleUi.ForStderr().Line("Empty stdin — nothing staged. Pipe exactly one line with the value.", Tone.Error);
-            return 1;
-        }
-        value = new Secret(line.Trim());
-        origin = Origin.Piped;
-    }
+    var channel = ReadStageValue(cfg, file);
+    if (channel.Exit != 0) return channel.Exit;
 
-    try
+    return await Preflight.GuardedAsync(cfg, async () =>
     {
         var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
         var receipt = await SecretOps.StageValueAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg),
-            label, value, origin, Flag(args, "--notes"));
+            label, channel.Value!, channel.Origin!, Preflight.Flag(args, "--notes"));
         var ui = ConsoleUi.ForStdout();
-        ui.Line(origin == Origin.Imported
+        ui.Line(channel.Origin == Origin.Imported
             ? $"Value read from '{file}' → staging (no agent saw it). Provenance: imported-from-file. The file was left untouched."
             : "Value piped stdin → staging (no agent saw it). Provenance: piped.", Tone.Success);
         if (receipt.ReplacedRecycledCopy) ui.Line(StagingOps.SupersededNote, Tone.Warning);
         ui.Line(SecretOps.ToJson(receipt)); // machine-readable receipt, raw
         ui.Line("Promote to move it into the vault.", Tone.Faint);
         return 0;
-    }
-    catch (Exception ex) when (ex is ArgumentException or KeePassXCCliException or InvalidOperationException)
+    });
+}
+
+/// <summary>The `stage` verb's value channel: exactly one line, from a file (--file, provenance
+/// 'imported-from-file') or from a pipe (provenance 'piped'). Exit != 0 means the caller must stop;
+/// the value never appears in any message. Its catch is narrower than a write's on purpose — no CLI
+/// call has happened yet, so nothing that could report a vault failure is in reach.</summary>
+static (Secret? Value, string? Origin, int Exit) ReadStageValue(VaultConfig cfg, string? file)
+{
+    if (!string.IsNullOrWhiteSpace(file))
     {
-        ConsoleUi.ForStderr().Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
-        return 1;
+        try { return (SecretOps.ReadValueFile(file), Origin.Imported, 0); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return (null, null, Preflight.Fail(cfg, ex));
+        }
     }
+
+    if (!Console.IsInputRedirected)
+    {
+        ConsoleUi.ForStderr().Line("stdin is not a pipe — this verb takes the value on stdin (or --file <path>) so it never enters a conversation.", Tone.Error);
+        return (null, null, 2);
+    }
+    var line = Console.ReadLine();
+    if (string.IsNullOrEmpty(line))
+    {
+        ConsoleUi.ForStderr().Line("Empty stdin — nothing staged. Pipe exactly one line with the value.", Tone.Error);
+        return (null, null, 1);
+    }
+    return (new Secret(line.Trim()), Origin.Piped, 0);
 }
 
 static int RunAuditVerb()
 {
-    VaultConfig cfg;
-    ConfigPaths paths;
-    try
-    {
-        (cfg, paths) = ConfigLoader.Load();
-    }
-    catch (ConfigException ex)
-    {
-        ConsoleUi.ConfigError(ex.Message);
-        return 2;
-    }
+    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
 
     var store = ProvenanceStore.Load(paths);
     var ui = ConsoleUi.ForStdout();
@@ -360,26 +279,9 @@ static int RunAuditVerb()
     return 0;
 }
 
-static string? Flag(string[] args, string name)
-{
-    for (var i = 0; i < args.Length - 1; i++)
-        if (args[i] == name) return args[i + 1];
-    return null;
-}
-
 static int RunStatus()
 {
-    VaultConfig cfg;
-    ConfigPaths paths;
-    try
-    {
-        (cfg, paths) = ConfigLoader.Load();
-    }
-    catch (ConfigException ex)
-    {
-        ConsoleUi.ConfigError(ex.Message);
-        return 2;
-    }
+    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
 
     // Same content in the same order always; on a real terminal it arrives as themed
     // cards over the same rows.
