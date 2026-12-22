@@ -230,7 +230,8 @@ public static class ReaderRunner
     /// <summary>Runs one read session in a human window and returns its process exit code: 0 when a session
     /// opened and ended on purpose (close, idle, orphan guard, Ctrl+C), 1 when this window refused to open.
     /// The phases are <see cref="ReaderSessionRun"/>; keeping this signature unchanged is what lets them have
-    /// names without anything outside — Program.cs, the tests, the file protocol — having to change.</summary>
+    /// names without anything outside — the CLI verb that starts this window, the tests, the file
+    /// protocol — having to change.</summary>
     public static Task<int> RunAsync(VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli,
         int serverPid = 0, int idleMinutes = ReaderProtocol.DefaultIdleMinutes, CancellationToken ct = default) =>
         new ReaderSessionRun(cfg, paths, cli, serverPid, idleMinutes).RunAsync(ct);
@@ -348,7 +349,7 @@ public static class ReaderRunner
         /// each answer HERE by the ls-probe, which IS the credential check — nothing is read from the main vault
         /// until a typed password passed it. No attempt budget (#66): the same prompt comes back after every
         /// wrong answer, and an empty one (an accidental Enter, or Esc) is reported and costs nothing. Ctrl+C is
-        /// the only give-up gesture (Program.cs: exit 0, no session ever opened); a terminal that goes away
+        /// the only give-up gesture (Cli/ReaderVerb.cs: exit 0, no session ever opened); a terminal that goes away
         /// mid-typing is the other end, and returns null here — before any session file exists, so the caller's
         /// exit is a clean no-op.</summary>
         private async Task<string?> AskForMainVaultPasswordAsync(CancellationToken ct)

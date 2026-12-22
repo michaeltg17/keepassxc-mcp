@@ -80,8 +80,9 @@ public static class HumanWindow
     /// There is no attempt count, no budget and no give-up of its own (#66): an empty answer (an
     /// accidental Enter or Esc) is reported and costs nothing, because it is never tried against the vault;
     /// a wrong one is reported with its redacted reason and the same prompt comes back. Ctrl+C does not
-    /// reach this method — the signal handler in <c>Program.cs</c> owns it (promote exits 130, the reader
-    /// exits 0), so nothing here tries to observe it either, and no <c>CancellationToken</c> is taken: a
+    /// reach this method — the signal handlers in the verb files own it (<c>Cli/PromoteCommand.cs</c>
+    /// exits 130, <c>Cli/ReaderVerb.cs</c> exits 0), so nothing here tries to observe it either, and no
+    /// <c>CancellationToken</c> is taken: a
     /// blocked masked read cannot be cancelled mid-keystroke, and passing a token this loop could not act
     /// on would be a parameter that only looks like a guarantee.</summary>
     public static async Task<MainVaultPromptResult> TryMainVaultPasswordAsync(

@@ -28,7 +28,8 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     // stderr carries the review (stdout stays reserved for the dry-run diff itself); on a real terminal
     // both arrive themed — and a terminal has one screen, so the human reads them together, which is why
     // the e2e tests assert on the window, not on a stream. Every prompt goes through ApproverConsole:
-    // one key, masked echo, and a piped stdin was already refused before this point (Program.cs).
+    // one key, masked echo, and a piped stdin was already refused before this point
+    // (Cli/Preflight.HumanAtATerminal, from Cli/PromoteCommand.cs).
     private readonly ConsoleUi ui = ConsoleUi.ForStderr();
 
     // Constructed with the run, used once — in CommitPromotionAsync, after the verification has passed:
@@ -195,9 +196,9 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// budget (#66): a wrong answer is reported and the same prompt comes back, because a run that never
     /// merged already keeps staging and the request — the cap never limited the human's chances, it only
     /// ended one sitting, and an accidental Enter or Esc (which arrives here as an empty answer) spent
-    /// budget without ever touching the vault. Ctrl+C is the only give-up gesture (Program.cs: exit 130,
-    /// nothing written); a terminal that goes away mid-typing is the other end, and the caller turns that
-    /// into the clean no-op.</summary>
+    /// budget without ever touching the vault. Ctrl+C is the only give-up gesture
+    /// (Cli/PromoteCommand.cs: exit 130, nothing written); a terminal that goes away mid-typing is the
+    /// other end, and the caller turns that into the clean no-op.</summary>
     private Task<MainVaultPromptResult> AskForMainVaultPasswordAsync(string mergeSource, CancellationToken ct) =>
         HumanWindow.TryMainVaultPasswordAsync(
             ui, cfg,

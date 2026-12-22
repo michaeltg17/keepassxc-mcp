@@ -6,7 +6,8 @@ namespace KeePassXCMcp.Infra;
 ///
 /// ONE way to answer anything here: a keystroke in a real terminal. There is deliberately no
 /// second, line-based flow for a piped stdin — the modes that prompt refuse a pipe before they
-/// get here (`Program.cs`). That is a stance, not a limitation: the master password and a copy
+/// get here (`Cli/Preflight.HumanAtATerminal`, called by `Cli/PromoteCommand.cs` and
+/// `Cli/ReaderVerb.cs`). That is a stance, not a limitation: the master password and a copy
 /// permission are things a human types, and a silent fallback that accepted them from a pipe
 /// would let a script answer for the human. It also keeps the window honest about what it
 /// accepts — the key line it shows IS the interface, in production and in the tests alike

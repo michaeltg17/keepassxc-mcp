@@ -1,9 +1,15 @@
 using KeePassXCMcp.Cli;
 using KeePassXCMcp.Infra;
 
-// Single executable, two modes. `mcp` is the agent-facing stdio server; `promote` is the
-// human approver. They are separate processes on purpose: an MCP stdio server owns its
-// stdin/stdout for JSON-RPC and can never prompt on a terminal — so approval lives here.
+// The verb table: each mode below is implemented in one file under Cli/, and this file does nothing but
+// choose which process the executable becomes.
+//
+// That separation is the product, not the packaging. An MCP stdio server owns its stdin/stdout for
+// JSON-RPC and can never prompt a human, so the human-facing modes run as their own processes, in a real
+// terminal, where the master password can be typed and a copy can be confirmed with a keystroke. `mcp`
+// therefore never sees that password, and no mode carries an entry value through this file: the flags name
+// a label, a length or a path, and a value itself always arrives on stdin, from a file, or from inside
+// keepassxc-cli.
 
 switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
 {
@@ -50,7 +56,7 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
 /// <summary>A card inside a card, with a row before the inner card, one inside it, and one after it.
 /// Test hook (issue #46): no shipped surface nests today, so without this the nesting case could only
 /// be exercised from inside the assembly — and the bug it pins renders in the wrong ORDER rather than
-/// throwing, which is how it stayed invisible. Deliberately absent from PrintUsage and deliberately
+/// throwing, which is how it stayed invisible. Deliberately absent from the help block and deliberately
 /// config-free: like the KEEPASSXC_MCP_RICH / KEEPASSXC_MCP_WIDTH hooks it runs under, it is a probe of
 /// the renderer, not a command a person is meant to type.</summary>
 static int RunConsoleProbe()
