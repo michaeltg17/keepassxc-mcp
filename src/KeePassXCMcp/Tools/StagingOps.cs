@@ -14,12 +14,12 @@ public sealed record StageReceipt(string Entry, bool EntryPreexisted, IReadOnlyL
 /// was blocked by a copy discarded earlier here, which was cleared so this create could run.</summary>
 public enum StageOutcome { Created, Updated, Recreated }
 
-/// <summary>Receipt for a discarded staged entry. The disposition is always "recycled":
-/// keepassxc-cli `rm` parks the entry in the staging database's Recycle Bin and there is
-/// no purge flag — though `rm` on the bin path itself deletes for good (used by re-stage
-/// recovery). Recovery is the KeePassXC GUI. That is safe by design: staging is not a
-/// confidentiality boundary (SECURITY.md), so a recycled staged entry leaks nothing a
-/// staged entry wasn't already exposed as.</summary>
+/// <summary>Receipt for a discarded staged entry. The disposition is "deleted": `rm -q` parks the
+/// entry in the staging database's Recycle Bin (the CLI has no purge flag), and the removal clears
+/// that bin, so after a successful discard neither the entry nor its parked copy is in the staging
+/// file at all. Recovery is therefore not a restore: stage or generate the entry again. That is safe
+/// by design — staging is not a confidentiality boundary (SECURITY.md), and the values this flow
+/// discards are ones keepassxc-cli generated or the human chose to throw away.</summary>
 public sealed record StagedRemovalReceipt(string Entry, string Disposition, string RecoverVia, string RemovedAtUtc);
 
 public sealed record SnapshotEntry(string Path, string Group, string Title, string Notes, IReadOnlyList<StagedAttachmentInfo> Attachments);
@@ -84,9 +84,11 @@ public static class StagingOps
     ///
     /// A create that fails with "Could not create entry" is two different situations wearing one answer,
     /// and they are told apart by purging and retrying rather than by guessing from the exit:
-    /// (1) a copy an earlier `vault_staged_remove` parked at this very path — purged, the create retried,
-    ///     and the caller is told it recreated (the human discarded that copy; staging this name again is
-    ///     the clear intent);
+    /// (1) a copy parked at this very path by a `keepassxc-cli rm` — purged, the create retried,
+    ///     and the caller is told it recreated (someone discarded that copy; staging this name again is
+    ///     the clear intent). Since #64 `vault_staged_remove` clears the bin, so the copy that reaches this
+    ///     branch comes from a raw `rm` — a human tidying staging with the CLI, which is exactly what the
+    ///     e2e cases that pin it do;
     /// (2) the entry is really live — an update, if this flow has an update verb; otherwise a refusal that
     ///     names the remedy (`vault_generate` sends the caller to `vault_rotate`, which needs a live entry).
     ///
@@ -176,10 +178,12 @@ public static class StagingOps
     ///     error, never a success receipt (this is how the "stage silently landed in the
     ///     Recycle Bin copy" anomaly hid: everything was checked via show, nothing via
     ///     the listing);
-    /// (2) a same-title copy parked in the staging Recycle Bin by an earlier
-    ///     vault_staged_remove is superseded — `rm` on a bin path deletes for good
-    ///     (verified against the real CLI). The bin keeps only titles, the group path is
-    ///     lost (verified), so a same-title copy from an unrelated group is superseded
+    /// (2) a same-title copy parked in the staging Recycle Bin by a `keepassxc-cli rm` is
+    ///     superseded — `rm` on a bin path deletes for good (verified against the real CLI).
+    ///     Since #64 `vault_staged_remove` clears the bin after its own `rm`, so the copy that
+    ///     reaches this check was parked by a raw `rm` — a human tidying staging, or a test
+    ///     setting up the state the check exists for. The bin keeps only titles, the group path
+    ///     is lost (verified), so a same-title copy from an unrelated group is superseded
     ///     too: it was explicitly removed, and re-staging this name is the clear intent.
     /// Returns whether any recycled copy was superseded.</summary>
     public static async Task<bool> VerifyLiveAndSupersedeRecycledAsync(
@@ -197,17 +201,23 @@ public static class StagingOps
         return true;
     }
 
-    /// <summary>The one sentence every staging write says when it superseded a parked copy —
+    /// <summary>The one sentence every staging write says when it superseded a parked copy -
     /// said out loud, not only as the receipt's `ReplacedRecycledCopy: true`, because the
     /// caller otherwise cannot tell a re-created entry from an updated one. The BEHAVIOUR was
-    /// always right (proved in the 0.4.0-beta.7 drill); what was missing was the words.</summary>
+    /// always right (proved in the 0.4.0-beta.7 drill); what was missing was the words. Since #64
+    /// the parked copy this speaks about comes from a raw `keepassxc-cli rm`, not from
+    /// `vault_staged_remove`, which clears the bin.</summary>
     public const string SupersededNote =
-        "A copy discarded earlier at this title was superseded — the entry is live again, no GUI restore needed.";
+        "A copy parked at this title in the staging Recycle Bin was superseded — the entry is live again.";
 
     /// <summary>Guard for the "Could not create entry" collision: a LIVE entry means the
     /// normal update path; a copy parked at this very path in the staging Recycle Bin is
     /// purged so the caller can create fresh (the current CLI does not collide creates
-    /// with bin contents — verified — so this is the guard for the variant that does).
+    /// with bin contents - verified - so this is the guard for the variant that does).
+    /// That variant is hypothetical: no flow of ours reaches this branch today, and since #64
+    /// `vault_staged_remove` clears the bin, a parked copy can only come from a raw
+    /// `keepassxc-cli rm`. The guard stays as insurance for now; whether it should is #63's
+    /// question, not this card's.
     /// Returns true when the caller should retry the create.</summary>
     public static async Task<bool> PurgeParkedCollisionAsync(
         VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, string entryPath, CancellationToken ct = default)
@@ -263,12 +273,12 @@ public static class StagingOps
     }
 
     /// <summary>Discard one STAGED entry before promote (the F-flow's delete half). Pure
-    /// label operation — no secret value is read anywhere in this flow. `rm -q` parks the
-    /// entry in the staging database's Recycle Bin (there is no purge flag; recovery is
-    /// the KeePassXC GUI — though a later re-stage of the same path replaces the parked
-    /// copy automatically). Verify-after-write mirrors the promote flow: rm exit 0 AND the entry
-    /// gone from the active listing. Sidecars on success only: the manifest record is
-    /// dropped and the provenance record removed — so neither can go stale.</summary>
+    /// label operation — no secret value is read anywhere in this flow. The CLI's `rm -q` parks
+    /// the copy in the staging database's Recycle Bin (there is no purge flag), so this flow
+    /// clears that bin after it: a discarded staged entry is gone from the staging file, not
+    /// parked in it. Verify-after-write mirrors the promote flow: rm exit 0 AND the entry gone
+    /// from the active listing AND no copy left in the bin. Sidecars on success only: the
+    /// manifest record is dropped and the provenance record removed — so neither can go stale.</summary>
     public static async Task<StagedRemovalReceipt> RemoveStagedAsync(
         VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli, StagingMaintenance staging,
         string entryPath, string confirm, CancellationToken ct = default)
@@ -289,18 +299,32 @@ public static class StagingOps
         if (!rm.Success)
             throw Fail(cfg, "rm", rm);
 
-        // Post-removal verification: gone from the ACTIVE listing (recycled entries are
-        // invisible to ls by design — StagingMaintenance.ListEntryPathsAsync filters them).
-        var after = await staging.ListEntryPathsAsync(ct);
-        if (after.Contains(entryPath))
+        // Hard delete: the `rm` above parks the copy in the staging Recycle Bin (the CLI has no purge
+        // flag), so this flow clears the bin. `rmdir` removes the group WITH its entries — the same
+        // call the promote merge makes at PromotionRun.ClearRecycleBinAsync. An absent bin is not an
+        // error here either, and for the same reason the merge gives: the file simply has no bin, which
+        // is what a clean staging file looks like.
+        var bin = await cli.RemoveGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, StagingMaintenance.RecycleBinGroupName, ct);
+        if (!bin.Success && !bin.StdErr.Contains("not found", StringComparison.OrdinalIgnoreCase))
+            throw Fail(cfg, "rmdir", bin);
+
+        // Post-removal verification — the same invariant every write path keeps, now stated for a
+        // hard delete: the entry is gone from the ACTIVE listing, and no copy of it is left at a bin
+        // path either. The raw recursive listing is used on purpose: StagingMaintenance.ListEntryPathsAsync
+        // filters bin paths out, so it could never show the copy this flow just cleared.
+        var after = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct);
+        if (after.Any(p => !StagingMaintenance.IsRecycled(p) && p == entryPath))
             throw new KeePassXCCliException($"Removal verification failed: '{entryPath}' is still in the staged listing.");
+        var parked = after.FirstOrDefault(StagingMaintenance.IsRecycled);
+        if (parked is not null)
+            throw new KeePassXCCliException($"Removal verification failed: the staging Recycle Bin still holds '{parked}' after the bin was cleared.");
 
         DropManifestRecord(paths, entryPath);
         var provenance = ProvenanceStore.Load(paths);
         if (provenance.Remove(entryPath)) provenance.Save(paths);
 
-        return new StagedRemovalReceipt(entryPath, "recycled",
-            "KeePassXC GUI → open the staging database and restore it from the Recycle Bin",
+        return new StagedRemovalReceipt(entryPath, "deleted",
+            "not recoverable from the staging file — stage or generate the entry again",
             DateTimeOffset.UtcNow.ToString("O"));
     }
 

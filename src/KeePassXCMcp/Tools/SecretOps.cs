@@ -5,7 +5,8 @@ namespace KeePassXCMcp.Tools;
 
 /// <summary>Receipt for a staging write that carries a secret VALUE (generate / stage-value /
 /// rotate). Like <see cref="StageReceipt"/> it reports ReplacedRecycledCopy: the superseding of
-/// a copy an earlier vault_staged_remove parked in the staging Recycle Bin is part of what
+/// a copy left in the staging Recycle Bin (by a raw keepassxc-cli `rm` — `vault_staged_remove`
+/// clears that bin) is part of what
 /// happened, and a receipt that stayed silent about it reads like an ordinary update.
 ///
 /// Identity and provenance only: entry path, UUID, origin tag, timestamp. Nothing derived from the
@@ -54,9 +55,9 @@ public static class SecretOps
 
         // The same add-vs-collision decision as every other staging write. This path deliberately has no
         // update verb: regenerating over a LIVE entry is vault_rotate's job, and the shared refusal names
-        // that remedy. A copy an earlier vault_staged_remove parked at this title must never send the
-        // caller to vault_rotate (rotation needs a live entry), so that case is purged and the create
-        // retried — superseded, not refused.
+        // that remedy. A copy parked at this title in the staging bin (by a raw keepassxc-cli `rm`) must
+        // never send the caller to vault_rotate (rotation needs a live entry), so that case is purged and
+        // the create retried — superseded, not refused.
         var outcome = await StagingOps.CreateOrUpdateAsync(
             cfg, cli, staging, entryPath,
             "add -g",

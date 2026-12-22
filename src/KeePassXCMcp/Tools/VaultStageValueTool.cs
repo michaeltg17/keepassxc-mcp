@@ -17,8 +17,9 @@ public static class VaultStageValueTool
         "'seen-by-model' and listed by vault_audit as exposed (or prefer piping: `echo … | " +
         "keepassxc-mcp stage --label …` keeps it out of the conversation entirely). The value is " +
         "never echoed back in the receipt; the file is left untouched. If that label was discarded " +
-        "earlier by vault_staged_remove, the parked copy is superseded and the entry is created " +
-        "live again — the receipt and this text both say so (ReplacedRecycledCopy: true). " +
+        "earlier, this creates it live again - a copy left in the staging Recycle Bin (a raw " +
+        "keepassxc-cli `rm`; vault_staged_remove clears that bin) is superseded, and the receipt and " +
+        "this text both say so (ReplacedRecycledCopy: true). " +
         "Staged only; promote to move it into the vault.")]
     public static async Task<string> RunAsync(
         [Description("Entry label path, e.g. 'Services/github-deploy-key'. Groups are created if missing.")] string label,

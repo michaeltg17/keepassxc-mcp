@@ -12,9 +12,10 @@ public static class VaultGenerateTool
         "Create a NEW secret (F1): the password is generated INSIDE keepassxc-cli and staged " +
         "directly — you never see or type its value, and nothing has been exposed to any model " +
         "(recorded as provenance 'generated'). Use this instead of inventing keys in the " +
-        "conversation: a key you can see is a key that leaked. If that label was discarded earlier " +
-        "by vault_staged_remove, the parked copy is superseded and the entry is created live again — " +
-        "the receipt and this text both say so (ReplacedRecycledCopy: true). Staged only — promote " +
+        "conversation: a key you can see is a key that leaked. If that label was discarded earlier, " +
+        "this creates it live again - a copy left in the staging Recycle Bin (a raw keepassxc-cli `rm`; " +
+        "vault_staged_remove clears that bin) is superseded, and the receipt and this text both say so " +
+        "(ReplacedRecycledCopy: true). Staged only - promote " +
         "to move it into the main vault. Returns the entry path, its UUID and the provenance tag - " +
         "never the value, never its length or a hash of it. To change an existing entry's value use vault_rotate.")]
     public static async Task<string> RunAsync(

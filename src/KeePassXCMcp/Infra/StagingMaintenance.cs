@@ -32,7 +32,10 @@ public sealed class StagingMaintenance(KeePassXCCli cli, VaultConfig cfg)
         return all.Where(p => !IsRecycled(p)).ToList();
     }
 
-    private static bool IsRecycled(string path) =>
+    /// <summary>Is this a path inside the Recycle Bin? Public because the removal flow verifies its
+    /// own hard delete against the RAW listing (see StagingOps.RemoveStagedAsync) and must not
+    /// re-state the bin-name rule a second time.</summary>
+    public static bool IsRecycled(string path) =>
         path.StartsWith(RecycleBinGroupName + "/", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>kdbx identifies the recycle bin by group UUID; keepassxc-cli's listing only
