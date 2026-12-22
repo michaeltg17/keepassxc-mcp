@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using KeePassXCMcp.Infra;
 using Porta.Pty;
 
 namespace KeePassXCMcp.Tests;

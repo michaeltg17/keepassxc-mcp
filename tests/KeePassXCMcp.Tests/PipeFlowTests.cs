@@ -1,5 +1,4 @@
 using KeePassXCMcp.Infra;
-using ModelContextProtocol.Client;
 
 namespace KeePassXCMcp.Tests;
 

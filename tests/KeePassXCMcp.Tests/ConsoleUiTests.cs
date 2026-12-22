@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text;
 using KeePassXCMcp.Infra;
-using KeePassXCMcp.Tools;
 
 namespace KeePassXCMcp.Tests;
 
