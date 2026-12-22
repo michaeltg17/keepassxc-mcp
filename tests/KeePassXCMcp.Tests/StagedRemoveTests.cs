@@ -4,11 +4,13 @@ using ModelContextProtocol.Protocol;
 
 namespace KeePassXCMcp.Tests;
 
-/// <summary>The staging delete flow (vault_staged_remove): recycle-only disposition,
-/// the exact-path confirm knob, and the sidecar cleanup (manifest record + provenance).
-/// Talks the real MCP protocol to the built exe; recycle-bin presence is proven with a
-/// RAW keepassxc-cli search (listings deliberately hide recycled entries — that absence
-/// is the expected behavior, not proof).</summary>
+/// <summary>The staging delete flow (vault_staged_remove): a hard delete (its `rm` parks a copy,
+/// the flow clears the staging Recycle Bin after it — #64), the exact-path confirm knob, and the
+/// sidecar cleanup (manifest record + provenance). Talks the real MCP protocol to the built exe;
+/// what is and is not in the staging file is proven with a RAW keepassxc-cli search/listing —
+/// our own listing filters Recycle Bin paths out, so its silence proves nothing either way.
+/// The raw-CLI bin semantics that the supersede guards assume are pinned here too, at the CLI
+/// call, so a change in the CLI's behaviour fails where the assumption is stated.</summary>
 public class StagedRemoveTests
 {
     private static string Text(CallToolResult result) =>
@@ -50,8 +52,8 @@ public class StagedRemoveTests
             ["confirm"] = "Inbox/RemoveMe",
         }));
 
-        //Then: the receipt says plainly what happened — recycled, not purged
-        remove.Should().Contain("RECYCLED, not purged").And.Contain("recycled");
+        //Then: the receipt says plainly what happened — deleted, with the bin cleared, not parked
+        remove.Should().Contain("DELETED").And.Contain("\"Disposition\": \"deleted\"");
 
         //Then: no sidecar still advertises it — not the staged listing, not the promotion manifest, not
         // provenance
@@ -62,12 +64,18 @@ public class StagedRemoveTests
         pending!.Entries.Should().NotContain(e => e.Path == "Inbox/RemoveMe");
         ProvenanceStore.Load(harness.Paths).Records.Should().NotContain(r => r.Path == "Inbox/RemoveMe");
 
-        //Then: the recycle claim is proven RAW — keepassxc-cli search still finds the entry parked under
-        // Recycle Bin (a filtered ls would not; that absence is expected, not proof). Recovery is
-        // the KeePassXC GUI.
-        var search = await harness.Cli.SearchAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RemoveMe");
-        Assert.True(search.Success, search.FailureSummary);
-        search.StdOut.Should().Contain("Recycle Bin").And.Contain("RemoveMe");
+        //Then: the delete is proven RAW, not through our own filtered view of the file: the real recursive
+        // listing (`ls -R`, Recycle Bin included) holds no copy of that title anywhere. Before #64 this
+        // asserted the opposite — the entry parked under 'Recycle Bin/RemoveMe'. That difference IS this
+        // card: the CLI's `rm` parks a copy, and the flow now clears the bin after it, so recovery is no
+        // longer a restore — stage or generate the entry again.
+        var raw = await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
+        raw.Should().NotContain("Inbox/RemoveMe")
+            .And.NotContain(p => p.Contains("RemoveMe", StringComparison.OrdinalIgnoreCase));
+
+        //Then: and this flow's own listing agrees — though its silence alone would prove nothing, since
+        // StagingMaintenance.ListEntryPathsAsync drops bin paths by design
+        (await harness.StagedEntryPathsAsync()).Should().NotContain("Inbox/RemoveMe");
     }
 
     [RequiresCliFact]
@@ -133,7 +141,7 @@ public class StagedRemoveTests
             ["entryPath"] = "Inbox/ReStaged",
             ["confirm"] = "Inbox/ReStaged",
         }));
-        remove.Should().Contain("RECYCLED");
+        remove.Should().Contain("DELETED");
         ProvenanceStore.Load(harness.Paths).Records.Should().BeEmpty();
 
         //When the SAME path is staged again with a new value
@@ -192,7 +200,7 @@ public class StagedRemoveTests
             Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
             {
                 ["entryPath"] = "WireGuard/vpn-laptop", ["confirm"] = "WireGuard/vpn-laptop",
-            })).Should().Contain("RECYCLED");
+            })).Should().Contain("DELETED");
 
             //When the same path is re-staged with fresh content — the attachment keeps its NAME so the
             // live copy is provable by the NEW sha256
@@ -203,9 +211,14 @@ public class StagedRemoveTests
                 ["group"] = "WireGuard", ["title"] = "vpn-laptop", ["notes"] = "v2", ["files"] = new[] { conf },
             }));
 
-            //Then: the tool says plainly that a recycled copy was replaced
+            //Then: it creates the entry fresh with the new attachment and claims NO supersede — the discard
+            // cleared the bin, so there was no copy left to supersede. (The positive case, where a copy
+            // really is parked by a raw keepassxc-cli `rm`, is pinned by SecretFlowsTests
+            // GenerateVerb_AfterParkedCopy / StageVerb_PipedValue_AfterParkedCopy. The field bug this test
+            // was written for — a stage that wrote into the recycled copy and listed nothing — is what a
+            // hard delete rules out at the source.)
             restage.Should().Contain("Staged into sandbox").And.Contain(expectedSha)
-                .And.Contain("\"ReplacedRecycledCopy\": true");
+                .And.Contain("\"ReplacedRecycledCopy\": false").And.NotContain("superseded");
 
             //Then: the entry is LIVE — in the real listing, with the new attachment, and
             // the raw database shows exactly one copy, none under Recycle Bin
@@ -219,7 +232,7 @@ public class StagedRemoveTests
     }
 
     [RequiresCliFact]
-    public async Task RestageValue_After_StagedRemove_ReceiptAndTextSayTheCopyWasSuperseded()
+    public async Task RestageValue_After_ARawRemove_ReceiptAndTextSayTheCopyWasSuperseded()
     {
         //Given the value-ingest flows — the 0.4.0-beta.7 drill found this gap in them: vault_stage_entry
         // reported ReplacedRecycledCopy, the value flows did not.
@@ -237,14 +250,13 @@ public class StagedRemoveTests
         first.Should().Contain("Staged into sandbox")
             .And.Contain("\"ReplacedRecycledCopy\": false").And.NotContain("superseded");
 
-        //When that entry is discarded, so a copy now sits in the staging Recycle Bin
-        var discard = Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
-        {
-            ["entryPath"] = "Inbox/WgKey", ["confirm"] = "Inbox/WgKey",
-        }));
-
-        //Then: the discard says plainly that the copy was recycled
-        discard.Should().Contain("RECYCLED");
+        //When the entry is parked in the staging Recycle Bin by a RAW keepassxc-cli rm — what a human
+        // tidying staging does. (It is no longer what vault_staged_remove does: since #64 that flow
+        // clears the bin, and the matching case is RestageValue_After_StagedRemove_ClaimsNoSupersede.)
+        (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/WgKey"))
+            .Success.Should().BeTrue();
+        var parked = await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
+        parked.Should().Contain("Recycle Bin/WgKey");
 
         //When the same label is staged again with a new value
         var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
@@ -266,10 +278,50 @@ public class StagedRemoveTests
     }
 
     [RequiresCliFact]
+    public async Task RestageValue_After_StagedRemove_ClaimsNoSupersede_BecauseTheDiscardLeftNothing()
+    {
+        //Given a staged value that was then discarded through the tool — the flow whose default changed
+        // in #64: its rm parks a copy, the flow clears the bin after it
+        using var harness = await VaultHarness.CreateAsync();
+        await using var client = await ConnectAsync(harness);
+        Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        {
+            ["label"] = "Inbox/HardDelete", ["value"] = "before-value",
+        })).Should().Contain("Staged into sandbox");
+        Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+        {
+            ["entryPath"] = "Inbox/HardDelete", ["confirm"] = "Inbox/HardDelete",
+        })).Should().Contain("DELETED");
+
+        //Then (the measurement this card is about): the RAW listing shows no copy at all — not the entry,
+        // not a parked one
+        var raw = await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
+        raw.Should().NotContain("Inbox/HardDelete").And.NotContain("Recycle Bin/HardDelete");
+
+        //When the same label is staged again
+        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        {
+            ["label"] = "Inbox/HardDelete", ["value"] = "after-value",
+        }));
+
+        //Then: it is created fresh and the receipts do not claim a supersede they did not do
+        restage.Should().Contain("Staged into sandbox")
+            .And.Contain("\"ReplacedRecycledCopy\": false").And.NotContain("superseded");
+        (await harness.ReadStagedValueAsync("Inbox/HardDelete")).Should().Be("after-value");
+    }
+
+    [RequiresCliFact]
     public async Task RecycleSemantics_BinPathPurgeFreesThePathForRecreate()
     {
-        //Given the raw-CLI semantics the re-stage recovery is built on: an entry staged into the
-        // staging database and then removed from it.
+        //Given the raw-CLI semantics the supersede guards assume: an entry staged into the staging
+        // database and then removed from it, with no flow of ours involved.
+        //
+        // This is where those CLI facts live, on purpose. The purge branch in
+        // StagingOps.CreateOrUpdateAsync exists for a keepassxc-cli variant whose `add` DOES collide with
+        // Recycle Bin contents; measured against the CLI here (and pinned by
+        // BinCopyDoesNotCollideWithAnAdd_AtTheOriginalPath below), today's `add` does not collide, and
+        // since #64 no flow of ours leaves a bin copy at all. So the branch is insurance for a hypothetical
+        // variant, and if the CLI ever changes, that test fails at the CLI call — not in production code.
         using var harness = await VaultHarness.CreateAsync();
         await harness.StageAsync("Inbox", "Pinned", "v1");
         (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Pinned"))
@@ -301,5 +353,35 @@ public class StagedRemoveTests
         //Then: it succeeds, and the entry is live and listed — the purge freed the path
         recreate.Success.Should().BeTrue();
         (await harness.StagedEntryPathsAsync()).Should().Contain("Inbox/Pinned");
+    }
+
+    [RequiresCliFact]
+    public async Task BinCopyDoesNotCollideWithAnAdd_AtTheOriginalPath()
+    {
+        //Given a copy sitting in the staging Recycle Bin: staged with the real CLI, then removed with the
+        // real CLI. Nothing here goes through vault_staged_remove — since #64 that flow clears the bin, so
+        // the only way to have a bin copy is a raw rm (a human tidying staging does exactly this).
+        using var harness = await VaultHarness.CreateAsync();
+        await harness.StageAsync("Inbox", "Guarded", "v1");
+        (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Guarded"))
+            .Success.Should().BeTrue();
+
+        //Then: the copy is really there (a filtered listing would hide it — that silence proves nothing)
+        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+            .Should().Contain("Recycle Bin/Guarded");
+
+        //When `add` is asked for the ORIGINAL path while that copy sits in the bin
+        var add = await harness.Cli.AddEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Guarded", "v2");
+
+        //Then: it succeeds. The CLI does not collide a create with Recycle-Bin contents — the fact
+        // StagingOps.PurgeParkedCollisionAsync has no way to reach today, and the reason that branch is
+        // insurance for a hypothetical CLI variant rather than a path any flow of ours takes.
+        add.Success.Should().BeTrue();
+
+        //Then: and the two coexist — the entry is live and listed, and the bin copy is untouched. Nothing
+        // purged it, because nothing was asked to.
+        (await harness.StagedEntryPathsAsync()).Should().Contain("Inbox/Guarded");
+        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+            .Should().Contain("Recycle Bin/Guarded");
     }
 }

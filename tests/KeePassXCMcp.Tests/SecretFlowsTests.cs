@@ -94,9 +94,12 @@ public class SecretFlowsTests
     [RequiresCliFact]
     public async Task StageVerb_PipedValue_AfterParkedCopy_SaysTheCopyWasSuperseded()
     {
-        //Given a title whose staged copy was discarded earlier, so a copy sits in the staging
-        // Recycle Bin (the raw `rm` here is exactly what vault_staged_remove does — pinned by
-        // StagedRemoveTests.RecycleSemantics_BinPathPurgeFreesThePathForRecreate)
+        //Given a title whose staged copy sits in the staging Recycle Bin - reached with the raw CLI `rm`,
+        // which is what a human tidying staging does. (Since #64 it is NOT what vault_staged_remove does:
+        // that flow clears the bin after its own rm, so it leaves nothing to supersede - pinned by
+        // StagedRemoveTests.RestageValue_After_StagedRemove_ClaimsNoSupersede. The CLI facts this state
+        // depends on are pinned by StagedRemoveTests.RecycleSemantics_BinPathPurgeFreesThePathForRecreate
+        // and BinCopyDoesNotCollideWithAnAdd_AtTheOriginalPath.)
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Svcs", "parked", "v1");
         (await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/parked"))
@@ -122,7 +125,8 @@ public class SecretFlowsTests
     [RequiresCliFact]
     public async Task GenerateVerb_AfterParkedCopy_SaysTheCopyWasSuperseded()
     {
-        //Given the same parked-copy state, reached by a removal
+        //Given the same parked-copy state, reached the way a human reaches it: a raw `keepassxc-cli rm`
+        // (not vault_staged_remove, which clears the bin since #64)
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Svcs", "parkedgen", "v1");
         (await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/parkedgen"))
