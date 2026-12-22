@@ -54,20 +54,19 @@ public static class SecretOps
         var entryPath = StagingOps.BuildEntryPath(group, title);
 
         // The same add-vs-collision decision as every other staging write. This path deliberately has no
-        // update verb: regenerating over a LIVE entry is vault_rotate's job, and the shared refusal names
-        // that remedy. A copy parked at this title in the staging bin (by a raw keepassxc-cli `rm`) must
-        // never send the caller to vault_rotate (rotation needs a live entry), so that case is purged and
-        // the create retried — superseded, not refused.
-        var outcome = await StagingOps.CreateOrUpdateAsync(
-            cfg, cli, staging, entryPath,
+        // update verb: regenerating over a LIVE entry is vault_rotate's job, and the shared refusal names that
+        // remedy. A copy parked at this title in the staging bin (only a raw keepassxc-cli `rm` leaves one —
+        // `vault_staged_remove` clears the bin) is superseded by the listing check below, not by retrying the
+        // create: at a grouped path the create does not collide with it at all.
+        await StagingOps.CreateOrUpdateAsync(
+            cfg, cli, entryPath,
             "add -g",
             t => cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, t),
             updateVerb: null,
             updateOnCollision: null,
             ct: ct);
-        var superseded = outcome == StageOutcome.Recreated;
 
-        superseded |= await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct);
         var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, Origin.Generated);
         return new SecretReceipt(entryPath, uuid, Origin.Generated, DateTimeOffset.UtcNow.ToString("O"), superseded);
@@ -120,19 +119,20 @@ public static class SecretOps
         // The same decision the entry and generate flows make. A collision here means the staged copy is
         // being updated, not a second entry created. (It used to be remembered in `preexisted` to mark the
         // provenance record "rotated"; nothing distinguishes those any more, because the record holds no
-        // value hash to retire.)
-        var superseded = await StagingOps.CreateOrUpdateAsync(
-            cfg, cli, staging, entryPath,
+        // value hash to retire. Which of the two outcomes this was is not asked here at all since #63: the
+        // only thing that read it was the parked-copy guard that went.)
+        await StagingOps.CreateOrUpdateAsync(
+            cfg, cli, entryPath,
             "add -p",
             t => cli.AddWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, t),
             "edit -p",
             t => cli.EditWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, t),
-            ct: ct) == StageOutcome.Recreated;
+            ct: ct);
 
-        // Verify-after-write (live listing) + supersede any copy an earlier
-        // vault_staged_remove parked at this title — same invariant as StageEntryAsync:
-        // a write the listing cannot see is an error, never a success receipt.
-        superseded |= await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+        // Verify-after-write (live listing) + supersede any copy an earlier raw `keepassxc-cli rm` parked at
+        // this title — same invariant as StageEntryAsync: a write the listing cannot see is an error, never a
+        // success receipt.
+        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct);
 
         var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, origin);
@@ -161,7 +161,7 @@ public static class SecretOps
         if (!edit.Success)
             throw StagingOps.Fail(cfg, "edit -g", edit);
 
-        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
+        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct);
 
         var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
         RecordProvenance(paths, entryPath, uuid, Origin.Generated);
