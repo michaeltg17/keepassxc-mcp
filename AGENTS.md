@@ -52,6 +52,11 @@ Read before making changes in this repo.
   the gate runs that test and passes it (measured: that leg reports 0 skipped, and reported 0 at 77/77
   back on Dec 17). So never write "it skips on Windows" — name the host. What a real terminal emulator
   sends is MANUAL_TEST.md's closing-the-window step and stays there.
+  The mirror of that trap is about the **user**, not the OS: `ci/Dockerfile.test` runs the suite as
+  uid 0, and uid 0 is not refused a write by cleared permission bits. A case that denies a write that
+  way is not denied on the Linux leg — measured, it reported `Exit.Ok` there while the Windows leg
+  reported the refusal. Such a case asks the host whether its own setup holds
+  (`PromoteCliTests.WritesAllowedDespiteReadOnly`) and skips with that fact; it does not name a platform.
 - `reader` and `promote` have ONE way to answer: a keystroke in a real terminal
   (`ApproverConsole`), and they refuse a piped stdin up front. Do not add a line-reading fallback
   back: it would be a second flow no human uses, and it would let a script type a master password
