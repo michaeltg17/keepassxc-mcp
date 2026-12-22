@@ -17,6 +17,10 @@
     <!-- A real pseudo-terminal (ConPTY on Windows, forkpty via a native shim on Linux) for the
          tests that drive a window with keystrokes. Test-only: nothing in src/ depends on it. -->
     <PackageReference Include="Porta.Pty" Version="2.2.5" />
+    <!-- #57: analyzers only, build-time. The test sources are held to the same rules as src/ — the
+         wave is counted across both projects, and what is not wanted is exempted by rule id in
+         .editorconfig, with a reason (#61). -->
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.353" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

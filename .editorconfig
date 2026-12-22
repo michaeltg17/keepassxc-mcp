@@ -1,0 +1,51 @@
+root = true
+
+# #57 (parent #51): the analyzer wave, on purpose. Directory.Build.props turns the analyzers on; this
+# file says what each finding is worth. Two rules this file lives by:
+#
+#   1. Exempt by RULE ID, never by category. Microsoft and Meziantou use the same category names
+#      (Design / Usage / Style / Naming), so `category-Design.severity = none` would silence CA10xx,
+#      CA15xx AND the MA Design rules at once — on this tree that would hide the CA1062 argument
+#      guards (67 findings) and MA0051 (10) in one line. A rule that is not wanted says so by its own
+#      id, below.
+#   2. No TreatWarningsAsErrors yet. That is #61, at the end of the chain, once the tree is clean.
+
+[*.cs]
+
+# Everything the analyzers report becomes a build warning.
+#
+# Measured, because the second line looks like it ought to be the one that matters: on this SDK the
+# global line alone produces the whole wave — with the category line commented out the build reported
+# the identical 4273 findings across the identical 87 rules (probe, reverted). So the category line
+# changes nothing today. It stays because it is the specific statement: if someone ever narrows the
+# global line, the style/IDE rules keep their severity instead of quietly going silent.
+dotnet_analyzer_diagnostic.category-Style.severity = warning
+dotnet_analyzer_diagnostic.severity = warning
+
+# ------------------------------------------------------------------
+# Overlap resolved before any fixing starts (#57).
+#
+# CA2007 and MA0004 report the same missing ConfigureAwait. Counted once per file:line on this commit:
+# CA2007 names 897 await sites, MA0004 names 190 — and MA0004's set is a strict subset, 0 sites of its
+# own. Inside src/ the two rules agree exactly (117 sites each); all 707 of CA2007's extra sites are in
+# test sources. That is the split we want on the merits too: an await in a test method has no
+# synchronization context to come back to, so ConfigureAwait there is decoration, while every await in
+# src/ is named by the rule we keep.
+#
+# So #59 would review the same lines twice if both stayed on, and nothing in src/ is lost by silencing
+# the noisier one. Removing this exemption later would re-add 707 test-code findings asking for an edit
+# we have decided not to make — that is why it is written here, by id.
+# ------------------------------------------------------------------
+dotnet_diagnostic.CA2007.severity = none
+
+# MA0051 (method too long). Written out even though these are the analyzer's own defaults: the budget
+# is a decision this repo made, and a default nobody named is a default that silently changes when the
+# analyzer is upgraded. This rule is never exempted.
+#
+# Measured on this commit it reports 10 sites, not the 6 the parent issue's table lists — the tree grew
+# since that table was written. src/: ValuePipe.cs:46 (86 lines), StagingOps.cs:42 (61),
+# Promoter.cs:29 (198), Reader.cs:223 (215), Reader.cs:442 (294), Program.cs:252 (69),
+# Program.cs:370 (85). Three test methods at 62-69 lines. The reader path is now TWO methods where the
+# table named one, so #54/#55 and #58 must re-split from this list rather than from the table.
+MA0051.maximum_lines_per_method = 60
+MA0051.maximum_statements_per_method = 40

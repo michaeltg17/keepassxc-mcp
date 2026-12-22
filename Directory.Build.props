@@ -1,0 +1,25 @@
+<Project>
+
+  <!--
+    #57 (parent #51): the analyzer plumbing, in one place, for both projects.
+    This file says the analyzers RUN and that their findings are build warnings. What each finding is
+    worth — fix, or exempt with a reason — is decided per rule id in .editorconfig, never here and never
+    by category: Microsoft and Meziantou use the same category names (Design/Usage/Style/Naming), so a
+    category switch silences both rule sets at once and hides the difference.
+
+    Not here on purpose:
+      * TreatWarningsAsErrors — the tree has to be worked down first (#61), and a gate set now would
+        make every commit in the chain red for the same few thousand unrelated reasons.
+      * Central package management (Directory.Packages.props) — out of scope for this chain (#51).
+  -->
+  <PropertyGroup>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <AnalysisMode>AllEnabledByDefault</AnalysisMode>
+    <EnforceCodeAnalysisInBuild>true</EnforceCodeAnalysisInBuild>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- CS1591 (missing XML comment) becomes reportable when a documentation file is generated; it is
+         part of the measured wave and is decided in the chain (#61), not here. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+</Project>
