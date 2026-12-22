@@ -52,27 +52,19 @@ public static class SecretOps
         await PrepareStagingAsync(cfg, cli, staging, group, ct);
         var entryPath = StagingOps.BuildEntryPath(group, title);
 
-        var add = await cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, ct);
-        var superseded = false;
-        if (!add.Success)
-        {
-            if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase))
-            {
-                // a parked (removed) copy at this title must never block a fresh generate —
-                // "use vault_rotate" would be wrong: rotation targets a live entry
-                if (await StagingOps.PurgeParkedCollisionAsync(cfg, cli, staging, entryPath, ct))
-                {
-                    superseded = true;
-                    var retry = await cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, ct);
-                    if (!retry.Success)
-                        throw new KeePassXCCliException("add -g failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
-                }
-                else
-                    throw new InvalidOperationException($"An entry already exists at '{entryPath}'. Use vault_rotate to replace its password.");
-            }
-            else
-                throw new KeePassXCCliException("add -g failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
-        }
+        // The same add-vs-collision decision as every other staging write. This path deliberately has no
+        // update verb: regenerating over a LIVE entry is vault_rotate's job, and the shared refusal names
+        // that remedy. A copy an earlier vault_staged_remove parked at this title must never send the
+        // caller to vault_rotate (rotation needs a live entry), so that case is purged and the create
+        // retried — superseded, not refused.
+        var outcome = await StagingOps.CreateOrUpdateAsync(
+            cfg, cli, staging, entryPath,
+            "add -g",
+            t => cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, t),
+            updateVerb: null,
+            updateOnCollision: null,
+            ct: ct);
+        var superseded = outcome == StageOutcome.Recreated;
 
         superseded |= await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
         var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
