@@ -265,35 +265,22 @@ public static class ReaderRunner
             return 1;
         }
 
-        // Password: the ls-probe IS the credential check, so nothing is read from the main vault until
-        // a typed password passed it. No attempt budget (#66) — the same prompt comes back after every
-        // wrong answer, and an empty one (an accidental Enter, or Esc) is reported and costs nothing.
-        // Ctrl+C is the only give-up gesture (Program.cs: exit 0, no session ever opened); a terminal
-        // that goes away mid-typing is the other end.
-        var password = string.Empty;
-        while (true)
+        // Password: asked by the shared window prompt (HumanWindow.TryMainVaultPasswordAsync) with the same
+        // words the promote window uses, and checked HERE by the ls-probe, which IS the credential check —
+        // nothing is read from the main vault until a typed password passed it. No attempt budget (#66): the
+        // same prompt comes back after every wrong answer, and an empty one (an accidental Enter, or Esc) is
+        // reported and costs nothing. Ctrl+C is the only give-up gesture (Program.cs: exit 0, no session ever
+        // opened); a terminal that goes away mid-typing is the other end, and it is the no-op below.
+        var asked = await HumanWindow.TryMainVaultPasswordAsync(
+            ui, cfg,
+            "ctrl+c gives up · unlocking READS ONLY · no vault write can happen here",
+            entered => cli.UnlockProbeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, ct));
+        if (asked is not MainVaultPromptResult.Accepted unlocked)
         {
-            const string passwordPrompt = "Master password for the main vault (input hidden): ";
-            ui.PromptBox(passwordPrompt, "ctrl+c gives up · unlocking READS ONLY · no vault write can happen here");
-            var entered = ApproverConsole.ReadPassword(ui.Rich ? "" : passwordPrompt);
-            if (entered is null)
-            {
-                ui.Line("The terminal went away at the password prompt — exiting.", Tone.Warning);
-                return 1;
-            }
-            if (entered.Length == 0)
-            {
-                ui.Line("Empty password — not tried against the vault.", Tone.Warning);
-                continue;
-            }
-            var probe = await cli.UnlockProbeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, ct);
-            if (probe.Success)
-            {
-                password = entered;
-                break;
-            }
-            ui.Line("Attempt failed: " + Redact.Apply(probe.FailureSummary, cfg.KnownSecrets), Tone.Error);
+            ui.Line("The terminal went away at the password prompt — exiting.", Tone.Warning);
+            return 1;
         }
+        var password = unlocked.Password;
 
         // Declared outside the try so the finally below can reach it: no `clip` child of this
         // session may outlive it. See ClipboardCopies.FinishAtSessionEndAsync.

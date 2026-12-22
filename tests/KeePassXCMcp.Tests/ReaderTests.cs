@@ -161,6 +161,44 @@ public class ReaderTests
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
 
+    /// <summary>The other ending a password prompt has besides a match: the window's input closing. This
+    /// mode says it in its own words — a read session has no staging vault and no pending request, so it
+    /// says it is exiting rather than "Nothing changed" (#53 keeps that message per-mode, and the shared
+    /// prompt deliberately hands the ending back to the caller). Like promote's twin case, this asks its
+    /// host whether the closed input reached the child instead of assuming it: measured on this desktop and
+    /// on both CI pty hosts it does not, and a window that keeps its question open when nothing ended it is
+    /// correct behaviour, not a failure to report against the app.</summary>
+    [RequiresPtyFact]
+    public async Task Reader_ClosedInputAtThePasswordPrompt_ExitsInItsOwnWords_LeavesNoSession()
+    {
+        //Given a reader window that asked for the master password and honestly refused one wrong answer
+        using var h = await VaultHarness.CreateAsync();
+        using var window = await PtyTerminal.StartAsync(h, "reader");
+
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the reader's Enter gate", 60);
+        await window.PressAsync("\r");
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt), "the master-password prompt", 30);
+        await window.PressAsync("totally-wrong-reader-password\r");
+        await window.WaitUntilShownAsync("Attempt failed", "the honest answer to a wrong password", 30);
+
+        //When the input path itself ends: no further answer is possible, and the window may not invent a
+        // password for the human.
+        await window.CloseInputAsync();
+
+        if (!window.WaitForExit(15_000))
+            Assert.Skip("this host's pty does not deliver a closed input to the child: the window was still waiting at its prompt");
+
+        //Then: this mode's own ending — its exit code and its words, not promote's. "Nothing changed" names
+        // a staging vault and a pending request, and this window never had either.
+        window.ExitCode.Should().Be(1);
+        window.Text.Should().Contain("went away at the password prompt").And.Contain("exiting");
+        window.Text.Should().NotContain("Nothing changed");
+
+        //Then: no session file was written, so the agent's next read says plainly that none is open
+        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("a reader that never unlocked has no session");
+        File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
+    }
+
     [RequiresPtyFact]
     public async Task Reader_OrphanGuard_ExitsWhenServerPidGone()
     {

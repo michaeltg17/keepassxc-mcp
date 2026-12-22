@@ -57,4 +57,73 @@ public static class HumanWindow
         if (includeStaging)
             ui.Line($"staging    : {cfg.StagingVaultPath}", Tone.Muted);
     }
+
+    /// <summary>The words both windows ask the master password with — identical on purpose, because the
+    /// question is the same question ("which vault am I unlocking, and how is it hidden?"). Only the
+    /// hint inside the prompt card differs, and the caller supplies it: a promote window says nothing is
+    /// written until a password passes, a reader window says unlocking reads only.</summary>
+    public const string MainVaultPasswordPrompt = "Master password for the main vault (input hidden): ";
+
+    /// <summary>Asks for the main-vault password and checks every typed answer against the vault, in one
+    /// loop, until a password passes or the window's input ends. Both human windows go through here; what
+    /// stays in each caller is its own credential check (<paramref name="verifyAsync"/>) and its own
+    /// words for "the terminal went away", which are honestly different: a promote run keeps staging and
+    /// the request, a read session just closes.
+    ///
+    /// Asking and verifying stay in the SAME loop on purpose. The check is a read-only call against the
+    /// current main vault (a <c>merge --dry-run</c>, an <c>ls</c>), so it is simultaneously the credential
+    /// probe and the work the human is about to review: nothing touches the main vault until a typed
+    /// password has passed it, and a retry re-checks against a vault that may have changed in between. A
+    /// separate "collect the password" step would break that, which is why this method owns both halves
+    /// rather than just the prompt.
+    ///
+    /// There is no attempt count, no budget and no give-up of its own (#66): an empty answer (an
+    /// accidental Enter or Esc) is reported and costs nothing, because it is never tried against the vault;
+    /// a wrong one is reported with its redacted reason and the same prompt comes back. Ctrl+C does not
+    /// reach this method — the signal handler in <c>Program.cs</c> owns it (promote exits 130, the reader
+    /// exits 0), so nothing here tries to observe it either, and no <c>CancellationToken</c> is taken: a
+    /// blocked masked read cannot be cancelled mid-keystroke, and passing a token this loop could not act
+    /// on would be a parameter that only looks like a guarantee.</summary>
+    public static async Task<MainVaultPromptResult> TryMainVaultPasswordAsync(
+        ConsoleUi ui, VaultConfig cfg, string richHint, Func<string, Task<CliResult>> verifyAsync)
+    {
+        while (true)
+        {
+            ui.PromptBox(MainVaultPasswordPrompt, richHint);
+            var entered = ApproverConsole.ReadPassword(ui.Rich ? "" : MainVaultPasswordPrompt);
+            if (entered is null)
+                return new MainVaultPromptResult.InputClosed();
+
+            if (entered.Length == 0)
+            {
+                // Not tried against the vault (it would be a wasted unlock), and it spends nothing: there
+                // is no budget to run out of. This is the accidental-Enter case the old cap punished.
+                ui.Line("Empty password — not tried against the vault.", Tone.Warning);
+                continue;
+            }
+
+            var probe = await verifyAsync(entered);
+            if (probe.Success)
+                return new MainVaultPromptResult.Accepted(entered, probe);
+
+            // The same words in both windows, because what a person needs is the fact and the reason:
+            // this answer was tried, it was refused, and the reason is redacted so nothing the vault
+            // knows reaches the screen.
+            ui.Line("Attempt failed: " + Redact.Apply(probe.FailureSummary, cfg.KnownSecrets), Tone.Error);
+        }
+    }
+}
+
+/// <summary>How the main-vault password prompt ended: a password the calling mode's own credential check
+/// accepted, or the window's input ending first. Two cases, not three (#66) — the prompt does not run out
+/// of attempts, and Ctrl+C is handled outside it.</summary>
+public abstract record MainVaultPromptResult
+{
+    /// <summary>A typed password passed the check. <paramref name="LastProbe"/> is that passing result —
+    /// for <c>promote</c> it is the dry-run diff the human reviews next, so the probe is never run twice.</summary>
+    public sealed record Accepted(string Password, CliResult LastProbe) : MainVaultPromptResult;
+
+    /// <summary>The window's input ended while the password was being asked for (a terminal that went away).
+    /// Nothing was read from or written to the main vault; the mode maps this to its own clean no-op.</summary>
+    public sealed record InputClosed : MainVaultPromptResult;
 }

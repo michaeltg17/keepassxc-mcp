@@ -117,59 +117,41 @@ public static class Promoter
                 ui.Line("Excluded removed (Recycle Bin) copies from the merge — real staging untouched, they are not part of the promotion.", Tone.Muted);
 
             // ─── main-vault password scope ───────────────────────────────────────────────
-            // The password name exists inside this block and nowhere after it. It is read by the
-            // password loop, used by the dry-run, the merge and the verification, and then it cannot
-            // be written again: handing the main password to a staging call (which must use
+            // The password name exists inside this block and nowhere after it. It arrives from the shared
+            // prompt below, is used by the dry-run, the merge and the verification, and then it cannot be
+            // written again: handing the main password to a staging call (which must use
             // cfg.StagingPassword) stops being a convention to remember and becomes a compile error.
             // A bare block is the whole mechanism — it costs nothing and cannot drift out of sync the
             // way a `finally { password = string.Empty; }` did: that store was a no-op dressed as a
             // security measure. .NET strings are immutable, and the value had already been copied into
             // the stdin write path of every CLI child, so nothing here ever erased anything.
             {
-                // Password: the dry-run doubles as a READ-ONLY credential probe — nothing is written
-                // to the main vault until a typed password has passed it, and every try re-runs it
-                // against the current main vault. There is NO attempt budget (#66): a wrong answer is
-                // reported and the same prompt comes back, because a run that never merged already
-                // keeps staging and the request — the cap never limited the human's chances, it only
-                // ended one sitting, and an accidental Enter or Esc (which arrives here as an empty
-                // answer) spent budget without ever touching the vault. Ctrl+C is the only give-up
-                // gesture (Program.cs: exit 130, nothing written); a terminal that goes away mid-typing
-                // is the other end, and it aborts as a clean no-op. The loop has no exit but a match.
-                var password = string.Empty;
-                CliResult dryRun; // assigned on the loop's only way out — see the check below
-                while (true)
+                // Password: asked by the shared window prompt (HumanWindow.TryMainVaultPasswordAsync) with the
+                // same words the reader window uses, and checked HERE by the dry-run, which doubles as the
+                // READ-ONLY credential probe — nothing is written to the main vault until a typed password
+                // has passed it, and every try re-runs it against the current main vault. There is NO attempt
+                // budget (#66): a wrong answer is reported and the same prompt comes back, because a run that
+                // never merged already keeps staging and the request — the cap never limited the human's
+                // chances, it only ended one sitting, and an accidental Enter or Esc (which arrives here as an
+                // empty answer) spent budget without ever touching the vault. Ctrl+C is the only give-up
+                // gesture (Program.cs: exit 130, nothing written); a terminal that goes away mid-typing is
+                // the other end, and it aborts as the clean no-op below.
+                var asked = await HumanWindow.TryMainVaultPasswordAsync(
+                    ui, cfg,
+                    "ctrl+c gives up · nothing is written until a password passes",
+                    async entered =>
+                    {
+                        ui.Line();
+                        ui.Line("merge --dry-run (computed now against the current main vault):", Tone.Muted);
+                        return await cli.MergeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct);
+                    });
+                if (asked is not MainVaultPromptResult.Accepted unlocked)
                 {
-                    const string passwordPrompt = "Master password for the main vault (input hidden): ";
-                    ui.PromptBox(passwordPrompt, "ctrl+c gives up · nothing is written until a password passes");
-                    var entered = ApproverConsole.ReadPassword(ui.Rich ? "" : passwordPrompt);
-                    if (entered is null)
-                    {
-                        ui.Line("The terminal went away at the password prompt — aborting. Nothing changed.", Tone.Warning);
-                        return Exit.Denied;
-                    }
-                    if (entered.Length == 0)
-                    {
-                        // Not tried against the vault (a wasted unlock), and it costs nothing: there is
-                        // no budget to spend. This is the accidental-Enter case the cap used to punish.
-                        ui.Line("Empty password — not tried against the vault.", Tone.Warning);
-                        continue;
-                    }
-
-                    ui.Line();
-                    ui.Line("merge --dry-run (computed now against the current main vault):", Tone.Muted);
-                    var probe = await cli.MergeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct);
-                    if (probe.Success)
-                    {
-                        // The one way out of this loop: a typed password that the read-only probe
-                        // accepted. The same result is the diff the human reviews below, so nothing is
-                        // computed twice and nothing was written to the main vault yet.
-                        password = entered;
-                        dryRun = probe;
-                        break;
-                    }
-
-                    ui.Line("Attempt failed: " + Redact.Apply(probe.FailureSummary, cfg.KnownSecrets), Tone.Error);
+                    ui.Line("The terminal went away at the password prompt — aborting. Nothing changed.", Tone.Warning);
+                    return Exit.Denied;
                 }
+                var password = unlocked.Password;
+                var dryRun = unlocked.LastProbe; // the diff the human reviews below: the probe is not run twice
 
                 // The dry-run diff itself: stdout, raw bytes when piped; +/- diff colors on a terminal.
                 ConsoleUi.ForStdout().Diff(dryRun.StdOut
