@@ -215,77 +215,158 @@ public static class ReaderProtocol
 /// <summary>The HUMAN side (`keepassxc-mcp reader`), run in a real terminal window.
 /// Reads the master password interactively (masked, and asked again after every answer that the
 /// ls-probe rejects — the ls-probe doubles as the credential check; Ctrl+C gives up, #66), then
-/// services the file protocol until close/idle/orphan.</summary>
+/// services the file protocol until close/idle/orphan.
+///
+/// The entry point and the serving of one protocol command live here. The run itself — the introduction,
+/// the two refusals, the password prompt, the session file, the poll loop, the close summary and the
+/// session-end cleanup — is <see cref="ReaderSessionRun"/>, one named phase per step. It is nested rather
+/// than a sibling type because the session's records (ClipboardCopies, CopyConsent, PipeConsent,
+/// ReadLedger) are nested here too: they are this window's state, not types anything else constructs.
+/// </summary>
 public static class ReaderRunner
 {
     private const int PollMs = 200;
 
-    public static async Task<int> RunAsync(VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli,
-        int serverPid = 0, int idleMinutes = ReaderProtocol.DefaultIdleMinutes, CancellationToken ct = default)
-    {
-        // A reader window is a terminal-only experience; on a pipe this is today's exact text.
-        var ui = ConsoleUi.ForStderr();
-        // The one thing this window must make unmistakable: it READS, it never writes. The identity
-        // banner itself is the shared one (HumanWindow) — same binary, same sha256, same promise — and
-        // this mode's own words are the title line and the capability list that follows it.
-        await HumanWindow.PrintIdentityBannerAsync(ui,
-            "keepassxc-mcp reader — main-vault read session (reads only; a vault write can never happen here)", ct);
-        // Honest capability list — the clipboard lines are new with F6/INV-G, so they are stated
-        // up front rather than discovered by surprise at the first copy. The pipe lines are new with
-        // F13 and stated the same way: a human has to know a command may run before the first ask.
-        ui.Line("what this session CAN do : read entry metadata · put ONE entry's password on your clipboard for a paste", Tone.Muted);
-        ui.Line($"                       (only an entry you have allowed, one entry at a time; each copy clears itself after {ReaderProtocol.DefaultClipboardTtlSeconds} s;", Tone.Muted);
-        ui.Line("                         every allow, every copy and every clear is logged in this window)", Tone.Muted);
-        ui.Line("                       · run ONE command you allowed with ONE entry's password on its STANDARD INPUT", Tone.Muted);
-        ui.Line("                       (you see that exact command before you allow it, and its output comes back to the agent", Tone.Muted);
-        ui.Line("                        with the value masked; every ask and every run is logged here)", Tone.Muted);
-        ui.Line("what it can NEVER do    : write the vault · read your clipboard back · copy any entry you did not allow", Tone.Muted);
-        ui.Line("                        · give a password to a command as an argument or an environment variable", Tone.Muted);
-        ui.Line();
-        HumanWindow.WaitForGoAhead(
-            ui,
-            "Press Enter in this window to begin (nothing has been read yet): ",
-            "READ session · reads only · no vault write can happen here");
-        HumanWindow.ShowVaultIdentity(ui, cfg, includeStaging: false);
+    /// <summary>Runs one read session in a human window and returns its process exit code: 0 when a session
+    /// opened and ended on purpose (close, idle, orphan guard, Ctrl+C), 1 when this window refused to open.
+    /// The phases are <see cref="ReaderSessionRun"/>; keeping this signature unchanged is what lets them have
+    /// names without anything outside — Program.cs, the tests, the file protocol — having to change.</summary>
+    public static Task<int> RunAsync(VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli,
+        int serverPid = 0, int idleMinutes = ReaderProtocol.DefaultIdleMinutes, CancellationToken ct = default) =>
+        new ReaderSessionRun(cfg, paths, cli, serverPid, idleMinutes).RunAsync(ct);
 
-        if (!File.Exists(cfg.MainVaultPath))
+    /// <summary>One run of `keepassxc-mcp reader`: a window that reads the main vault and never writes it.
+    /// This is <see cref="ReaderRunner.RunAsync"/> with its phases given the names they already had — the
+    /// window's own introduction, the two reasons this window refuses to open, the shared password prompt (#53)
+    /// checked by the ls-probe, the session file, the poll loop that answers the file protocol, the close
+    /// summary, and the last thing the session does on every exit (stop its `clip` children, remove its own
+    /// session record).
+    ///
+    /// Like <see cref="PromotionRun"/>, this exists so the run can be read in order: <see cref="RunAsync"/> is
+    /// short and every way out of it is visible there. Nothing about what a reader window says or does moved on
+    /// the way here — the phases are the ones a reader of <c>ReaderTests</c> would already describe (open,
+    /// serve, close by request / idle / orphan guard), and those tests are what says whether they are.
+    ///
+    /// Two lifetimes deliberately stay in <see cref="RunAsync"/> rather than becoming fields:
+    ///
+    /// 1. the main-vault password's name. It arrives from the prompt below and is handed to exactly two things —
+    ///    the command serving, and the session-end cleanup that stops a `clip` child with it. The summary, which
+    ///    is what a human reads to learn what the session exposed, cannot see it at all.
+    /// 2. the <c>try</c>/<c>finally</c> around the session. Its <c>finally</c> runs on EVERY exit (close, idle,
+    ///    orphan guard, Ctrl+C), and that is the window's promise: every copy and every clear either happened
+    ///    while this window was open to say so, or is finished before the window closes.</summary>
+    private sealed class ReaderSessionRun(VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli, int serverPid, int idleMinutes)
+    {
+        // stderr carries the session's whole log — every ask, allow, copy, clear and refusal is written here on
+        // purpose (INV-G: a human must be able to see what the agent did with the vault). The prompts themselves
+        // go through ApproverConsole (one key, masked echo), and a piped stdin was refused before this point.
+        private readonly ConsoleUi ui = ConsoleUi.ForStderr();
+
+        // The session's records, for exactly as long as the session runs: what the human allowed (per entry for
+        // the clipboard, per entry+command for a pipe), what was looked at, and what is on the clipboard now.
+        // The close summary reads these, which is why they belong to the run and not to the poll loop.
+        private readonly ClipboardCopies copies = new();
+        private readonly CopyConsent consent = new();
+        private readonly PipeConsent pipes = new();
+        private readonly ReadLedger reads = new();
+        private DateTimeOffset openedUtc;
+        private int readsServed;
+
+        public async Task<int> RunAsync(CancellationToken ct)
         {
-            ui.Line($"Main vault not found at {cfg.MainVaultPath}. Nothing to read.", Tone.Error);
-            return 1;
+            await PrintWindowIntroAsync(ct);
+
+            // Both refusals come BEFORE a master key is asked for, so nobody types one into a window that was
+            // never going to work. Both exit 1, like every reader refusal.
+            if (RefuseIfMainVaultMissing()) return 1;
+            if (RefuseIfAnotherReaderOpen()) return 1;
+
+            var password = await AskForMainVaultPasswordAsync(ct);
+            if (password is null) return 1;
+
+            try
+            {
+                OpenSessionFile();
+                PrintSessionOpenedBanner();
+                return await ServeSessionAsync(password, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return 0;
+            }
+            finally
+            {
+                await FinishSessionAsync(password);
+            }
         }
 
-        // One reader per config, always. Two windows would share one request queue and each hold
-        // its OWN copy permissions, so an entry allowed in one could be refused by the other —
-        // confusing in a way the human cannot see. Checked before the password prompt, so nobody
-        // types a master key into a window that was never going to work.
-        if (ReaderProtocol.TryGetLiveSession(paths, out var other))
+        /// <summary>Who is asking, and what this window can and cannot do — the capability list is stated up
+        /// front rather than discovered by surprise at the first copy, because the clipboard lines (F6/INV-G) and
+        /// the pipe lines (F13) both describe things a human has to know before the first ask. The banner and the
+        /// Enter gate are the shared ones (HumanWindow); this mode's own words are the title line and the list
+        /// that follows it.</summary>
+        private async Task PrintWindowIntroAsync(CancellationToken ct)
         {
+            await HumanWindow.PrintIdentityBannerAsync(ui,
+                "keepassxc-mcp reader — main-vault read session (reads only; a vault write can never happen here)", ct);
+            ui.Line("what this session CAN do : read entry metadata · put ONE entry's password on your clipboard for a paste", Tone.Muted);
+            ui.Line($"                       (only an entry you have allowed, one entry at a time; each copy clears itself after {ReaderProtocol.DefaultClipboardTtlSeconds} s;", Tone.Muted);
+            ui.Line("                         every allow, every copy and every clear is logged in this window)", Tone.Muted);
+            ui.Line("                       · run ONE command you allowed with ONE entry's password on its STANDARD INPUT", Tone.Muted);
+            ui.Line("                       (you see that exact command before you allow it, and its output comes back to the agent", Tone.Muted);
+            ui.Line("                        with the value masked; every ask and every run is logged here)", Tone.Muted);
+            ui.Line("what it can NEVER do    : write the vault · read your clipboard back · copy any entry you did not allow", Tone.Muted);
+            ui.Line("                        · give a password to a command as an argument or an environment variable", Tone.Muted);
+            ui.Line();
+            HumanWindow.WaitForGoAhead(
+                ui,
+                "Press Enter in this window to begin (nothing has been read yet): ",
+                "READ session · reads only · no vault write can happen here");
+            HumanWindow.ShowVaultIdentity(ui, cfg, includeStaging: false);
+        }
+
+        /// <summary>Said it and refuses: no vault file to read. True means "this window must not open".</summary>
+        private bool RefuseIfMainVaultMissing()
+        {
+            if (File.Exists(cfg.MainVaultPath)) return false;
+            ui.Line($"Main vault not found at {cfg.MainVaultPath}. Nothing to read.", Tone.Error);
+            return true;
+        }
+
+        /// <summary>Said it and refuses: one reader per config, always. Two windows would share one request
+        /// queue and each hold their OWN copy permissions, so an entry allowed in one could be refused by the
+        /// other — confusing in a way the human cannot see. True means "this window must not open".</summary>
+        private bool RefuseIfAnotherReaderOpen()
+        {
+            if (!ReaderProtocol.TryGetLiveSession(paths, out var other)) return false;
             ui.Line($"Another reader session is already open (pid {other.Pid}, since {other.OpenedAtUtc.ToLocalTime():HH:mm:ss}) — this window will not open.", Tone.Error);
             ui.Line("Two windows cannot share one request queue, and each holds its own copy permissions; close the other first (Ctrl+C in its window, or vault_reader_close).", Tone.Muted);
-            return 1;
+            return true;
         }
 
-        // Password: asked by the shared window prompt (HumanWindow.TryMainVaultPasswordAsync) with the same
-        // words the promote window uses, and checked HERE by the ls-probe, which IS the credential check —
-        // nothing is read from the main vault until a typed password passed it. No attempt budget (#66): the
-        // same prompt comes back after every wrong answer, and an empty one (an accidental Enter, or Esc) is
-        // reported and costs nothing. Ctrl+C is the only give-up gesture (Program.cs: exit 0, no session ever
-        // opened); a terminal that goes away mid-typing is the other end, and it is the no-op below.
-        var asked = await HumanWindow.TryMainVaultPasswordAsync(
-            ui, cfg,
-            "ctrl+c gives up · unlocking READS ONLY · no vault write can happen here",
-            entered => cli.UnlockProbeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, ct));
-        if (asked is not MainVaultPromptResult.Accepted unlocked)
+        /// <summary>Asks the shared window prompt (#53) with the same words the promote window uses, and checks
+        /// each answer HERE by the ls-probe, which IS the credential check — nothing is read from the main vault
+        /// until a typed password passed it. No attempt budget (#66): the same prompt comes back after every
+        /// wrong answer, and an empty one (an accidental Enter, or Esc) is reported and costs nothing. Ctrl+C is
+        /// the only give-up gesture (Program.cs: exit 0, no session ever opened); a terminal that goes away
+        /// mid-typing is the other end, and returns null here — before any session file exists, so the caller's
+        /// exit is a clean no-op.</summary>
+        private async Task<string?> AskForMainVaultPasswordAsync(CancellationToken ct)
         {
-            ui.Line("The terminal went away at the password prompt — exiting.", Tone.Warning);
-            return 1;
-        }
-        var password = unlocked.Password;
+            var asked = await HumanWindow.TryMainVaultPasswordAsync(
+                ui, cfg,
+                "ctrl+c gives up · unlocking READS ONLY · no vault write can happen here",
+                entered => cli.UnlockProbeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, ct));
+            if (asked is MainVaultPromptResult.Accepted unlocked) return unlocked.Password;
 
-        // Declared outside the try so the finally below can reach it: no `clip` child of this
-        // session may outlive it. See ClipboardCopies.FinishAtSessionEndAsync.
-        var copies = new ClipboardCopies();
-        try
+            ui.Line("The terminal went away at the password prompt — exiting.", Tone.Warning);
+            return null;
+        }
+
+        /// <summary>Publishes this window as THE live reader session, so the agent side can find it (and a second
+        /// reader window can refuse to open). Written before the "open" banner, so there is no moment where the
+        /// agent is told a session exists that is not yet discoverable.</summary>
+        private void OpenSessionFile()
         {
             ReaderProtocol.WriteAtomic(paths.ReaderSessionFile, new ReaderSession
             {
@@ -294,70 +375,27 @@ public static class ReaderRunner
                 IdleMinutes = idleMinutes,
                 ServerPid = serverPid,
             });
-            var openedUtc = DateTimeOffset.UtcNow;
-            var readsServed = 0;
-            var consent = new CopyConsent();
-            var pipes = new PipeConsent();
-            var reads = new ReadLedger();
-            void SessionSummary()
-            {
-                // Honest close summary — content the plain output never carried, so it
-                // is decoration and lives only on the rich path.
-                if (!ui.Rich) return;
-                ui.Line();
-                using var s = ui.Section("Read session summary");
-                s.Kv("duration", $"{(DateTimeOffset.UtcNow - openedUtc):hh\\:mm\\:ss}", 16, Tone.Muted);
-                s.Kv("reads served", readsServed.ToString(), 16, readsServed > 0 ? Tone.Success : Tone.Muted);
-                s.Kv("vault writes", "0 — this session could not write", 16, Tone.Muted);
-                s.Kv("copy asks", consent.Prompted.ToString(), 16, Tone.Muted);
-                s.Kv("clipboard copies", copies.Total.ToString(), 16, copies.Total > 0 ? Tone.Accent : Tone.Muted);
-                // F13 counted separately from copies on purpose: a command that was given the value
-                // is a different exposure than a paste, and a human reading this summary has to be
-                // able to tell the two apart.
-                s.Kv("pipe asks", pipes.Prompted.ToString(), 16, Tone.Muted);
-                s.Kv("commands run", pipes.Runs.ToString(), 16, pipes.Runs > 0 ? Tone.Accent : Tone.Muted);
-                // What the counts above only imply: WHICH lookups this session answered. A search term
-                // and an entry path are metadata (they are what the agent's own tool results show), and
-                // a value is never in this window's records, so listing them adds no exposure — it closes
-                // the gap between "reads served 4" and a human being able to see what was read.
-                s.Line("looked at:", Tone.Muted);
-                if (reads.Count == 0)
-                    s.Line("  - nothing was looked up: no search, no entry read", Tone.Muted);
-                else
-                {
-                    foreach (var r in reads.Shown()) s.Line($"  - {r}", Tone.Muted);
-                    if (reads.HiddenCount > 0)
-                        s.Line($"  - … {reads.HiddenCount} more not listed here — the protocol files hold the whole exchange", Tone.Muted);
-                }
-                // Per entry, and what the human had allowed for it: "2 copies" is only honest
-                // next to "you had allowed that entry for the session". Each group of rows here is
-                // under its own heading: without one, a list of paths under a list of paths reads as
-                // one list, and these three say different things about the session.
-                s.Line("copies, per entry:", Tone.Muted);
-                foreach (var c in consent.Entries())
-                    s.Line($"  - {c.Path} ×{c.Copies} · your permission: {consent.Describe(c.Grant)}" +
-                        (c.Copies == 0 ? " · never copied" : ""), Tone.Muted);
-                if (consent.Entries().Count == 0)
-                    s.Line(copies.Total > 0 ? "  - (no per-entry record)" : "  - nothing was allowed, so nothing could be copied", Tone.Muted);
-                if (copies.Total > 0)
-                    s.Line("the clipboard is write-only: this session never read it back", Tone.Muted);
-                // Per command, because for a pipe the permission is for the command, not just the
-                // entry — the thing a human is deciding to allow.
-                s.Line("commands, per entry:", Tone.Muted);
-                foreach (var p in pipes.Entries())
-                    s.Line($"  - {p.Path} → {p.Command} ×{p.Runs} · your permission: {pipes.Describe(p.Grant)}" +
-                        (p.Runs == 0 ? " · never run" : ""), Tone.Muted);
-                if (pipes.Entries().Count == 0 && pipes.Runs == 0)
-                    s.Line("  - no command was asked for, so none could run", Tone.Muted);
-                if (pipes.Runs > 0)
-                    s.Line("each run had the password on its standard input only, and its output was masked", Tone.Muted);
-            }
+            openedUtc = DateTimeOffset.UtcNow;
+        }
 
+        /// <summary>What a human needs before the first ask arrives: that the session is open, how long it stays
+        /// open on its own, and what the keys at a consent prompt mean — stated here, not discovered at the
+        /// prompt.</summary>
+        private void PrintSessionOpenedBanner()
+        {
             ui.Line($"Reader session open (idle timeout {idleMinutes} min" +
                 (serverPid > 0 ? $", closes if server pid {serverPid} exits" : "") + "). Ctrl+C closes it.", Tone.Success);
             ui.Line("No entry can be copied to your clipboard, and no command can be given a password, until you allow it — the agent asks, you answer in this window.", Tone.Muted);
             ui.Line("Keys at that prompt: y = this one · a = for the whole session · n = no · any other key does nothing.", Tone.Muted);
+        }
 
+        /// <summary>The session itself: poll the protocol files and answer what arrives, until the human or the
+        /// agent closes it, the idle timeout passes, the server that started this window is gone (orphan guard),
+        /// or Ctrl+C ends the window. The three closes that happen on purpose say so and print the summary first;
+        /// Ctrl+C is not one of them — it is the <c>OperationCanceledException</c> in <see cref="RunAsync"/>, and
+        /// that path prints no summary because the window is gone mid-sentence.</summary>
+        private async Task<int> ServeSessionAsync(string password, CancellationToken ct)
+        {
             var lastActivity = DateTimeOffset.UtcNow;
             while (!ct.IsCancellationRequested)
             {
@@ -375,7 +413,7 @@ public static class ReaderRunner
                     {
                         ReaderProtocol.WriteAtomic(paths.ReaderResultFile, new ReaderResult { Id = cmd.Id, Ok = true, Output = "closed" });
                         ui.Line("Closed by request.", Tone.Success);
-                        SessionSummary();
+                        PrintSessionSummary();
                         return 0;
                     }
 
@@ -395,28 +433,88 @@ public static class ReaderRunner
                 if (DateTimeOffset.UtcNow - lastActivity > TimeSpan.FromMinutes(idleMinutes))
                 {
                     ui.Line($"Idle for {idleMinutes} minutes — closing the reader session.", Tone.Warning);
-                    SessionSummary();
+                    PrintSessionSummary();
                     return 0;
                 }
                 if (serverPid > 0 && !ProcessAlive(serverPid))
                 {
                     ui.Line($"Server pid {serverPid} is gone — closing the reader session (orphan guard).", Tone.Warning);
-                    SessionSummary();
+                    PrintSessionSummary();
                     return 0;
                 }
             }
             return 0;
         }
-        catch (OperationCanceledException)
+
+        /// <summary>The honest close summary: what this session actually did, in the numbers the ledgers hold and
+        /// the paths they name. It is decoration, so it lives only on the rich path — a pipe gets the plain
+        /// ending line, which is what it has always printed.
+        ///
+        /// A method rather than the local function it was: a nested function inside the poll loop is exactly what
+        /// MA0051's statement budget counts, and it could not be reached from any of the three close paths without
+        /// being declared above all of them. It takes no parameters because the state it reports is this run's,
+        /// and it is read only while the run is alive — passing it in would mean re-passing five ledgers to read
+        /// counters that cannot change after the loop has returned.</summary>
+        private void PrintSessionSummary()
         {
-            return 0;
+            if (!ui.Rich) return;
+            ui.Line();
+            using var s = ui.Section("Read session summary");
+            s.Kv("duration", $"{(DateTimeOffset.UtcNow - openedUtc):hh\\:mm\\:ss}", 16, Tone.Muted);
+            s.Kv("reads served", readsServed.ToString(), 16, readsServed > 0 ? Tone.Success : Tone.Muted);
+            s.Kv("vault writes", "0 — this session could not write", 16, Tone.Muted);
+            s.Kv("copy asks", consent.Prompted.ToString(), 16, Tone.Muted);
+            s.Kv("clipboard copies", copies.Total.ToString(), 16, copies.Total > 0 ? Tone.Accent : Tone.Muted);
+            // F13 counted separately from copies on purpose: a command that was given the value
+            // is a different exposure than a paste, and a human reading this summary has to be
+            // able to tell the two apart.
+            s.Kv("pipe asks", pipes.Prompted.ToString(), 16, Tone.Muted);
+            s.Kv("commands run", pipes.Runs.ToString(), 16, pipes.Runs > 0 ? Tone.Accent : Tone.Muted);
+            // What the counts above only imply: WHICH lookups this session answered. A search term
+            // and an entry path are metadata (they are what the agent's own tool results show), and
+            // a value is never in this window's records, so listing them adds no exposure — it closes
+            // the gap between "reads served 4" and a human being able to see what was read.
+            s.Line("looked at:", Tone.Muted);
+            if (reads.Count == 0)
+                s.Line("  - nothing was looked up: no search, no entry read", Tone.Muted);
+            else
+            {
+                foreach (var r in reads.Shown()) s.Line($"  - {r}", Tone.Muted);
+                if (reads.HiddenCount > 0)
+                    s.Line($"  - … {reads.HiddenCount} more not listed here — the protocol files hold the whole exchange", Tone.Muted);
+            }
+            // Per entry, and what the human had allowed for it: "2 copies" is only honest
+            // next to "you had allowed that entry for the session". Each group of rows here is
+            // under its own heading: without one, a list of paths under a list of paths reads as
+            // one list, and these three say different things about the session.
+            s.Line("copies, per entry:", Tone.Muted);
+            foreach (var c in consent.Entries())
+                s.Line($"  - {c.Path} ×{c.Copies} · your permission: {consent.Describe(c.Grant)}" +
+                    (c.Copies == 0 ? " · never copied" : ""), Tone.Muted);
+            if (consent.Entries().Count == 0)
+                s.Line(copies.Total > 0 ? "  - (no per-entry record)" : "  - nothing was allowed, so nothing could be copied", Tone.Muted);
+            if (copies.Total > 0)
+                s.Line("the clipboard is write-only: this session never read it back", Tone.Muted);
+            // Per command, because for a pipe the permission is for the command, not just the
+            // entry — the thing a human is deciding to allow.
+            s.Line("commands, per entry:", Tone.Muted);
+            foreach (var p in pipes.Entries())
+                s.Line($"  - {p.Path} → {p.Command} ×{p.Runs} · your permission: {pipes.Describe(p.Grant)}" +
+                    (p.Runs == 0 ? " · never run" : ""), Tone.Muted);
+            if (pipes.Entries().Count == 0 && pipes.Runs == 0)
+                s.Line("  - no command was asked for, so none could run", Tone.Muted);
+            if (pipes.Runs > 0)
+                s.Line("each run had the password on its standard input only, and its output was masked", Tone.Muted);
         }
-        finally
+
+        /// <summary>The last thing the session does, on EVERY exit (close, idle, orphan guard, Ctrl+C): no
+        /// `clip` child of this session may still be running when it goes. Stopping them here is what keeps the
+        /// window's promise true — every copy and every clear either happened while this window was open to say
+        /// so, or is finished here, before the window closes. Then this window removes its own session record —
+        /// and only its own, in case another reader opened after this one's last check (a session file that
+        /// names a different pid stays for that window to clean up).</summary>
+        private async Task FinishSessionAsync(string password)
         {
-            // Last thing the session does, on EVERY exit (close, idle, orphan guard, Ctrl+C): no
-            // `clip` child of this session may still be running when it goes. Stopping them here is
-            // what keeps the window's promise true — every copy and every clear either happened while
-            // this window was open to say so, or is finished here, before the window closes.
             await copies.FinishAtSessionEndAsync(cli, cfg, password, ui);
             if (File.Exists(paths.ReaderSessionFile))
             {
@@ -425,6 +523,7 @@ public static class ReaderRunner
             }
         }
     }
+
 
     private static async Task<ReaderResult> ServiceAsync(VaultConfig cfg, KeePassXCCli cli, string password, ReaderCommand cmd,
         ClipboardCopies copies, CopyConsent consent, PipeConsent pipes, ConsoleUi ui, CancellationToken ct)
