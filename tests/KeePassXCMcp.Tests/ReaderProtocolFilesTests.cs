@@ -42,30 +42,51 @@ public class ReaderProtocolFilesTests
         }
     }
 
+    /// <summary>The value every part of this fixture shares: three entries in one group, one value. With three
+    /// entries carrying it, one lookup proves the whole flow ran, and a single leaked byte in any file is
+    /// enough to fail the scan. Named here because the fixture, the control and the assertions below must all
+    /// name the same string — a value that only exists inside one method body cannot be checked against the
+    /// control helper.</summary>
+    private const string ProtocolSecret = "protocol-file-bytes-77";
+
+    /// <summary>Builds the fixture: three entries sharing one value in one group.</summary>
+    private static async Task AddThreeEntriesSharingOneValueAsync(VaultHarness h)
+    {
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
+        foreach (var name in new[] { "SecretAlpha", "SecretBeta", "SecretGamma" })
+        {
+            var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+                $"Inbox/{name}", new Secret(ProtocolSecret), "shared-value probe", null, null);
+            Assert.True(add.Success, add.FailureSummary);
+        }
+    }
+
+    /// <summary>The control, kept separate from the protocol below on purpose: raw keepassxc-cli sees the whole
+    /// flow — search finds every entry by path, and a separate CLI child prints the value itself — so the
+    /// absence of the value in the protocol files is the protocol's doing, not an empty vault. The value is
+    /// read by VaultValueReader rather than by the product's own CLI wrapper: this control is meant to be
+    /// independent of the code under test.</summary>
+    private static async Task AssertRawCliSeesTheWholeFlowAsync(VaultHarness h)
+    {
+        var rawSearch = await h.Cli.SearchAsync(h.MainPath, VaultHarness.MainPassword, null, "Secret");
+        Assert.True(rawSearch.Success, rawSearch.FailureSummary);
+        rawSearch.StdOut.Should().Contain("Inbox/SecretAlpha").And.Contain("Inbox/SecretBeta").And.Contain("Inbox/SecretGamma");
+        var rawValue = await VaultValueReader.ReadAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/SecretBeta");
+        rawValue.Should().Be(ProtocolSecret);
+    }
+
     [RequiresPtyFact]
     public async Task ReaderProtocolFiles_NeverContainSecrets()
     {
         //Given a main vault with three entries sharing one secret value — one leaked
         // byte in any protocol file is enough to fail the scan.
         using var h = await VaultHarness.CreateAsync();
-        const string secret = "protocol-file-bytes-77";
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
-        foreach (var name in new[] { "SecretAlpha", "SecretBeta", "SecretGamma" })
-        {
-            var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-                $"Inbox/{name}", new Secret(secret), "shared-value probe", null, null);
-            Assert.True(add.Success, add.FailureSummary);
-        }
+        await AddThreeEntriesSharingOneValueAsync(h);
 
-        //Then: as a control, raw keepassxc-cli sees the whole flow — search finds every entry by path,
-        // and a separate CLI child prints the value itself — so the protocol-file absence below is the
-        // protocol's doing, not an empty vault. The value is read by VaultValueReader rather than by
-        // the product's own CLI wrapper: this control is meant to be independent of the code under test.
-        var rawSearch = await h.Cli.SearchAsync(h.MainPath, VaultHarness.MainPassword, null, "Secret");
-        Assert.True(rawSearch.Success, rawSearch.FailureSummary);
-        rawSearch.StdOut.Should().Contain("Inbox/SecretAlpha").And.Contain("Inbox/SecretBeta").And.Contain("Inbox/SecretGamma");
-        var rawValue = await VaultValueReader.ReadAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/SecretBeta");
-        rawValue.Should().Be(secret);
+        //Then: as a control, raw keepassxc-cli sees the whole flow (every entry by path,
+        // the value itself printed by a child outside the product's own wrapper) — so the
+        // protocol-file absence below is the protocol's doing, not an empty vault.
+        await AssertRawCliSeesTheWholeFlowAsync(h);
 
         //When a real reader window runs over the exact file protocol the tools use — the
         // master password typed at its prompt, as a human types it
@@ -76,8 +97,8 @@ public class ReaderProtocolFilesTests
         // the config dir (session + command files are live here) holds no value bytes
         var search = await ReaderClient.SendAsync(h.Paths, "search", "Secret", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(search.Ok, search.Error);
-        search.Output.Should().Contain("Inbox/SecretAlpha").And.NotContain(secret);
-        AssertNoSecretBytes(h.Paths, secret); // mid-session: session + command files on disk
+        search.Output.Should().Contain("Inbox/SecretAlpha").And.NotContain(ProtocolSecret);
+        AssertNoSecretBytes(h.Paths, ProtocolSecret); // mid-session: session + command files on disk
 
         //When one exchange is performed RAW so the result file's own bytes can be
         // inspected while it is still on disk (ReaderClient deletes it the moment it parses)
@@ -92,7 +113,7 @@ public class ReaderProtocolFilesTests
         Assert.True(raw.Ok, raw.Error);
         raw.Output.Should().Contain("Title: SecretBeta")      // the protocol really fetched the entry…
             .And.Contain("Password: PROTECTED");              // …masked — and the file bytes…
-        Assert.False(ContainsSequence(onDisk, Encoding.UTF8.GetBytes(secret)), "the on-disk result file held the value"); // …never did.
+        Assert.False(ContainsSequence(onDisk, Encoding.UTF8.GetBytes(ProtocolSecret)), "the on-disk result file held the value"); // …never did.
         File.Delete(h.Paths.ReaderResultFile);
 
         //When the session is closed
@@ -105,6 +126,6 @@ public class ReaderProtocolFilesTests
         window.ExitCode.Should().Be(0);
 
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
-        AssertNoSecretBytes(h.Paths, secret);
+        AssertNoSecretBytes(h.Paths, ProtocolSecret);
     }
 }
