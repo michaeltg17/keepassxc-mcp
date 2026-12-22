@@ -1,0 +1,305 @@
+using KeePassXCMcp.Tools;
+
+namespace KeePassXCMcp.Infra;
+
+/// <summary>One run of `keepassxc-mcp promote`, in the order the human experiences it. This is
+/// <see cref="Promoter.RunAsync"/> with its phases given the names they already had: a guard that says
+/// why it refuses, a warning, the manifest, the one-key consent, the throwaway merge source, the shared
+/// password prompt (#53) whose dry-run is also the credential probe, the diff on stdout, the merge, the
+/// verification, and only then the commit.
+///
+/// The method body is short on purpose: it reads like the exit-code contract documented on
+/// <see cref="Promoter.Exit"/>, and every way out is visible there — a guard phase returns the exit it
+/// chose (<c>null</c> means "continue"), and a phase that produces something returns it plainly. No wording,
+/// no behaviour and no exit code changed on the way here; splitting a 190-line method into named parts is
+/// worth doing only if the parts are the ones a reader would have written, and the tests in
+/// <c>PromoteCliTests</c> are what says whether they are.
+///
+/// Three lifetimes stay in <see cref="RunAsync"/> rather than becoming fields, because each is correct only
+/// while one scope holds:
+///
+/// 1. the throwaway <c>*.merge-source</c> file, deleted exactly once in the <c>finally</c> across every
+///    early return after it exists;
+/// 2. the main-vault password's name, confined to the block it is used in (see the block's own comment);
+/// 3. <see cref="PromoterState"/>, loaded once for the drift warning and mutated only at commit — a field
+///    would make "loaded before, saved only on success" a habit instead of a fact.</summary>
+internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli)
+{
+    // stderr carries the review (stdout stays reserved for the dry-run diff itself); on a real terminal
+    // both arrive themed — and a terminal has one screen, so the human reads them together, which is why
+    // the e2e tests assert on the window, not on a stream. Every prompt goes through ApproverConsole:
+    // one key, masked echo, and a piped stdin was already refused before this point (Program.cs).
+    private readonly ConsoleUi ui = ConsoleUi.ForStderr();
+
+    // Constructed with the run, used once — in CommitPromotionAsync, after the verification has passed:
+    // flushing staging is the last thing that may change anything.
+    private readonly StagingMaintenance staging = new(cli, cfg);
+
+    /// <summary>The throwaway copy of staging the merge runs from. Named once, deleted once.</summary>
+    private string MergeSourcePath => cfg.StagingVaultPath + ".merge-source";
+
+    public async Task<Promoter.Exit> RunAsync(CancellationToken ct)
+    {
+        // Shared window intro (HumanWindow): who is asking, then which vault it will open. The blank line
+        // stays here rather than inside the helper because this mode prints nothing in between, while the
+        // reader fills that gap with its capability list — the shape each window wants.
+        await HumanWindow.PrintIdentityBannerAsync(
+            ui, "keepassxc-mcp promote - human approval for staged vault changes", ct);
+        ui.Line();
+        HumanWindow.WaitForGoAhead(
+            ui,
+            "Press Enter in this window to begin the review (nothing has been read or merged): ",
+            "nothing happens before you press Enter here");
+        HumanWindow.ShowVaultIdentity(ui, cfg, includeStaging: true);
+
+        var request = RefuseIfNothingToMerge();
+        if (request is null) return Promoter.Exit.Error;
+
+        var state = PromoterState.Load(paths);
+        WarnIfMainVaultDrifted(state);
+        PrintRequestManifest(request);
+        if (AskForMergeConsent(request) is { } denied) return denied;
+
+        var mergeSource = MergeSourcePath;
+        try
+        {
+            await PrepareMergeSourceAsync(mergeSource, ct);
+
+            // ─── main-vault password scope ───────────────────────────────────────────────
+            // The password name exists inside this block and nowhere after it. It arrives from the shared
+            // prompt below, is used by the dry-run, the merge and the verification, and then it cannot be
+            // written again: handing the main password to a staging call (which must use
+            // cfg.StagingPassword) stops being a convention to remember and becomes a compile error.
+            // A bare block is the whole mechanism — it costs nothing and cannot drift out of sync the way
+            // a `finally { password = string.Empty; }` did: that store was a no-op dressed as a security
+            // measure. .NET strings are immutable, and the value had already been copied into the stdin
+            // write path of every CLI child, so nothing here ever erased anything.
+            {
+                var asked = await AskForMainVaultPasswordAsync(mergeSource, ct);
+                if (asked is not MainVaultPromptResult.Accepted unlocked)
+                {
+                    ui.Line("The terminal went away at the password prompt — aborting. Nothing changed.", Tone.Warning);
+                    return Promoter.Exit.Denied;
+                }
+
+                PrintDryRunDiff(unlocked.LastProbe);
+
+                if (await RunMergeAsync(unlocked.Password, mergeSource, ct) is { } mergeFailed) return mergeFailed;
+                if (await VerifyPromotionAsync(unlocked.Password, request, ct) is { } verifyFailed) return verifyFailed;
+            } // ─── end main-vault password scope: `password` cannot be named below this line ───
+
+            return await CommitPromotionAsync(state, request, ct);
+        }
+        finally
+        {
+            TryDelete(mergeSource);
+        }
+    }
+
+    /// <summary>Refuses, in the human's words, before anything is asked of them: no request, or a vault
+    /// file that is not there. Returns null to mean "stop", and every such stop exits
+    /// <see cref="Promoter.Exit.Error"/> — the three cases differ in their sentence, not in their exit, and
+    /// the sentences are what a person acts on. Checked before the consent prompt so nobody presses `y`
+    /// to a run that could not have worked.</summary>
+    private PendingRequest? RefuseIfNothingToMerge()
+    {
+        var request = PendingRequest.TryLoad(paths);
+        if (request is null)
+        {
+            ui.Line();
+            ui.Line("No pending promotion request. Nothing to do — the agent must call vault_promote first.", Tone.Error);
+            return null;
+        }
+        if (!File.Exists(cfg.MainVaultPath))
+        {
+            ui.Line($"Main vault not found at {cfg.MainVaultPath}. Nothing changed.", Tone.Error);
+            return null;
+        }
+        if (!File.Exists(cfg.StagingVaultPath))
+        {
+            ui.Line($"Staging database not found at {cfg.StagingVaultPath}. Nothing changed — the request is kept.", Tone.Error);
+            return null;
+        }
+        return request;
+    }
+
+    /// <summary>Tells the human if the main vault was written by something outside this flow (a GUI edit,
+    /// a sync tool) since the last promote — the dry-run below is still true, but it is a diff against a
+    /// file they may not have expected to change. A first run says so plainly instead of staying silent,
+    /// because silence here would read like a clean comparison.</summary>
+    private void WarnIfMainVaultDrifted(PromoterState state)
+    {
+        var mainMtime = File.GetLastWriteTimeUtc(cfg.MainVaultPath);
+        if (state.LastMainMtimeUtc is { } seen && mainMtime != seen)
+            ui.Line(
+                $"WARNING: main vault file changed since the last promote (mtime {mainMtime:O} vs recorded {seen:O}) — " +
+                "something wrote it outside this flow (GUI edit? sync tool?). Review the dry-run diff carefully.", Tone.Warning);
+        else if (state.LastMainMtimeUtc is null)
+            ui.Line("note: no previous promote is recorded; the main vault may have been edited outside this flow.", Tone.Warning);
+    }
+
+    /// <summary>What is about to move: every staged entry path, and every attachment with its name, size
+    /// and sha256. This is the list the human consents to below, so it is printed from the request itself,
+    /// not from a summary of it.</summary>
+    private void PrintRequestManifest(PendingRequest request)
+    {
+        ui.Line();
+        ui.Line($"Requested {request.RequestedAtUtc:O} by vault_promote:", Tone.AccentStructural);
+        if (ui.Rich)
+        {
+            // manifest as a table with added/updated markers — what will move, per line.
+            var rows = request.Entries.Select(e => new[] { "+", "entry", e.Path, "" }).ToList();
+            rows.AddRange(request.Attachments.Select(a => new[] { "+", "attachment", a.EntryPath, $"{a.Name} ({a.SizeBytes} B, sha256 {a.Sha256})" }));
+            ui.Table(["", "kind", "target", "attachment"], rows,
+                rows.Select(_ => Tone.Added).ToList());
+        }
+        else
+        {
+            foreach (var e in request.Entries)
+                ui.Line($"  entry      {e.Path}");
+            foreach (var a in request.Attachments)
+                ui.Line($"  attachment {a.EntryPath} :: {a.Name} ({a.SizeBytes} B, sha256 {a.Sha256})");
+        }
+    }
+
+    /// <summary>The one question that can start a merge: ONE key, no Enter, only `y` says yes — Enter, Esc
+    /// or any other key means no, so nobody gets a merge they did not press. A "no" is a clean no-op:
+    /// staging, vault and request all stay as they are.</summary>
+    private Promoter.Exit? AskForMergeConsent(PendingRequest request)
+    {
+        ui.Line();
+        var confirmPrompt = $"Merge these {request.Entries.Count} entries into {cfg.MainVaultPath}? [y/N] ";
+        ui.PromptBox(confirmPrompt, "y merge · n keep staging · ctrl+c abort");
+        if (ApproverConsole.Confirm(ui.Rich ? "" : confirmPrompt)) return null;
+
+        ui.Line("Denied. Staging and vault untouched; request kept.", Tone.Warning);
+        return Promoter.Exit.Denied;
+    }
+
+    /// <summary>merge copies the source database's structure WHOLESALE — the 0.4.0 beta field run carried
+    /// the staging Recycle Bin (the group + its removed copies) into the main vault. So the merge runs from
+    /// a throwaway COPY of the staging database with its Recycle Bin emptied: the dry-run the human reviews
+    /// equals exactly what the merge will do, and the real staging — parked copies included — stays
+    /// untouched until verification passes and the normal flush runs (every failure path keeps everything,
+    /// per the 0.3.0 verification-failure contract).</summary>
+    private async Task PrepareMergeSourceAsync(string mergeSource, CancellationToken ct)
+    {
+        File.Copy(cfg.StagingVaultPath, mergeSource, overwrite: true);
+        if (await ClearRecycleBinAsync(mergeSource, ct))
+            ui.Line("Excluded removed (Recycle Bin) copies from the merge — real staging untouched, they are not part of the promotion.", Tone.Muted);
+    }
+
+    /// <summary>Asks the shared window prompt (#53) and checks each answer here, by <c>merge --dry-run</c>,
+    /// which doubles as the READ-ONLY credential probe — nothing is written to the main vault until a typed
+    /// password has passed it, and every try re-runs it against the current main vault. There is NO attempt
+    /// budget (#66): a wrong answer is reported and the same prompt comes back, because a run that never
+    /// merged already keeps staging and the request — the cap never limited the human's chances, it only
+    /// ended one sitting, and an accidental Enter or Esc (which arrives here as an empty answer) spent
+    /// budget without ever touching the vault. Ctrl+C is the only give-up gesture (Program.cs: exit 130,
+    /// nothing written); a terminal that goes away mid-typing is the other end, and the caller turns that
+    /// into the clean no-op.</summary>
+    private Task<MainVaultPromptResult> AskForMainVaultPasswordAsync(string mergeSource, CancellationToken ct) =>
+        HumanWindow.TryMainVaultPasswordAsync(
+            ui, cfg,
+            "ctrl+c gives up · nothing is written until a password passes",
+            async entered =>
+            {
+                ui.Line();
+                ui.Line("merge --dry-run (computed now against the current main vault):", Tone.Muted);
+                return await cli.MergeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct);
+            });
+
+    /// <summary>The dry-run diff itself: stdout, raw bytes when piped; +/- diff colors on a terminal. It is
+    /// printed on stdout and never through the review's <c>ui</c>, because a script that pipes the review
+    /// away still has to receive the diff — and this is the same result the password probe already
+    /// produced, so nothing is computed twice.</summary>
+    private static void PrintDryRunDiff(CliResult dryRun) =>
+        ConsoleUi.ForStdout().Diff(dryRun.StdOut
+            .Replace("\r\n", "\n")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(line => !line.TrimStart().StartsWith("Enter password to unlock"))
+            .Select(line => line.TrimEnd()));
+
+    /// <summary>The real merge, with the password that passed the probe. A failed merge is said twice on
+    /// purpose: what the CLI reported, and the fact the main vault was not written.</summary>
+    private async Task<Promoter.Exit?> RunMergeAsync(string mainPassword, string mergeSource, CancellationToken ct)
+    {
+        var merge = await cli.MergeAsync(cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: false, ct: ct);
+        if (merge.Success) return null;
+
+        ui.Line("merge failed: " + Redact.Apply(merge.FailureSummary, cfg.KnownSecrets), Tone.Error);
+        ui.Line("The main vault was not written.", Tone.Error);
+        return Promoter.Exit.Error;
+    }
+
+    /// <summary>Nothing may be claimed about a promotion this program did not look at: every promoted entry
+    /// is read back out of the main vault, and every promoted attachment is re-hashed from the bytes now
+    /// stored there and compared with the sha256 and size the human was shown. Anything missing or
+    /// different is reported per item, staging is NOT flushed and the request is kept, so the next run can
+    /// re-merge it — exit <see cref="Promoter.Exit.Error"/>, never 0.</summary>
+    private async Task<Promoter.Exit?> VerifyPromotionAsync(string mainPassword, PendingRequest request, CancellationToken ct)
+    {
+        ui.Line();
+        ui.Line("Verifying promoted entries in the main vault...", Tone.Muted);
+        var problems = new List<string>();
+        foreach (var entry in request.Entries)
+        {
+            var show = await cli.ShowRawAsync(cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, entry.Path, ct: ct);
+            if (!show.Success)
+            {
+                problems.Add($"entry not found after merge: {entry.Path}");
+                continue;
+            }
+            var parsed = ShowParser.Parse(show.StdOut);
+            foreach (var expected in request.Attachments.Where(a => a.EntryPath == entry.Path))
+            {
+                if (parsed.Attachments.All(a => a.Name != expected.Name))
+                {
+                    problems.Add($"attachment missing after merge: {expected.Name} on {entry.Path}");
+                    continue;
+                }
+                var (sha, size) = await StagingOps.HashStoredAttachmentAsync(cfg, cli, cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, entry.Path, expected.Name, ct);
+                if (sha != expected.Sha256 || size != expected.SizeBytes)
+                    problems.Add($"attachment hash/size mismatch: {expected.Name} on {entry.Path} (got {size} B, sha256 {sha})");
+            }
+        }
+        if (problems.Count == 0) return null;
+
+        ui.Line("WARNING: merge ran but verification FAILED:", Tone.Warning);
+        foreach (var p in problems) ui.Line("  - " + p, Tone.Error);
+        ui.Line("Staging was NOT flushed and the request is kept — inspect, then re-run promote.", Tone.Warning);
+        return Promoter.Exit.Error;
+    }
+
+    /// <summary>The only path that changes anything: flush staging (delete + re-create), record this run in
+    /// the state file, clear the pending request — in that order, so a failure before the flush leaves a
+    /// human something to re-run — and then say what happened.</summary>
+    private async Task<Promoter.Exit> CommitPromotionAsync(PromoterState state, PendingRequest request, CancellationToken ct)
+    {
+        await new StagingMaintenance(cli, cfg).FlushAsync(ct);
+        state.LastPromotedUtc = DateTimeOffset.UtcNow;
+        state.LastMainMtimeUtc = File.GetLastWriteTimeUtc(cfg.MainVaultPath);
+        state.LastPromotedEntryCount = request.Entries.Count;
+        state.Save(paths);
+        PendingRequest.Clear(paths);
+
+        ui.Line($"OK: {request.Entries.Count} entries promoted to the main vault; staging flushed; pending request cleared.", Tone.Success);
+        return Promoter.Exit.Ok;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { /* temp merge source — the next run overwrites it */ }
+    }
+
+    /// <summary>Clears the Recycle Bin group of a staging database file — `rmdir` removes
+    /// the group WITH its entries (verified against the real CLI). An absent bin is a
+    /// no-op (that is the normal clean-staging case).</summary>
+    private async Task<bool> ClearRecycleBinAsync(string dbPath, CancellationToken ct)
+    {
+        var result = await cli.RemoveGroupAsync(dbPath, cfg.StagingPassword, null, StagingMaintenance.RecycleBinGroupName, ct);
+        if (result.Success) return true;
+        if (result.StdErr.Contains("not found", StringComparison.OrdinalIgnoreCase)) return false;
+        throw new KeePassXCCliException("Could not clear the Recycle Bin in the merge source: " + Redact.Apply(result.FailureSummary, cfg.KnownSecrets));
+    }
+}
