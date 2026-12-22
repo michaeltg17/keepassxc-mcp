@@ -353,6 +353,48 @@ public class StagedRemoveTests
     }
 
     [RequiresCliFact]
+    public async Task RestageValueAtRoot_After_ARawRemove_Errors_TheWriteWentIntoTheParkedCopy()
+    {
+        //Given a value staged at the vault ROOT and then discarded with a RAW keepassxc-cli rm — the only way a
+        // copy still reaches the staging bin (since #64 the tool's own discard clears it). This is exactly the
+        // state the parked-copy guard removed in #63 used to repair by deleting the copy and creating again, so
+        // the case says what that flow answers now instead.
+        using var harness = await VaultHarness.CreateAsync();
+        await using var client = await ConnectAsync(harness);
+        Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        {
+            ["label"] = "RootClash", ["value"] = "first-root-value",
+        })).Should().Contain("Staged into sandbox");
+        (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootClash"))
+            .Success.Should().BeTrue();
+        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+            .Should().Contain("Recycle Bin/RootClash");
+
+        //When the same root label is staged again through the tool
+        var reply = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        {
+            ["label"] = "RootClash", ["value"] = "second-root-value",
+        }));
+
+        //Then: an error, and it names the path. At the root the single-segment create IS refused by the parked
+        // copy (pinned at the CLI call in RecycleSemantics_BinPathPurgeFreesThePathForRecreate), so the flow
+        // falls through to its update verb — measured: `edit -p` exits 0 and puts the value in the copy IN the
+        // Recycle Bin — and the live-listing check is what turns that into a failure. That check is the reason
+        // removing the guard was safe: no staging write reports success for an entry the listing does not see.
+        reply.Should().Contain("Error").And.Contain("not visible in the live staging listing").And.Contain("RootClash");
+
+        //Then: nothing claims a staged entry. The live listing holds no such path, and the only copy that exists
+        // is the bin one — mutated, which is the honest cost of the removed repair, and loud rather than a wrong
+        // success (the F12b anomaly these checks were written for).
+        (await harness.StagedEntryPathsAsync()).Should().NotContain("RootClash");
+        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+            .Should().NotContain("RootClash").And.Contain("Recycle Bin/RootClash");
+
+        //Then: the error names the path and never the value — same as every other value-flow answer
+        reply.Should().NotContain("first-root-value").And.NotContain("second-root-value");
+    }
+
+    [RequiresCliFact]
     public async Task RecycleSemantics_BinPathPurgeFreesThePathForRecreate()
     {
         //Given the raw-CLI semantics the supersede guards assume: an entry staged into the staging

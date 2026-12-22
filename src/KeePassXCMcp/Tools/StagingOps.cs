@@ -8,11 +8,10 @@ public sealed record AttachmentReceipt(string Name, long Bytes, string Sha256, b
 public sealed record StageReceipt(string Entry, bool EntryPreexisted, IReadOnlyList<AttachmentReceipt> Attachments, string StagedAtUtc, bool ReplacedRecycledCopy);
 
 /// <summary>How a staging write reached the state it is in — the answer of
-/// <see cref="StagingOps.CreateOrUpdateAsync"/>, and what <see cref="StageReceipt.EntryPreexisted"/> reports.
-/// Two outcomes: the path was free, or it held a live entry (so this is an update, or a refusal to update).
-/// A third — the path was blocked by a copy discarded here earlier, which was cleared so the create could run
-/// — went with that guard (#63). When a parked copy is superseded AFTER a successful create, the receipt still
-/// says so: that is <see cref="StageReceipt.ReplacedRecycledCopy"/>, produced by the live-listing check.</summary>
+/// <see cref="StagingOps.CreateOrUpdateAsync"/>, and what <see cref="StageReceipt.EntryPreexisted"/> reports:
+/// the path was free, or it held a live entry (so this is an update, or a refusal to update). A parked copy
+/// superseded after the fact is not an outcome here — it is <see cref="StageReceipt.ReplacedRecycledCopy"/>,
+/// produced by the live-listing check.</summary>
 public enum StageOutcome { Created, Updated }
 
 /// <summary>Receipt for a discarded staged entry. The disposition is "deleted": `rm -q` parks the
@@ -44,12 +43,10 @@ public static class StagingOps
     public static string BuildEntryPath(string? group, string title) =>
         string.IsNullOrWhiteSpace(group) ? title : group.Trim('/') + "/" + title;
 
-    /// <summary>add (or edit notes if the entry already exists), then attachment-import for each file, each
-    /// one re-hashed as it is actually stored in the staging database (attachment-export), then the
-    /// live-listing check. #63 dropped the extra `show` read-back of the entry's own fields: the title it
-    /// checked is the last segment of the path the listing just confirmed (<see cref="BuildEntryPath"/> makes
-    /// that true by construction), and an attachment the receipts claim is there has already been exported and
-    /// hashed, so it would have failed on its own call.</summary>
+    /// <summary>add (or edit notes if the entry already exists), then attachment-import for each file, each one
+    /// re-hashed as it is actually stored in the staging database (attachment-export), then the live-listing
+    /// check. #63 dropped the extra `show` read-back of the entry's own fields: the title it compared is the last
+    /// segment of the path the listing just confirmed, and a missing attachment already failed at its own export.</summary>
     public static async Task<StageReceipt> StageEntryAsync(
         VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging,
         string? group, string title, string? notes, IReadOnlyList<string>? files,
@@ -81,25 +78,16 @@ public static class StagingOps
     }
 
     /// <summary>The add-vs-collision decision, asked once for all three staging write paths
-    /// (`vault_stage_entry`, `vault_generate`, `vault_stage_value`).
+    /// (`vault_stage_entry`, `vault_generate`, `vault_stage_value`). A failed create is asked one question: is
+    /// this the "the path is taken" answer (<see cref="IsCreateCollision"/>)? If it is, the path holds a live
+    /// entry — an update if this flow has an update verb, otherwise a refusal that names the remedy
+    /// (`vault_generate` sends the caller to `vault_rotate`, which needs a live entry). Without that question a
+    /// wrong password or a broken CLI would be reported as an update.
     ///
-    /// A failed create is asked one question: is this the "the path is taken" answer (see
-    /// <see cref="IsCreateCollision"/>; anything else surfaces as itself)? If it is, the path holds a live
-    /// entry: an update, if this flow has an update verb; otherwise a refusal that names the remedy
-    /// (`vault_generate` sends the caller to `vault_rotate`, which needs a live entry).
-    ///
-    /// It used to ask a second question — is the path blocked instead by a copy discarded here earlier, which
-    /// should be purged so the create can run? That guard is gone (#63), because `vault_staged_remove` clears
-    /// the staging Recycle Bin (#64): no flow of this program leaves a copy for a create to collide with. The
-    /// CLI behaviour behind that, including where a create IS still refused (a single-segment path at the vault
-    /// root is resolved against every entry's leaf, the bin child included), is pinned at the CLI call in
-    /// `StagedRemoveTests.RecycleSemantics_BinPathPurgeFreesThePathForRecreate`.
-    ///
-    /// What the guard covered, and where it goes now: a root-level label blocked by a copy that is NOT live —
-    /// an older build's staging file, or a raw `keepassxc-cli rm` — ends in the update verb, which writes into
-    /// the parked copy and exits 0, and the live-listing check turns that into an error; a flow with no update
-    /// verb refuses. Both are errors. No staging write can report a success for an entry the listing does not
-    /// see, and that is the invariant the checks exist for.
+    /// A second question used to be asked here: purge a copy discarded at this title earlier, then retry? Gone
+    /// with #63 — `vault_staged_remove` clears the staging bin (#64), so no flow of ours leaves one. The CLI
+    /// behaviour behind both halves, including where a create IS still refused and what that fall-through does,
+    /// is measured at the CLI call in `StagedRemoveTests.RecycleSemantics_BinPathPurgeFreesThePathForRecreate`.
     ///
     /// Each call site supplies its own verb pair so the messages stay exactly what they always were
     /// ("add"/"edit", "add -g", "add -p"/"edit -p"); the redaction of the CLI's own words is in
@@ -123,12 +111,11 @@ public static class StagingOps
         return StageOutcome.Updated;
     }
 
-    /// <summary>Is this failed create the "the path is taken" answer, as opposed to a wrong password, a
-    /// missing group, a broken CLI? Anything else must surface as itself. The same words and empty stdout also
-    /// answer for a group that does not exist (measured, pinned in `StagedRemoveTests`), so reading them as
-    /// "taken" is safe because every staging write creates its group first — not because the CLI distinguishes
-    /// the two. The empty-stdout half is part of the guard, not decoration: a create that failed WITH output is
-    /// an answer this code does not understand, and deciding on it would be guessing.</summary>
+    /// <summary>Is this failed create the "the path is taken" answer, as opposed to a wrong password, a missing
+    /// group, a broken CLI? Anything else must surface as itself. The same words with empty stdout also answer
+    /// for a group that does not exist (measured, pinned in `StagedRemoveTests`), so reading them as "taken"
+    /// rests on every staging write creating its group first — not on the CLI distinguishing the two. Empty
+    /// stdout is part of the guard, not decoration: an answer this code does not understand is not a collision.</summary>
     private static bool IsCreateCollision(CliResult add) =>
         add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase) && add.StdOut.Length == 0;
 
@@ -161,13 +148,12 @@ public static class StagingOps
         return receipts;
     }
 
-    /// <summary>The live listing: the single oracle for "staged". A write the listing cannot see is an error,
-    /// never a success receipt — this is the check that turns a half-write into a failure (the CLI's `show`
-    /// cannot tell a live entry from a copy parked in the Recycle Bin, so it is not the oracle). While the
-    /// listing is in hand, a same-title copy parked in the bin is superseded. Why the bin can hold a copy at
-    /// all, and what the CLI does with those copies, is measured at the CLI call in
-    /// `StagedRemoveTests.RecycleSemantics_BinPathPurgeFreesThePathForRecreate`.
-    /// Returns whether a recycled copy was superseded.</summary>
+    /// <summary>The live listing: the single oracle for "staged", and the only post-write check a staging write
+    /// makes. A write the listing cannot see is an error, never a success receipt — without this one, an update
+    /// that landed in a copy parked in the staging Recycle Bin (measured: `edit` exits 0 there) would report
+    /// success. While the listing is in hand, a same-title copy in the bin is superseded; why a copy can be
+    /// there at all, and what the CLI resolves it for, is measured in the suite at the CLI call
+    /// (`StagedRemoveTests`, the root and grouped cases). Returns whether a copy was superseded.</summary>
     public static async Task<bool> VerifyLiveAndSupersedeRecycledAsync(
         VaultConfig cfg, KeePassXCCli cli, string entryPath, CancellationToken ct = default)
     {
