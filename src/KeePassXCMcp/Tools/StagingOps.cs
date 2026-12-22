@@ -7,6 +7,13 @@ public sealed record AttachmentReceipt(string Name, long Bytes, string Sha256, b
 
 public sealed record StageReceipt(string Entry, bool EntryPreexisted, IReadOnlyList<AttachmentReceipt> Attachments, string StagedAtUtc, bool ReplacedRecycledCopy);
 
+/// <summary>How a staging write reached the state it is in — the answer of
+/// <see cref="StagingOps.CreateOrUpdateAsync"/>, and what <see cref="StageReceipt.EntryPreexisted"/> and
+/// <see cref="StageReceipt.ReplacedRecycledCopy"/> report. Three outcomes because there really are three:
+/// the path was free; the path held a live entry (so this is an update, or a refusal to update); or the path
+/// was blocked by a copy discarded earlier here, which was cleared so this create could run.</summary>
+public enum StageOutcome { Created, Updated, Recreated }
+
 /// <summary>Receipt for a discarded staged entry. The disposition is always "recycled":
 /// keepassxc-cli `rm` parks the entry in the staging database's Recycle Bin and there is
 /// no purge flag — though `rm` on the bin path itself deletes for good (used by re-stage
@@ -53,7 +60,15 @@ public static class StagingOps
             await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, safeGroup, ct);
 
         var entryPath = BuildEntryPath(safeGroup, safeTitle);
-        var (preexisted, superseded) = await AddOrEditEntryAsync(cfg, cli, staging, entryPath, notes, ct);
+        // The write goes through the one add-vs-collision decision every staging write makes; the receipt
+        // then says which of the three it actually was (an update of a live entry, or a fresh create that
+        // superseded a copy discarded earlier at this title).
+        var outcome = await CreateOrUpdateAsync(
+            cfg, cli, staging, entryPath,
+            "add", t => cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, t),
+            "edit", t => cli.EditNotesAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, t),
+            ct);
+        var superseded = outcome == StageOutcome.Recreated;
         var receipts = await ImportAttachmentsAsync(cfg, cli, entryPath, files, ct);
 
         // Verify-after-write (the live listing) + supersede any recycled same-title copy,
@@ -61,42 +76,63 @@ public static class StagingOps
         superseded |= await VerifyLiveAndSupersedeRecycledAsync(cfg, cli, staging, entryPath, ct);
         await VerifyStagedContentAsync(cfg, cli, entryPath, safeTitle, receipts, ct);
 
-        return new StageReceipt(entryPath, preexisted, receipts, DateTimeOffset.UtcNow.ToString("O"), superseded);
+        return new StageReceipt(entryPath, outcome == StageOutcome.Updated, receipts, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
-    /// <summary>The add-vs-edit decision. `add` on a path that already exists fails with "Could not create
-    /// entry", and two different situations look identical in that answer: an earlier vault_staged_remove
-    /// parked a copy at this very path (that copy is superseded — the human removed it, and re-staging this
-    /// name is the clear intent), or the entry is really there and this call is a notes edit. Told apart by
-    /// purging the parked copy and retrying the create, so the receipt says which one actually happened
-    /// rather than the caller having to guess from the exit.</summary>
-    private static async Task<(bool Preexisted, bool Superseded)> AddOrEditEntryAsync(
-        VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, string entryPath, string notes, CancellationToken ct)
+    /// <summary>The add-vs-collision decision, asked once for all three staging write paths
+    /// (`vault_stage_entry`, `vault_generate`, `vault_stage_value`).
+    ///
+    /// A create that fails with "Could not create entry" is two different situations wearing one answer,
+    /// and they are told apart by purging and retrying rather than by guessing from the exit:
+    /// (1) a copy an earlier `vault_staged_remove` parked at this very path — purged, the create retried,
+    ///     and the caller is told it recreated (the human discarded that copy; staging this name again is
+    ///     the clear intent);
+    /// (2) the entry is really live — an update, if this flow has an update verb; otherwise a refusal that
+    ///     names the remedy (`vault_generate` sends the caller to `vault_rotate`, which needs a live entry).
+    ///
+    /// The empty-stdout half of the collision test is part of the guard, not decoration: a create that
+    /// failed *with* output is neither of those two, and purging + retrying on an answer this code does not
+    /// understand would decide something it cannot justify. All three paths ask with the strict form.
+    ///
+    /// Each call site supplies its own verb pair so the messages stay exactly what they always were
+    /// ("add"/"edit", "add -g", "add -p"/"edit -p"); the redaction of the CLI's own words is in
+    /// <see cref="Fail"/>.</summary>
+    public static async Task<StageOutcome> CreateOrUpdateAsync(
+        VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, string entryPath,
+        string createVerb, Func<CancellationToken, Task<CliResult>> create,
+        string? updateVerb, Func<CancellationToken, Task<CliResult>>? updateOnCollision,
+        CancellationToken ct = default)
     {
-        var add = await cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
-        if (add.Success) return (false, false);
+        var add = await create(ct);
+        if (add.Success) return StageOutcome.Created;
 
-        if (add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase)
-            && add.StdOut.Length == 0)
+        if (!IsCreateCollision(add)) throw Fail(cfg, createVerb, add);
+
+        if (await PurgeParkedCollisionAsync(cfg, cli, staging, entryPath, ct))
         {
-            if (await PurgeParkedCollisionAsync(cfg, cli, staging, entryPath, ct))
-            {
-                // a previous vault_staged_remove parked a copy at this very path: it is
-                // superseded — create fresh, and the receipt says so
-                var retry = await cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
-                if (!retry.Success)
-                    throw new KeePassXCCliException("add failed after superseding the removed copy: " + Redact.Apply(retry.FailureSummary, cfg.KnownSecrets));
-                return (false, true);
-            }
-
-            var edit = await cli.EditNotesAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, ct);
-            if (!edit.Success)
-                throw new KeePassXCCliException("edit failed: " + Redact.Apply(edit.FailureSummary, cfg.KnownSecrets));
-            return (true, false);
+            var retry = await create(ct);
+            if (!retry.Success)
+                throw Fail(cfg, createVerb, retry, "failed after superseding the removed copy");
+            return StageOutcome.Recreated;
         }
 
-        throw new KeePassXCCliException("add failed: " + Redact.Apply(add.FailureSummary, cfg.KnownSecrets));
+        if (updateOnCollision is null)
+            throw new InvalidOperationException($"An entry already exists at '{entryPath}'. Use vault_rotate to replace its password.");
+
+        var edit = await updateOnCollision(ct);
+        if (!edit.Success) throw Fail(cfg, updateVerb ?? createVerb, edit);
+        return StageOutcome.Updated;
     }
+
+    /// <summary>Is this failed create the "the path is taken" answer, as opposed to a wrong password, a
+    /// missing group, a broken CLI? Anything else must surface as itself.</summary>
+    private static bool IsCreateCollision(CliResult add) =>
+        add.StdErr.Contains("Could not create entry", StringComparison.OrdinalIgnoreCase) && add.StdOut.Length == 0;
+
+    /// <summary>The one shape every staging write uses to turn a failed CLI call into an exception: name the
+    /// verb, then the CLI's own words with the vault's secrets redacted.</summary>
+    public static KeePassXCCliException Fail(VaultConfig cfg, string verb, CliResult result, string what = "failed") =>
+        new($"{verb} {what}: " + Redact.Apply(result.FailureSummary, cfg.KnownSecrets));
 
     /// <summary>Imports each file and immediately re-hashes it AS STORED in the staging database: the sha256
     /// and size on the receipt are what staging really holds, and `SourceMatches` says whether that equals
