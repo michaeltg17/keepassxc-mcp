@@ -29,7 +29,7 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
     case "audit":
         return AuditCommand.Run();
     case "status":
-        return RunStatus();
+        return StatusCommand.Run();
     case "console-probe":
         return RunConsoleProbe();
     case "version" or "--version" or "-v":
@@ -80,83 +80,6 @@ static async Task<int> RunMcpAsync()
 
 
 
-static int RunStatus()
-{
-    if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
-
-    // Same content in the same order always; on a real terminal it arrives as themed
-    // cards over the same rows.
-    var ui = ConsoleUi.ForStdout();
-    var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
-    var staging = new StagingMaintenance(cli, cfg);
-
-    using (ui.Section("Setup"))
-    {
-        ui.Kv("config", paths.ConfigFile, 14);
-        ui.Kv("app version", AppInfo.Version, 14);
-        ui.Kv("main vault", cfg.MainVaultPath + (cfg.MainHasKeyfile ? " (password + keyfile)" : " (password only)"), 14);
-        ui.Kv("staging vault", cfg.StagingVaultPath + (File.Exists(cfg.StagingVaultPath) ? "" : " [not created yet]"), 14);
-        ui.Kv("stagingPassword", "[REDACTED — lives in config by design; see SECURITY.md]", 14, Tone.Warning);
-        ui.Kv("keepassxc-cli", cfg.KeepassxcCliPath, 14);
-
-        try
-        {
-            var version = cli.VersionAsync().GetAwaiter().GetResult().StdOut.Trim();
-            ui.Kv("cli version", version, 14);
-        }
-        catch (Exception ex)
-        {
-            ui.Kv("cli version", $"unreachable ({Redact.Apply(ex.Message, cfg.KnownSecrets)})", 14, Tone.Error);
-        }
-    }
-
-    using (ui.Section("Staging"))
-    {
-        if (File.Exists(cfg.StagingVaultPath))
-        {
-            var entries = staging.ListEntryPathsAsync().GetAwaiter().GetResult();
-            ui.Kv("staged entries", entries.Count.ToString(), 14, entries.Count > 0 ? Tone.Accent : Tone.Muted);
-            foreach (var e in entries) ui.Item(e);
-        }
-    }
-
-    using (ui.Section("Sessions"))
-    {
-        var pending = PendingRequest.TryLoad(paths);
-        ui.Kv("pending request", pending is null
-                ? "none"
-                : $"{pending.Entries.Count} entries, {pending.Attachments.Count} attachments, requested {pending.RequestedAtUtc:O}", 16,
-            pending is null ? Tone.Muted : Tone.Accent);
-
-        if (ReaderProtocol.TryGetLiveSession(paths, out var reader))
-            ui.Kv("reader session", $"OPEN (pid {reader.Pid} since {reader.OpenedAtUtc:O}, idle {reader.IdleMinutes} min) — reads only; a clipboard copy needs your OK for that entry", 16, Tone.Success);
-        else
-            ui.Kv("reader session", $"none (start with `keepassxc-mcp reader` — a main-vault READ session; it waits " +
-                $"{cfg.ReaderIdleTimeoutMinutes} min between reads, then closes itself — readerIdleMinutes)", 16, Tone.Muted);
-    }
-
-    var provenance = ProvenanceStore.Load(paths);
-    using (ui.Section("Exposure"))
-    {
-        ui.Kv("provenance", $"{provenance.Records.Count} tracked, {provenance.Exposed.Count} seen-by-model" +
-            (provenance.Exposed.Count > 0 ? " (rotate or dismiss — see `keepassxc-mcp audit`)" : ""), 16,
-            provenance.Exposed.Count > 0 ? Tone.Warning : Tone.Text);
-    }
-
-    using (ui.Section("Flow"))
-    {
-        var state = PromoterState.Load(paths);
-        ui.Kv("last promote", state.LastPromotedUtc is { } lp
-                ? $"{lp:O} ({state.LastPromotedEntryCount} entries)"
-                : "never", 16);
-        ui.Kv("approver window", cfg.AllowApproverWindow
-            ? "agent-openable (vault_open_approver / promote-window; disable with \"allowAgentApproverWindow\": false)"
-            : "human-only (allowAgentApproverWindow: false)", 16);
-    }
-
-    ui.Line("main vault password: never in config, never on disk, never in this process — only the interactive `promote` mode reads it from you.", Tone.Faint);
-    return 0;
-}
 
 /// <summary>A card inside a card, with a row before the inner card, one inside it, and one after it.
 /// Test hook (issue #46): no shipped surface nests today, so without this the nesting case could only
