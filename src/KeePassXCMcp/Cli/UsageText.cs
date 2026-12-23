@@ -8,8 +8,12 @@ namespace KeePassXCMcp.Cli;
 /// same block byte for byte, because painting chooses a colour for a line, never different words. That is
 /// also why this stays a literal in the source: an argument package's generated help would say less, and
 /// the mode list here is the contract of the executable — every mode it names is a mode the suite runs.</summary>
-internal static class UsageText
+internal static partial class UsageText
 {
+    // The painted help splits a command line from its description. The pattern is a constant in this file
+    // next to the text it matches, so it is generated at compile time rather than interpreted per call.
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?<lead>\s*keepassxc-mcp(?:\s+\S+)?)(?<desc>\s.*)$")]
+    private static partial System.Text.RegularExpressions.Regex CommandLine();
     internal static void Print(ConsoleUi ui)
     {
         // The usage text never changes — on a terminal the mode names and section labels
@@ -60,7 +64,7 @@ internal static class UsageText
                 ui.Line(line);
                 continue;
             }
-            var cmd = System.Text.RegularExpressions.Regex.Match(line, @"^(?<lead>\s*keepassxc-mcp(?:\s+\S+)?)(?<desc>\s.*)$");
+            var cmd = CommandLine().Match(line);
             if (line.StartsWith("keepassxc-mcp", StringComparison.Ordinal) || string.Equals(line.TrimStart(), "usage:", StringComparison.Ordinal))
                 ui.Line(line, Tone.AccentStructural);
             else if (cmd.Success)

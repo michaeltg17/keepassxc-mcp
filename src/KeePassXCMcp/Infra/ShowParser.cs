@@ -16,6 +16,11 @@ public static partial class ShowParser
     [GeneratedRegex(@"^  (?<name>.+) \((?<size>[\d.]+) (?<unit>B|KiB|MiB|GiB|TiB)\)$")]
     private static partial Regex AttachmentLine();
 
+    // A field line ends a multi-line notes block. Same reason as AttachmentLine: the pattern is a
+    // constant, so it is generated at compile time instead of interpreted on every notes line.
+    [GeneratedRegex(@"^(UserName|Password|URL|Uuid|Tags):")]
+    private static partial Regex FieldMarker();
+
     public static ShowOutput Parse(string showOutput)
     {
         var lines = showOutput.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
@@ -37,7 +42,7 @@ public static partial class ShowParser
             // Any other line belongs to a multi-line notes block (may be indented).
             if (inNotes)
             {
-                if (Regex.IsMatch(line, @"^(UserName|Password|URL|Uuid|Tags):")) { inNotes = false; continue; }
+                if (FieldMarker().IsMatch(line)) { inNotes = false; continue; }
                 notes += "\n" + line;
                 continue;
             }
