@@ -95,6 +95,59 @@ internal static class PtyTerminal
     public static Task<Window> StartReaderAsync(VaultHarness h, Render render = Render.Plain) =>
         StartAsync(h, "reader", render);
 
+    /// <summary>Which of the child's two output streams a redirected-output test sends to a file.</summary>
+    public enum Redirect { Stdout, Stderr }
+
+    /// <summary>Starts <c>keepassxc-mcp &lt;verb&gt;</c> with ONE output stream redirected to a file while
+    /// its input stays a real terminal — the shape of <c>keepassxc-mcp reader 2&gt;log.txt</c>, which is
+    /// how a person actually gets into the case this measures (#82: a window whose narration went to a file
+    /// and is now waiting for a key nobody can see the question behind).
+    ///
+    /// No amount of piping produces this shape: a pipe on stdin is a different refusal, and a pty alone puts
+    /// every stream on one screen. Porta.Pty has no per-handle redirection, so the platform's own shell
+    /// performs the redirect — and the child keeps the pty as its console, so
+    /// <c>Console.IsInputRedirected</c> is false and only the redirected stream tells a different story.
+    /// The redirect is handed over as a one-line script rather than as extra text in the argument list:
+    /// measured, a <c>2&gt;</c> inside that argument list does not survive the terminal layer's own quoting
+    /// round (cmd answers "The filename, directory name, or volume label syntax is incorrect"), while the
+    /// identical line written in a script is parsed as if it had been typed at a prompt.
+    ///
+    /// Returns the window (its screen is the stream that was NOT redirected) and the path the redirected
+    /// stream was written to.</summary>
+    public static async Task<(Window Window, string RedirectedFile)> StartRedirectingAsync(
+        string configFile, string verb, Redirect to, Render render = Render.Plain)
+    {
+        if (!Available)
+            throw new InvalidOperationException("no pseudo-terminal on this host — gate the test with RequiresPtyFact");
+
+        var dir = Path.GetDirectoryName(Path.GetFullPath(configFile)) ?? Path.GetTempPath();
+        var windows = OperatingSystem.IsWindows();
+        var target = Path.Combine(dir, "redirected-" + (to == Redirect.Stderr ? "stderr" : "stdout") + ".txt");
+        // Quoted paths: a profile path with a space in it is ordinary. None of the paths involved here
+        // contain a quote character, so no escaping is needed beyond the quoting itself.
+        var script = Path.Combine(dir, windows ? "redirect.cmd" : "redirect.sh");
+        File.WriteAllText(script,
+            (windows ? "@echo off" + Environment.NewLine : "#!/bin/sh" + Environment.NewLine) +
+            "\"" + VaultHarness.ServerExePath + "\" " + verb + " " +
+            (to == Redirect.Stderr ? "2>" : "1>") + "\"" + target + "\"" + Environment.NewLine);
+
+        var connection = await PtyProvider.SpawnAsync(new PtyOptions
+        {
+            App = windows ? "cmd.exe" : "/bin/sh",
+            // No hand-written quoting here: this argument is a plain path, and the library quotes it.
+            // (Measured: quoting it by hand is what makes cmd see `"C:\…\redirect.cmd"` with literal
+            // backslashes and answer "is not recognized as an internal or external command".)
+            CommandLine = windows ? ["/c", script] : [script],
+            Cwd = dir,
+            Cols = 200,
+            Rows = 50,
+            InheritEnvironment = true,
+            Environment = ChildEnvironment(configFile, render),
+        }, TestContext.Current.CancellationToken).ConfigureAwait(false);
+
+        return (new Window(connection), target);
+    }
+
     /// <summary>Turns one human answer into the keys that give it: a single key, no Enter — that is the
     /// contract the prompts teach. <c>""</c> is an Enter, which deliberately decides nothing;
     /// <c>&lt;ctrl+c&gt;</c> and <c>&lt;esc&gt;</c> are the other keys a person reaches for.</summary>

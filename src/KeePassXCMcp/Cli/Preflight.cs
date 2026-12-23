@@ -22,15 +22,43 @@ internal static class Preflight
     /// terminal (ApproverConsole). A piped stdin is refused here, up front, instead of silently
     /// switching to a line reader — a script must not be able to type the master password or grant a
     /// copy on a human's behalf. The window-launching verbs (promote-window / reader-window) and
-    /// vault_reader_open start this in a real console window, which is the supported way.</summary>
+    /// vault_reader_open start this in a real console window, which is the supported way.
+    ///
+    /// The other half of the same requirement is the window's OUTPUT (#82). Everything a person reads
+    /// — banner, key hints, the question, the <c>*</c> mask — is drawn on stderr
+    /// (<see cref="ConsoleUi.ForStderr"/>), so <c>keepassxc-mcp reader 2&gt;log.txt</c> leaves a blank
+    /// terminal and a process blocked in <c>Console.ReadKey</c>: there is no interface to answer, exactly
+    /// as with a piped stdin, so it gets the same treatment — the reason, then exit 2, before anything is
+    /// asked. The reason goes on stderr because that is where the human sent the window's narration: the
+    /// file holds the explanation, the exit code is what the terminal shows.
+    ///
+    /// Only the prompt stream decides this. <c>1&gt;diff.txt</c> leaves the window on the screen and a
+    /// human able to answer, so it is not refused (and what stdout may hold is #83's question, not this
+    /// one). Order matters for the message, not for the exit code: a fully redirected invocation names the
+    /// missing input first, which is the older and more specific complaint.</summary>
     internal static bool HumanAtATerminal(string verb)
     {
-        if (!Console.IsInputRedirected) return true;
-        var ui = ConsoleUi.ForStderr();
-        ui.Line($"`keepassxc-mcp {verb}` needs a real terminal: the manifest and the master password are " +
-                "answered by keystrokes in that window, never piped in.", Tone.Error);
-        ui.Line($"Run it from a terminal window, or open one with `keepassxc-mcp {verb}-window`.", Tone.Faint);
-        return false;
+        if (Console.IsInputRedirected)
+        {
+            var piped = ConsoleUi.ForStderr();
+            piped.Line($"`keepassxc-mcp {verb}` needs a real terminal: the manifest and the master password are " +
+                       "answered by keystrokes in that window, never piped in.", Tone.Error);
+            piped.Line($"Run it from a terminal window, or open one with `keepassxc-mcp {verb}-window`.", Tone.Faint);
+            return false;
+        }
+
+        if (Console.IsErrorRedirected)
+        {
+            var invisible = ConsoleUi.ForStderr();
+            invisible.Line($"`keepassxc-mcp {verb}` needs a real terminal: its questions, its key hints and the " +
+                           "password mask are drawn in that window, and this process's error stream is redirected " +
+                           "away from any terminal, so there is no window showing them.", Tone.Error);
+            invisible.Line("Nothing would be visible to answer, so nothing was asked. Leave its output on the " +
+                           $"terminal, or open a real window with `keepassxc-mcp {verb}-window`.", Tone.Faint);
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>Loads the config, or says the config's own words and returns null — the caller's `return 2`.

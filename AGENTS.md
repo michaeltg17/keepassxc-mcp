@@ -61,7 +61,10 @@ Read before making changes in this repo.
   (`ApproverConsole`), and they refuse a piped stdin up front. Do not add a line-reading fallback
   back: it would be a second flow no human uses, and it would let a script type a master password
   or grant a copy on a human's behalf (INV-G). `stage` is the opposite case on purpose — its stdin
-  is a *value* channel, not a prompt, and stays a pipe.
+  is a *value* channel, not a prompt, and stays a pipe. The window's OUTPUT belongs to the same
+  contract: `Console.IsErrorRedirected` is refused beside the stdin check (#82), because that stream
+  carries the narration and the prompts, so a redirected transcript leaves nothing to answer — and
+  only the prompt stream decides this, since a redirect of stdout leaves the window on screen.
 - After each release and after updating the installed binary, run the real-vault manual
   verification in `MANUAL_TEST.md` — the automated suite never touches a real vault or a
   real human at a password prompt; that drill does.

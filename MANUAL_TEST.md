@@ -160,6 +160,9 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
 - [ ] every close route was answered honestly: a polite reader close prints a true summary, a killed
       window leaves nothing that looks like a session, a mid-flow approver close changes nothing; the
       Ctrl+C probe was run in a terminal you opened
+- [ ] a window whose transcript you redirected (`keepassxc-mcp reader 2>transcript.txt`) hands your prompt
+      back at once with the reason in that file — not a blank screen holding a cursor for a question that
+      went to the file (`#82`; the suite proves the exit code and the words, you are looking at your screen)
 - [ ] cards, colors and glyphs look right in Windows Terminal and conhost; no literal escape text
 - [ ] no vault paths, secrets, or machine-specific values were written to the repo
 
@@ -177,7 +180,7 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
 | `status` and `audit` text, including `status` after a successful promote, and the staging password never being printed | `StatusModeTests`, `ConsoleUiTests` |
 | the CONTENT of the rendered surfaces — cards, titles, redaction markers, hints — plain bytes on a pipe, `NO_COLOR` beating every force flag | `ConsoleUiTests` |
 | the window-launching verbs: a window or the reason it could not open, never a silent success; a window opening consuming no request and faking no session | `WindowVerbTests`, `ApproverWindowTests` |
-| `reader`/`promote` refusing a piped stdin instead of answering themselves | `TerminalRequirementTests` |
+| `reader`/`promote` refusing a piped stdin instead of answering themselves, and the same refusal for a window whose transcript is redirected (`2>log.txt`) instead of hanging on a question nobody can see — while a redirect of the *other* stream still asks normally (`#82`) | `TerminalRequirementTests` |
 
 ## Leave-behinds
 
