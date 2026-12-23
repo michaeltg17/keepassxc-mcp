@@ -146,7 +146,11 @@ public sealed class KeePassXCCli(string exePath)
         if (stdinLines is not null)
         {
             foreach (var line in stdinLines)
-                proc.StandardInput.WriteLine(line);
+                // The async write, not WriteLine: this is the path every vault password and every staged
+                // value takes into keepassxc-cli, and a blocking write here holds an orchestrator thread
+                // while the child decides whether to read. The flush+close that follow are unchanged, so
+                // the child still sees the same bytes in the same order and the same end of stdin.
+                await proc.StandardInput.WriteLineAsync(line, ct).ConfigureAwait(false);
             await proc.StandardInput.FlushAsync(ct).ConfigureAwait(false);
             proc.StandardInput.Close();
         }
