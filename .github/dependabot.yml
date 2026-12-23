@@ -12,3 +12,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Dependabot's own default cooldown is 3 days; 7 is what zizmor's dependabot-cooldown audit
+    # asks for and what this repo wants: a new action release is usually fine, and the run that
+    # finds out it is not is the release run (AGENTS.md: the release jobs only ever run on main).
+    # A week lets someone else be the first to hit it.
+    cooldown:
+      default-days: 7

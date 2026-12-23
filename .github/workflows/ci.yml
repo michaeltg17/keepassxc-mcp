@@ -22,7 +22,18 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# No token scopes by default; every job then asks for exactly what it uses (#81). An undeclared job
+# inherits whatever the org/repo setting grants, and that scope is not visible in this file — so
+# today it is not something a reviewer can see, and the job that runs a real third-party binary
+# (keepassxc-cli) would carry it either way.
+permissions: {}
+
 jobs:
+  # The job ids below are the check-run names, and they are load-bearing: the main ruleset requires
+  # `test (windows-latest)` / `test (ubuntu-latest)` and the beta gate treats every `test*` check as
+  # a verdict (AGENTS.md). So they stay unnamed — a `name:` here renames a required check. A
+  # stricter workflow lint flags that on purpose; this is the reason, written where it applies.
+  #
   # The gate for PRs and for the beta workflow: Windows + Linux only, deliberately.
   # macOS coverage lives in macos.yml (advisory, runs on main and weekly) — see that
   # file for why. Two reasons: a macOS leg adds minutes to every gate, and hosted
@@ -34,9 +45,16 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    # contents: read — the checkout. Nothing else in this job talks to GitHub.
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Nothing here pushes over git, so no credential is left on the runner
+          # (zizmor artipacked, #81).
+          persist-credentials: false
 
       # ONE SDK version for every leg, from one file: global.json (`sdk.version` + `rollForward:
       # disable`, so a machine without exactly that SDK fails loudly instead of building with whatever
@@ -101,11 +119,16 @@ jobs:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # contents: read — the checkout, and `gh release view` for the "already published?" probe.
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.ver.outputs.version }}
       should_release: ${{ steps.exists.outputs.should_release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # The version this release carries is computed exactly once, here, and handed to everything
       # downstream: the tag check below, the asset build (which passes it to -p:Version= AND to the
@@ -113,18 +136,19 @@ jobs:
       # the beta workflow, so "the tag says X and the binary says Y" is not a state that can happen.
       - name: Read version from csproj
         id: ver
-        uses: ./.github/actions/read-version
+        uses: $/.github/actions/read-version
 
       - name: Skip if release v<version> already published
         id: exists
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          if gh release view "v${{ steps.ver.outputs.version }}" >/dev/null 2>&1; then
-            echo "Release v${{ steps.ver.outputs.version }} already exists — nothing to ship." >> "$GITHUB_STEP_SUMMARY"
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            echo "Release v${VERSION} already exists — nothing to ship." >> "$GITHUB_STEP_SUMMARY"
             echo "should_release=false" >> "$GITHUB_OUTPUT"
           else
-            echo "v${{ steps.ver.outputs.version }} is new — building assets." >> "$GITHUB_STEP_SUMMARY"
+            echo "v${VERSION} is new — building assets." >> "$GITHUB_STEP_SUMMARY"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -136,15 +160,20 @@ jobs:
       matrix:
         rid: [win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, osx-arm64]
     runs-on: ubuntu-latest
+    # contents: read — the checkout. The artifact upload uses the runner's own API, not the token.
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # The build recipe lives in one place (.github/actions/build-asset) — shared
       # with the beta workflow, so a beta always verifies the bytes that ship. The
       # version is passed, not re-read: same string as the tag below and the same
       # path beta takes, so release and beta have one code path here.
-      - uses: ./.github/actions/build-asset
+      - uses: $/.github/actions/build-asset
         with:
           rid: ${{ matrix.rid }}
           version: ${{ needs.release-check.outputs.version }}
@@ -154,9 +183,13 @@ jobs:
     if: needs.release-check.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write   # creates the release and the v<version> tag pointing at this commit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # gh needs a repository to infer the repo from, not a credential: it authenticates
+          # with GH_TOKEN below.
+          persist-credentials: false
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:

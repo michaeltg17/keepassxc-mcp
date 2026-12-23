@@ -33,35 +33,43 @@ runs:
 
     # Self-contained single file so users need no .NET install. NOT trimmed: the
     # ModelContextProtocol SDK relies on reflection (DI + tool discovery).
+    # Inputs reach the shell as environment variables, never expanded into the script body.
+    # Same values, same order — the difference is that an unexpected rid or version is data to
+    # the shell, not part of the command it parses. That is the whole of zizmor's
+    # template-injection class, removed here rather than exempted (#81).
     - name: Publish (${{ inputs.rid }})
       shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+        VERSION: ${{ inputs.version }}
       run: |
         # One guard, at the point where the version first matters: an empty input must stop the
         # run here rather than build a binary whose embedded version and filename disagree.
-        V="${{ inputs.version }}"
-        if [ -z "$V" ]; then
+        if [ -z "$VERSION" ]; then
           echo "::error::build-asset called without a version — pass the read-version output"
           exit 1
         fi
         dotnet publish src/KeePassXCMcp/KeePassXCMcp.csproj \
-          -c Release -r ${{ inputs.rid }} --self-contained true \
+          -c Release -r "$RID" --self-contained true \
           -p:PublishSingleFile=true \
           -p:IncludeNativeLibrariesForSelfExtract=true \
           -p:EnableCompressionInSingleFile=true \
           -p:DebugType=none -p:DebugSymbols=false \
-          -p:Version="$V" \
-          -o out/${{ inputs.rid }}
+          -p:Version="$VERSION" \
+          -o "out/$RID"
 
     - name: Archive (${{ inputs.rid }})
       shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+        VERSION: ${{ inputs.version }}
       run: |
         # The name comes from the same input the build was given — no second read of the csproj,
         # so an asset can't be named for a version the binary inside it does not carry.
-        V="${{ inputs.version }}"
-        if [[ "${{ inputs.rid }}" == win-* ]]; then
-          (cd out/${{ inputs.rid }} && 7z a -tzip ../../keepassxc-mcp-$V-${{ inputs.rid }}.zip keepassxc-mcp.exe)
+        if [[ "$RID" == win-* ]]; then
+          (cd "out/$RID" && 7z a -tzip "../../keepassxc-mcp-$VERSION-$RID.zip" keepassxc-mcp.exe)
         else
-          tar -czf keepassxc-mcp-$V-${{ inputs.rid }}.tar.gz -C out/${{ inputs.rid }} keepassxc-mcp
+          tar -czf "keepassxc-mcp-$VERSION-$RID.tar.gz" -C "out/$RID" keepassxc-mcp
         fi
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

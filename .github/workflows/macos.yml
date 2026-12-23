@@ -12,11 +12,11 @@ name: macOS (advisory)
 # The job is deliberately NOT named `test…`: the beta workflow refuses a commit whose
 # `test*` check-runs are not all green, and this run must not join that decision.
 #
-# This file only runs the tests. Nothing here reports a failure — a step in this job
-# could not report the one failure we actually had (a job no runner ever picked up), so
-# the notice lives out-of-band in macos-report.yml, which watches this run's conclusion
-# from ubuntu-latest and files the issue and the board card. That is what makes
-# "advisory" safe instead of invisible.
+# This file only runs the tests, and nothing automatic reports a failure here. There used to be
+# a second workflow (macos-report.yml) watching this run's conclusion and filing an issue and a
+# board card; it was dropped (d76b9ca) because what it kept filing was the hosted macOS runner
+# being unavailable — noise about the runner, not about the code. A red run reaches the owner by
+# Actions e-mail, and a human decides. Do not add a reporter back unless the owner asks (AGENTS.md).
 on:
   push:
     branches: [main]
@@ -45,6 +45,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # Same single SDK pin as every other leg: global.json (see ci.yml).
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6

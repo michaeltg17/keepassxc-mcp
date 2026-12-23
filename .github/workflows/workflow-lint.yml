@@ -25,6 +25,13 @@ on:
       - '.github/**'
   workflow_dispatch:
 
+# A newer push to the same ref supersedes an in-flight lint run; nothing here has state to
+# protect. (zizmor's own concurrency-limits audit asks for a group; every other workflow in this
+# repo has one for the same reason.)
+concurrency:
+  group: workflow-lint-${{ github.ref }}
+  cancel-in-progress: true
+
 # Nothing in the ruleset requires this job, and it must never be able to hold a merge hostage —
 # same reasoning as the advisory macOS leg. Nothing is named `test…`, on purpose (AGENTS.md).
 permissions: {}
@@ -33,11 +40,11 @@ jobs:
   workflow-lint:
     name: workflow-lint
     runs-on: ubuntu-latest
-    # contents: read — the checkout.
-    # security-events: write — uploading the SARIF to code scanning (the action's upload step).
+    # Without security-events: write the SARIF has nowhere to go and this file does nothing;
+    # the job would still be green. That is why the scope is asked for explicitly.
     permissions:
-      contents: read
-      security-events: write
+      contents: read          # the checkout
+      security-events: write  # posts the SARIF to code scanning
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
