@@ -46,7 +46,7 @@ public static class VaultPipeAllowTool
         // for the round trip — same rule as the clipboard ask.
         var result = await ReaderClient.SendAsync(VaultContext.Paths, "pipe-allow", path,
             ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30), reask: again,
-            command: command.Trim(), args: args?.ToList());
+            command: command.Trim(), args: args?.ToList()).ConfigureAwait(false);
 
         if (!result.Ok)
         {

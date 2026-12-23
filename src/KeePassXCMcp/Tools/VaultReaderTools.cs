@@ -49,7 +49,7 @@ public static class VaultReaderTools
     {
         if (!ReaderProtocol.TryGetLiveSession(VaultContext.Paths, out _))
             return "No reader session is open.";
-        var result = await ReaderClient.SendAsync(VaultContext.Paths, "close", "", TimeSpan.FromSeconds(10));
+        var result = await ReaderClient.SendAsync(VaultContext.Paths, "close", "", TimeSpan.FromSeconds(10)).ConfigureAwait(false);
         return result.Ok
             ? "Reader session closed; the password is gone from memory."
             : "Close request failed: " + Redact.Apply(result.Error ?? "unknown error", VaultContext.Config.KnownSecrets);
@@ -65,7 +65,7 @@ public static class VaultReaderTools
     {
         if (string.IsNullOrWhiteSpace(term))
             return "Error: term must not be empty.";
-        var result = await ReaderClient.SendAsync(VaultContext.Paths, "search", term.Trim());
+        var result = await ReaderClient.SendAsync(VaultContext.Paths, "search", term.Trim()).ConfigureAwait(false);
         if (!result.Ok)
             return "Error: " + Redact.Apply(result.Error ?? "search failed", VaultContext.Config.KnownSecrets);
         var lines = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -85,7 +85,7 @@ public static class VaultReaderTools
     {
         if (string.IsNullOrWhiteSpace(entryPath) || entryPath.Any(char.IsControl))
             return "Error: entryPath must be a non-empty single line.";
-        var result = await ReaderClient.SendAsync(VaultContext.Paths, "get", entryPath.Trim());
+        var result = await ReaderClient.SendAsync(VaultContext.Paths, "get", entryPath.Trim()).ConfigureAwait(false);
         if (!result.Ok)
             return "Error: " + Redact.Apply(result.Error ?? "get failed", VaultContext.Config.KnownSecrets);
 

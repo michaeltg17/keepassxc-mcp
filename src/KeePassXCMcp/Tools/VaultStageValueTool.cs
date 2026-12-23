@@ -40,7 +40,7 @@ public static class VaultStageValueTool
 
             var receipt = await SecretOps.StageValueAsync(
                 VaultContext.Config, VaultContext.Paths, VaultContext.Cli, VaultContext.Staging,
-                label, secret, origin, notes, username, url);
+                label, secret, origin, notes, username, url).ConfigureAwait(false);
             var note = origin == Origin.Imported
                 ? "Staged into sandbox (main vault untouched). TAGGED imported-from-file: the server read the file — the value never appeared in this conversation, so vault_audit does not flag it. The file itself was left untouched; delete it when you are done.\n"
                 : "Staged into sandbox (main vault untouched). TAGGED seen-by-model: the value was visible " +

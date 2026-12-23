@@ -25,7 +25,7 @@ public static class VaultStagedRemoveTool
         {
             var receipt = await StagingOps.RemoveStagedAsync(
                 VaultContext.Config, VaultContext.Paths, VaultContext.Cli, VaultContext.Staging,
-                entryPath, confirm);
+                entryPath, confirm).ConfigureAwait(false);
             return "Removed from staging — DELETED. The staging Recycle Bin was cleared with it, so no copy " +
                    "is left in the staging file: recovery is not a restore, stage or generate the entry again. " +
                    "Main vault untouched.\n" +

@@ -14,19 +14,19 @@ using KeePassXCMcp.Infra;
 switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
 {
     case "mcp":
-        return await McpCommand.RunAsync();
+        return await McpCommand.RunAsync().ConfigureAwait(false);
     case "promote":
-        return await PromoteCommand.RunAsync();
+        return await PromoteCommand.RunAsync().ConfigureAwait(false);
     case "promote-window":
         return PromoteCommand.RunWindow();
     case "reader":
-        return await ReaderVerb.RunAsync(args);
+        return await ReaderVerb.RunAsync(args).ConfigureAwait(false);
     case "reader-window":
         return ReaderVerb.RunWindow();
     case "generate":
-        return await GenerateCommand.RunAsync(args);
+        return await GenerateCommand.RunAsync(args).ConfigureAwait(false);
     case "stage":
-        return await StageCommand.RunAsync(args);
+        return await StageCommand.RunAsync(args).ConfigureAwait(false);
     case "audit":
         return AuditCommand.Run();
     case "status":

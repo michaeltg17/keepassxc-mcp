@@ -31,7 +31,7 @@ public static class HumanWindow
         ui.Line($"this executable : {self} (v{AppInfo.Version})", Tone.Muted);
         if (self.Length > 0 && File.Exists(self))
         {
-            var (selfSha, selfSize) = await Hashing.Sha256FileAsync(self, ct);
+            var (selfSha, selfSize) = await Hashing.Sha256FileAsync(self, ct).ConfigureAwait(false);
             ui.Segments(
                 ($"  its sha256    : {selfSha} ({selfSize} B) — ", Tone.Muted),
                 ("verify before typing any password", Tone.Accent));
@@ -103,7 +103,7 @@ public static class HumanWindow
                 continue;
             }
 
-            var probe = await verifyAsync(entered);
+            var probe = await verifyAsync(entered).ConfigureAwait(false);
             if (probe.Success)
                 return new MainVaultPromptResult.Accepted(entered, probe);
 

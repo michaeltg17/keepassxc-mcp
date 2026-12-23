@@ -44,7 +44,7 @@ internal static class ReaderVerb
         // The idle timeout comes from config: the window that advertises "idle timeout N min" is then the
         // window that closes after N minutes. The reader-window paths (vault_reader_open, reader-window)
         // need nothing extra — that window is a new process which reads the same config.
-        return await ReaderRunner.RunAsync(cfg, paths, new KeePassXCCli(cfg.KeepassxcCliPath), serverPid, cfg.ReaderIdleTimeoutMinutes);
+        return await ReaderRunner.RunAsync(cfg, paths, new KeePassXCCli(cfg.KeepassxcCliPath), serverPid, cfg.ReaderIdleTimeoutMinutes).ConfigureAwait(false);
     }
 
     internal static int RunWindow()

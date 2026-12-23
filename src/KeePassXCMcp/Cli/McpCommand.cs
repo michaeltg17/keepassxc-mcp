@@ -37,12 +37,12 @@ internal static class McpCommand
 
         try
         {
-            await builder.Build().RunAsync();
+            await builder.Build().RunAsync().ConfigureAwait(false);
             return 0;
         }
         catch (Exception ex)
         {
-            await Console.Error.WriteLineAsync("MCP server error: " + Redact.Apply(ex.Message, cfg.KnownSecrets));
+            await Console.Error.WriteLineAsync("MCP server error: " + Redact.Apply(ex.Message, cfg.KnownSecrets)).ConfigureAwait(false);
             return 1;
         }
     }

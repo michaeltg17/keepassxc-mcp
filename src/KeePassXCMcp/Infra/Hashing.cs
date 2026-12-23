@@ -10,9 +10,12 @@ public static class Hashing
     /// of an entry value: see ProvenanceStore for why the sidecar stopped storing one.</summary>
     public static async Task<(string Sha256, long Size)> Sha256FileAsync(string path, CancellationToken ct = default)
     {
-        await using var fs = File.OpenRead(path);
-        using var sha = SHA256.Create();
-        var hash = await sha.ComputeHashAsync(fs, ct);
-        return (Convert.ToHexStringLower(hash), new FileInfo(path).Length);
+        var fs = File.OpenRead(path);
+        await using (fs.ConfigureAwait(false))
+        {
+            using var sha = SHA256.Create();
+            var hash = await sha.ComputeHashAsync(fs, ct).ConfigureAwait(false);
+            return (Convert.ToHexStringLower(hash), new FileInfo(path).Length);
+        }
     }
 }

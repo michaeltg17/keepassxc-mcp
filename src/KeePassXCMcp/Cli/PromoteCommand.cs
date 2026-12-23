@@ -25,7 +25,7 @@ internal static class PromoteCommand
             Environment.Exit((int)Promoter.Exit.Cancelled);
         };
 
-        return (int)await Promoter.RunAsync(cfg, paths, new KeePassXCCli(cfg.KeepassxcCliPath));
+        return (int)await Promoter.RunAsync(cfg, paths, new KeePassXCCli(cfg.KeepassxcCliPath)).ConfigureAwait(false);
     }
 
     internal static int RunWindow()

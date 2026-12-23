@@ -50,7 +50,7 @@ public static class SecretOps
         CancellationToken ct = default)
     {
         var (group, title) = SplitLabel(label);
-        await PrepareStagingAsync(cfg, cli, staging, group, ct);
+        await PrepareStagingAsync(cfg, cli, staging, group, ct).ConfigureAwait(false);
         var entryPath = StagingOps.BuildEntryPath(group, title);
 
         // The same add-vs-collision decision as every other staging write. This path deliberately has no
@@ -64,10 +64,10 @@ public static class SecretOps
             t => cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, t),
             updateVerb: null,
             updateOnCollision: null,
-            ct: ct);
+            ct: ct).ConfigureAwait(false);
 
-        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct);
-        var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
+        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct).ConfigureAwait(false);
+        var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct).ConfigureAwait(false);
         RecordProvenance(paths, entryPath, uuid, Origin.Generated);
         return new SecretReceipt(entryPath, uuid, Origin.Generated, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
@@ -113,7 +113,7 @@ public static class SecretOps
             throw new ArgumentException($"origin must be '{Origin.Piped}', '{Origin.Imported}' or '{Origin.SeenByModel}'.", nameof(origin));
 
         var (group, title) = SplitLabel(label);
-        await PrepareStagingAsync(cfg, cli, staging, group, ct);
+        await PrepareStagingAsync(cfg, cli, staging, group, ct).ConfigureAwait(false);
         var entryPath = StagingOps.BuildEntryPath(group, title);
 
         // The same decision the entry and generate flows make. A collision here means the staged copy is
@@ -127,14 +127,14 @@ public static class SecretOps
             t => cli.AddWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, t),
             "edit -p",
             t => cli.EditWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, t),
-            ct: ct);
+            ct: ct).ConfigureAwait(false);
 
         // Verify-after-write (live listing) + supersede any copy an earlier raw `keepassxc-cli rm` parked at
         // this title — same invariant as StageEntryAsync: a write the listing cannot see is an error, never a
         // success receipt.
-        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct);
+        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct).ConfigureAwait(false);
 
-        var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
+        var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct).ConfigureAwait(false);
         RecordProvenance(paths, entryPath, uuid, origin);
         return new SecretReceipt(entryPath, uuid, origin, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
@@ -151,28 +151,28 @@ public static class SecretOps
     {
         var (group, title) = SplitLabel(label);
         var entryPath = StagingOps.BuildEntryPath(group, title);
-        await staging.EnsureStagingAsync(ct);
+        await staging.EnsureStagingAsync(ct).ConfigureAwait(false);
 
-        var probe = await cli.ShowRawAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct);
+        var probe = await cli.ShowRawAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct).ConfigureAwait(false);
         if (!probe.Success)
             throw new InvalidOperationException($"'{entryPath}' is not in staging. Rotation always happens on the staged copy: stage the entry (or regenerate it), rotate, then promote — the human gate is never bypassed.");
 
-        var edit = await cli.EditGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, ct);
+        var edit = await cli.EditGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, ct).ConfigureAwait(false);
         if (!edit.Success)
             throw StagingOps.Fail(cfg, "edit -g", edit);
 
-        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct);
+        var superseded = await StagingOps.VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct).ConfigureAwait(false);
 
-        var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct);
+        var uuid = await EntryUuidAsync(cfg, cli, entryPath, ct).ConfigureAwait(false);
         RecordProvenance(paths, entryPath, uuid, Origin.Generated);
         return new SecretReceipt(entryPath, uuid, Origin.Generated, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
 
     private static async Task PrepareStagingAsync(VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, string? group, CancellationToken ct)
     {
-        await staging.EnsureStagingAsync(ct);
+        await staging.EnsureStagingAsync(ct).ConfigureAwait(false);
         if (!string.IsNullOrEmpty(group))
-            await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, group, ct);
+            await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, group, ct).ConfigureAwait(false);
     }
 
     /// <summary>The entry's UUID, read back from STAGING with plain <c>show</c> — which masks the
@@ -187,7 +187,7 @@ public static class SecretOps
     /// <see cref="KeePassXCCli.ReadPasswordForPipeAsync"/>.</summary>
     private static async Task<string> EntryUuidAsync(VaultConfig cfg, KeePassXCCli cli, string entryPath, CancellationToken ct)
     {
-        var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, showAttachments: false, ct: ct)).StdOut);
+        var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, showAttachments: false, ct: ct).ConfigureAwait(false)).StdOut);
         return show.Uuid;
     }
 

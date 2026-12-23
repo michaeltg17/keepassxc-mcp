@@ -33,13 +33,13 @@ internal static class GenerateCommand
         return await Preflight.GuardedAsync(cfg, async () =>
         {
             var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
-            var receipt = await SecretOps.GenerateAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg), label, new GenProfile(length));
+            var receipt = await SecretOps.GenerateAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg), label, new GenProfile(length)).ConfigureAwait(false);
             var ui = ConsoleUi.ForStdout();
             ui.Line("Generated (inside keepassxc-cli) and staged — value never printed anywhere. Provenance: generated.", Tone.Success);
             if (receipt.ReplacedRecycledCopy) ui.Line(StagingOps.SupersededNote, Tone.Warning);
             ui.Line(SecretOps.ToJson(receipt)); // the machine-readable receipt stays raw JSON, theme or not
             ui.Line("Promote to move it into the vault.", Tone.Faint);
             return 0;
-        });
+        }).ConfigureAwait(false);
     }
 }

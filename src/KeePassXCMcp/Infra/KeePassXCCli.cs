@@ -62,8 +62,8 @@ public sealed class CliChild
         var text = "";
         try
         {
-            text = (await _stderrTask).Trim();
-            if (text.Length == 0) text = (await _stdoutTask).Trim();
+            text = (await _stderrTask.ConfigureAwait(false)).Trim();
+            if (text.Length == 0) text = (await _stdoutTask.ConfigureAwait(false)).Trim();
         }
         catch (Exception e) when (e is IOException or InvalidOperationException) { }
         if (text.Length == 0) text = $"exit {_proc.ExitCode}, no output";
@@ -147,13 +147,13 @@ public sealed class KeePassXCCli(string exePath)
         {
             foreach (var line in stdinLines)
                 proc.StandardInput.WriteLine(line);
-            await proc.StandardInput.FlushAsync(ct);
+            await proc.StandardInput.FlushAsync(ct).ConfigureAwait(false);
             proc.StandardInput.Close();
         }
 
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-        await proc.WaitForExitAsync(ct);
+        var stdout = await stdoutTask.ConfigureAwait(false);
+        var stderr = await stderrTask.ConfigureAwait(false);
+        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
         return new CliResult(proc.ExitCode, stdout, stderr);
     }
 
@@ -162,7 +162,7 @@ public sealed class KeePassXCCli(string exePath)
         IReadOnlyList<string>? stdinLines = null,
         CancellationToken ct = default)
     {
-        var result = await RunAsync(args, stdinLines, ct);
+        var result = await RunAsync(args, stdinLines, ct).ConfigureAwait(false);
         if (!result.Success)
             throw new KeePassXCCliException(result.FailureSummary);
         return result;
@@ -198,7 +198,7 @@ public sealed class KeePassXCCli(string exePath)
             var path = current.ToString();
             var result = await RunAsync(
                 WithKeyfile(["mkdir", "-q"], keyfilePath).Concat([dbPath, path]).ToList(),
-                [password], ct);
+                [password], ct).ConfigureAwait(false);
             if (!result.Success && !result.StdErr.Contains("already exists", StringComparison.OrdinalIgnoreCase))
                 throw new KeePassXCCliException($"mkdir {path}: {result.FailureSummary}");
         }
@@ -251,7 +251,7 @@ public sealed class KeePassXCCli(string exePath)
     /// the prefixed variant being parsed as an entry).</summary>
     public async Task<IReadOnlyList<string>> ListEntryPathsAsync(string dbPath, string password, string? keyfilePath, CancellationToken ct = default)
     {
-        var result = await RunCheckedAsync(WithKeyfile(["ls", "-q", "-R", "-f"], keyfilePath).Concat([dbPath]).ToList(), [password], ct);
+        var result = await RunCheckedAsync(WithKeyfile(["ls", "-q", "-R", "-f"], keyfilePath).Concat([dbPath]).ToList(), [password], ct).ConfigureAwait(false);
         return result.StdOut
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(line => !line.EndsWith('/')
@@ -323,7 +323,7 @@ public sealed class KeePassXCCli(string exePath)
     public async Task<string> ReadPasswordForPipeAsync(string dbPath, string password, string? keyfilePath, string entryPath, CancellationToken ct = default)
     {
         var result = await RunCheckedAsync(
-            WithKeyfile(["show", "-q", "-s", "-a", "Password"], keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct);
+            WithKeyfile(["show", "-q", "-s", "-a", "Password"], keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct).ConfigureAwait(false);
         return result.StdOut.TrimEnd('\r', '\n');
     }
 

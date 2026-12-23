@@ -58,9 +58,9 @@ public static class StagingOps
         var safeGroup = group is null ? null : string.Join('/', group.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(g => ValidateSegment(g, "group")));
         notes ??= "";
 
-        await staging.EnsureStagingAsync(ct);
+        await staging.EnsureStagingAsync(ct).ConfigureAwait(false);
         if (!string.IsNullOrEmpty(safeGroup))
-            await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, safeGroup, ct);
+            await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, safeGroup, ct).ConfigureAwait(false);
 
         var entryPath = BuildEntryPath(safeGroup, safeTitle);
         // The write goes through the one add-vs-collision decision every staging write makes; the receipt then
@@ -69,12 +69,12 @@ public static class StagingOps
             cfg, cli, entryPath,
             "add", t => cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, t),
             "edit", t => cli.EditNotesAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, t),
-            ct);
-        var receipts = await ImportAttachmentsAsync(cfg, cli, entryPath, files, ct);
+            ct).ConfigureAwait(false);
+        var receipts = await ImportAttachmentsAsync(cfg, cli, entryPath, files, ct).ConfigureAwait(false);
 
         // Verify-after-write: the live listing says this entry exists, and any same-title copy parked in the
         // staging bin is superseded in the same look. If that fails, nothing was staged — no success receipt.
-        var superseded = await VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct);
+        var superseded = await VerifyLiveAndSupersedeRecycledAsync(cfg, cli, entryPath, ct).ConfigureAwait(false);
 
         return new StageReceipt(entryPath, outcome == StageOutcome.Updated, receipts, DateTimeOffset.UtcNow.ToString("O"), superseded);
     }
@@ -100,7 +100,7 @@ public static class StagingOps
         string? updateVerb, Func<CancellationToken, Task<CliResult>>? updateOnCollision,
         CancellationToken ct = default)
     {
-        var add = await create(ct);
+        var add = await create(ct).ConfigureAwait(false);
         if (add.Success) return StageOutcome.Created;
 
         if (!IsCreateCollision(add)) throw Fail(cfg, createVerb, add);
@@ -108,7 +108,7 @@ public static class StagingOps
         if (updateOnCollision is null)
             throw new InvalidOperationException($"An entry already exists at '{entryPath}'. Use vault_rotate to replace its password.");
 
-        var edit = await updateOnCollision(ct);
+        var edit = await updateOnCollision(ct).ConfigureAwait(false);
         if (!edit.Success) throw Fail(cfg, updateVerb ?? createVerb, edit);
         return StageOutcome.Updated;
     }
@@ -139,10 +139,10 @@ public static class StagingOps
             if (!File.Exists(source))
                 throw new ArgumentException($"Attachment source file not found: {source}", nameof(files));
             var name = Path.GetFileName(source);
-            await cli.ImportAttachmentAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, name, source, ct);
+            await cli.ImportAttachmentAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, name, source, ct).ConfigureAwait(false);
 
-            var (sourceSha, sourceSize) = await Hashing.Sha256FileAsync(source, ct);
-            var (storedSha, storedSize) = await HashStoredAttachmentAsync(cfg, cli, cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, name, ct);
+            var (sourceSha, sourceSize) = await Hashing.Sha256FileAsync(source, ct).ConfigureAwait(false);
+            var (storedSha, storedSize) = await HashStoredAttachmentAsync(cfg, cli, cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, name, ct).ConfigureAwait(false);
             receipts.Add(new AttachmentReceipt(name, storedSize, storedSha,
                 SourceMatches: storedSha == sourceSha && storedSize == sourceSize));
         }
@@ -159,7 +159,7 @@ public static class StagingOps
     public static async Task<bool> VerifyLiveAndSupersedeRecycledAsync(
         VaultConfig cfg, KeePassXCCli cli, string entryPath, CancellationToken ct = default)
     {
-        var raw = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct);
+        var raw = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct).ConfigureAwait(false);
         // Ordinal on purpose, and written rather than left to the default: these are entry paths this program
         // wrote, and a culture-sensitive comparison would treat spellings keepassxc separates as one. Same for
         // the bin path below.
@@ -168,7 +168,7 @@ public static class StagingOps
 
         var binPath = RecycledPathFor(entryPath);
         if (!raw.Contains(binPath, StringComparer.Ordinal)) return false;
-        var purge = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, binPath, ct);
+        var purge = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, binPath, ct).ConfigureAwait(false);
         if (!purge.Success)
             throw new KeePassXCCliException($"Could not supersede the removed copy at '{binPath}': " + Redact.Apply(purge.FailureSummary, cfg.KnownSecrets));
         return true;
@@ -194,8 +194,8 @@ public static class StagingOps
         var tmp = Path.Combine(Path.GetTempPath(), $"kpxc-mcp-verify-{Guid.NewGuid():N}");
         try
         {
-            await cli.ExportAttachmentAsync(dbPath, password, keyfile, entryPath, attachmentName, tmp, ct);
-            return await Hashing.Sha256FileAsync(tmp, ct);
+            await cli.ExportAttachmentAsync(dbPath, password, keyfile, entryPath, attachmentName, tmp, ct).ConfigureAwait(false);
+            return await Hashing.Sha256FileAsync(tmp, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -207,16 +207,16 @@ public static class StagingOps
     /// as actually stored in the staging kdbx.</summary>
     public static async Task<StagingSnapshot> SnapshotStagingAsync(VaultConfig cfg, KeePassXCCli cli, StagingMaintenance staging, CancellationToken ct = default)
     {
-        await staging.EnsureStagingAsync(ct);
-        var paths = await staging.ListEntryPathsAsync(ct);
+        await staging.EnsureStagingAsync(ct).ConfigureAwait(false);
+        var paths = await staging.ListEntryPathsAsync(ct).ConfigureAwait(false);
         var entries = new List<SnapshotEntry>();
         foreach (var entryPath in paths)
         {
-            var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct)).StdOut);
+            var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct).ConfigureAwait(false)).StdOut);
             var attachments = new List<StagedAttachmentInfo>();
             foreach (var a in show.Attachments)
             {
-                var (sha, size) = await HashStoredAttachmentAsync(cfg, cli, cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, a.Name, ct);
+                var (sha, size) = await HashStoredAttachmentAsync(cfg, cli, cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, a.Name, ct).ConfigureAwait(false);
                 attachments.Add(new StagedAttachmentInfo(entryPath, a.Name, size, sha));
             }
             var idx = entryPath.LastIndexOf('/');
@@ -239,7 +239,7 @@ public static class StagingOps
         if (string.IsNullOrWhiteSpace(entryPath))
             throw new ArgumentException("entryPath must not be empty.", nameof(entryPath));
 
-        var staged = await staging.ListEntryPathsAsync(ct);
+        var staged = await staging.ListEntryPathsAsync(ct).ConfigureAwait(false);
         if (!staged.Contains(entryPath, StringComparer.Ordinal))
             throw new InvalidOperationException(
                 $"'{entryPath}' is not in staging. Nothing changed. Current staged entries:\n{ToJson(staged)}");
@@ -248,7 +248,7 @@ public static class StagingOps
         if (confirm != entryPath)
             throw new ArgumentException($"confirmation does not match — pass the exact entry path ('{entryPath}') as confirm to remove it. Nothing changed.", nameof(confirm));
 
-        var rm = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct);
+        var rm = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct).ConfigureAwait(false);
         if (!rm.Success)
             throw Fail(cfg, "rm", rm);
 
@@ -257,7 +257,7 @@ public static class StagingOps
         // call the promote merge makes at PromotionRun.ClearRecycleBinAsync. An absent bin is not an
         // error here either, and for the same reason the merge gives: the file simply has no bin, which
         // is what a clean staging file looks like.
-        var bin = await cli.RemoveGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, StagingMaintenance.RecycleBinGroupName, ct);
+        var bin = await cli.RemoveGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, StagingMaintenance.RecycleBinGroupName, ct).ConfigureAwait(false);
         if (!bin.Success && !bin.StdErr.Contains("not found", StringComparison.OrdinalIgnoreCase))
             throw Fail(cfg, "rmdir", bin);
 
@@ -265,7 +265,7 @@ public static class StagingOps
         // hard delete: the entry is gone from the ACTIVE listing, and no copy of it is left at a bin
         // path either. The raw recursive listing is used on purpose: StagingMaintenance.ListEntryPathsAsync
         // filters bin paths out, so it could never show the copy this flow just cleared.
-        var after = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct);
+        var after = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct).ConfigureAwait(false);
         if (after.Any(p => !StagingMaintenance.IsRecycled(p) && p == entryPath))
             throw new KeePassXCCliException($"Removal verification failed: '{entryPath}' is still in the staged listing.");
         var parked = after.FirstOrDefault(StagingMaintenance.IsRecycled);

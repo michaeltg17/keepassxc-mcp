@@ -89,8 +89,8 @@ public static class ValuePipe
         string? stdinError = null;
         try
         {
-            await proc.StandardInput.WriteAsync(StdinPayload(value).AsMemory(), ct);
-            await proc.StandardInput.FlushAsync(ct);
+            await proc.StandardInput.WriteAsync(StdinPayload(value).AsMemory(), ct).ConfigureAwait(false);
+            await proc.StandardInput.FlushAsync(ct).ConfigureAwait(false);
             proc.StandardInput.Close();
         }
         catch (IOException e)
@@ -110,7 +110,7 @@ public static class ValuePipe
         {
             try
             {
-                await proc.WaitForExitAsync(timeoutCts.Token);
+                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
                 timedOut = false;
             }
             catch (OperationCanceledException)
@@ -126,9 +126,9 @@ public static class ValuePipe
         // The pipes close when the child (or its tree) is gone, so these complete; bounded anyway
         // so a wedged grandchild holding a handle cannot make the reader stop answering.
         var drained = Task.WhenAll(stdoutTask, stderrTask);
-        var winner = await Task.WhenAny(drained, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None));
-        var stdout = winner == drained ? await stdoutTask : "";
-        var stderr = winner == drained ? await stderrTask : "";
+        var winner = await Task.WhenAny(drained, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)).ConfigureAwait(false);
+        var stdout = winner == drained ? await stdoutTask.ConfigureAwait(false) : "";
+        var stderr = winner == drained ? await stderrTask.ConfigureAwait(false) : "";
 
         return Masked(new PipeOutcome(timedOut, timedOut ? -1 : proc.ExitCode, stdout, stderr, stdinError),
             value, otherSecrets);

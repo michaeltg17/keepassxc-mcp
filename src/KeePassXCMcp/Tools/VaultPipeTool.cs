@@ -66,7 +66,7 @@ public static class VaultPipeTool
         // trip, so a slow command is reported as slow and not as a reader that has gone away.
         var result = await ReaderClient.SendAsync(VaultContext.Paths, "pipe", path,
             ReaderProtocol.PipeResultWindow(limit), command: cmd, args: argList.ToList(),
-            timeoutSeconds: timeoutSeconds);
+            timeoutSeconds: timeoutSeconds).ConfigureAwait(false);
 
         if (!result.Ok)
         {

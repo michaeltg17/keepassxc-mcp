@@ -17,7 +17,7 @@ public static class ReaderClient
 
         var id = Guid.NewGuid().ToString("N");
         var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(120));
-        await Gate.WaitAsync(ct);
+        await Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (File.Exists(paths.ReaderResultFile)) File.Delete(paths.ReaderResultFile); // drop any stale answer
@@ -29,7 +29,7 @@ public static class ReaderClient
 
             while (DateTime.UtcNow < deadline)
             {
-                await Task.Delay(PollMs, ct);
+                await Task.Delay(PollMs, ct).ConfigureAwait(false);
                 var res = ReaderProtocol.TryReadAtomic<ReaderResult>(paths.ReaderResultFile);
                 if (res is null)
                 {

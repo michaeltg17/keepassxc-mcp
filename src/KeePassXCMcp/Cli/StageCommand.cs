@@ -34,7 +34,7 @@ internal static class StageCommand
         {
             var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
             var receipt = await SecretOps.StageValueAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg),
-                label, channel.Value!, channel.Origin!, Preflight.Flag(args, "--notes"));
+                label, channel.Value!, channel.Origin!, Preflight.Flag(args, "--notes")).ConfigureAwait(false);
             var ui = ConsoleUi.ForStdout();
             ui.Line(channel.Origin == Origin.Imported
                 ? $"Value read from '{file}' → staging (no agent saw it). Provenance: imported-from-file. The file was left untouched."
@@ -43,7 +43,7 @@ internal static class StageCommand
             ui.Line(SecretOps.ToJson(receipt)); // machine-readable receipt, raw
             ui.Line("Promote to move it into the vault.", Tone.Faint);
             return 0;
-        });
+        }).ConfigureAwait(false);
     }
 
     /// <summary>The `stage` verb's value channel: exactly one line, from a file (--file, provenance

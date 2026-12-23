@@ -37,7 +37,7 @@ public static class VaultCopyTool
             return "Error: entryPath must be a non-empty single line.";
 
         // ttlSeconds left at 0 on purpose: the TTL is the product's policy, not the agent's choice.
-        var result = await ReaderClient.SendAsync(VaultContext.Paths, "copy", entryPath.Trim());
+        var result = await ReaderClient.SendAsync(VaultContext.Paths, "copy", entryPath.Trim()).ConfigureAwait(false);
         if (!result.Ok)
         {
             // The reader names the real reason (no session · not allowed · no such entry · no

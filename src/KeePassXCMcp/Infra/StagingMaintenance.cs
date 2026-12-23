@@ -10,13 +10,13 @@ public sealed class StagingMaintenance(KeePassXCCli cli, VaultConfig cfg)
         if (File.Exists(cfg.StagingVaultPath)) return;
         var dir = Path.GetDirectoryName(Path.GetFullPath(cfg.StagingVaultPath));
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        await cli.DbCreateAsync(cfg.StagingVaultPath, cfg.StagingPassword, ct: ct);
+        await cli.DbCreateAsync(cfg.StagingVaultPath, cfg.StagingPassword, ct: ct).ConfigureAwait(false);
     }
 
     public async Task FlushAsync(CancellationToken ct = default)
     {
         if (File.Exists(cfg.StagingVaultPath)) File.Delete(cfg.StagingVaultPath);
-        await EnsureStagingAsync(ct);
+        await EnsureStagingAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>Staged content = every entry EXCEPT the Recycle Bin's. keepassxc-cli's `rm`
@@ -28,7 +28,7 @@ public sealed class StagingMaintenance(KeePassXCCli cli, VaultConfig cfg)
     /// merges from a bin-cleared copy of the staging file.</summary>
     public async Task<IReadOnlyList<string>> ListEntryPathsAsync(CancellationToken ct = default)
     {
-        var all = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct);
+        var all = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct).ConfigureAwait(false);
         return all.Where(p => !IsRecycled(p)).ToList();
     }
 

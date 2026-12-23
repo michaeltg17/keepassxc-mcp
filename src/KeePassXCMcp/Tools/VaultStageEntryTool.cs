@@ -27,7 +27,7 @@ public static class VaultStageEntryTool
         try
         {
             var receipt = await StagingOps.StageEntryAsync(
-                VaultContext.Config, VaultContext.Cli, VaultContext.Staging, group, title, notes, files);
+                VaultContext.Config, VaultContext.Cli, VaultContext.Staging, group, title, notes, files).ConfigureAwait(false);
             var note = "Staged into sandbox (main vault untouched).\n";
             if (receipt.ReplacedRecycledCopy) note += StagingOps.SupersededNote + "\n";
             return note + StagingOps.ToJson(receipt);

@@ -45,7 +45,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
         // stays here rather than inside the helper because this mode prints nothing in between, while the
         // reader fills that gap with its capability list — the shape each window wants.
         await HumanWindow.PrintIdentityBannerAsync(
-            ui, "keepassxc-mcp promote - human approval for staged vault changes", ct);
+            ui, "keepassxc-mcp promote - human approval for staged vault changes", ct).ConfigureAwait(false);
         ui.Line();
         HumanWindow.WaitForGoAhead(
             ui,
@@ -64,7 +64,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
         var mergeSource = MergeSourcePath;
         try
         {
-            await PrepareMergeSourceAsync(mergeSource, ct);
+            await PrepareMergeSourceAsync(mergeSource, ct).ConfigureAwait(false);
 
             // ─── main-vault password scope ───────────────────────────────────────────────
             // The password name exists inside this block and nowhere after it. It arrives from the shared
@@ -76,7 +76,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
             // measure. .NET strings are immutable, and the value had already been copied into the stdin
             // write path of every CLI child, so nothing here ever erased anything.
             {
-                var asked = await AskForMainVaultPasswordAsync(mergeSource, ct);
+                var asked = await AskForMainVaultPasswordAsync(mergeSource, ct).ConfigureAwait(false);
                 if (asked is not MainVaultPromptResult.Accepted unlocked)
                 {
                     ui.Line("The terminal went away at the password prompt — aborting. Nothing changed.", Tone.Warning);
@@ -85,11 +85,11 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
 
                 PrintDryRunDiff(unlocked.LastProbe);
 
-                if (await RunMergeAsync(unlocked.Password, mergeSource, ct) is { } mergeFailed) return mergeFailed;
-                if (await VerifyPromotionAsync(unlocked.Password, request, ct) is { } verifyFailed) return verifyFailed;
+                if (await RunMergeAsync(unlocked.Password, mergeSource, ct).ConfigureAwait(false) is { } mergeFailed) return mergeFailed;
+                if (await VerifyPromotionAsync(unlocked.Password, request, ct).ConfigureAwait(false) is { } verifyFailed) return verifyFailed;
             } // ─── end main-vault password scope: `password` cannot be named below this line ───
 
-            return await CommitPromotionAsync(state, request, ct);
+            return await CommitPromotionAsync(state, request, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -186,7 +186,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     private async Task PrepareMergeSourceAsync(string mergeSource, CancellationToken ct)
     {
         File.Copy(cfg.StagingVaultPath, mergeSource, overwrite: true);
-        if (await ClearRecycleBinAsync(mergeSource, ct))
+        if (await ClearRecycleBinAsync(mergeSource, ct).ConfigureAwait(false))
             ui.Line("Excluded removed (Recycle Bin) copies from the merge — real staging untouched, they are not part of the promotion.", Tone.Muted);
     }
 
@@ -207,7 +207,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
             {
                 ui.Line();
                 ui.Line("merge --dry-run (computed now against the current main vault):", Tone.Muted);
-                return await cli.MergeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct);
+                return await cli.MergeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct).ConfigureAwait(false);
             });
 
     /// <summary>The dry-run diff itself: stdout, raw bytes when piped; +/- diff colors on a terminal. It is
@@ -225,7 +225,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// purpose: what the CLI reported, and the fact the main vault was not written.</summary>
     private async Task<Promoter.Exit?> RunMergeAsync(string mainPassword, string mergeSource, CancellationToken ct)
     {
-        var merge = await cli.MergeAsync(cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: false, ct: ct);
+        var merge = await cli.MergeAsync(cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: false, ct: ct).ConfigureAwait(false);
         if (merge.Success) return null;
 
         ui.Line("merge failed: " + Redact.Apply(merge.FailureSummary, cfg.KnownSecrets), Tone.Error);
@@ -245,7 +245,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
         var problems = new List<string>();
         foreach (var entry in request.Entries)
         {
-            var show = await cli.ShowRawAsync(cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, entry.Path, ct: ct);
+            var show = await cli.ShowRawAsync(cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, entry.Path, ct: ct).ConfigureAwait(false);
             if (!show.Success)
             {
                 problems.Add($"entry not found after merge: {entry.Path}");
@@ -259,7 +259,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
                     problems.Add($"attachment missing after merge: {expected.Name} on {entry.Path}");
                     continue;
                 }
-                var (sha, size) = await StagingOps.HashStoredAttachmentAsync(cfg, cli, cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, entry.Path, expected.Name, ct);
+                var (sha, size) = await StagingOps.HashStoredAttachmentAsync(cfg, cli, cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, entry.Path, expected.Name, ct).ConfigureAwait(false);
                 if (sha != expected.Sha256 || size != expected.SizeBytes)
                     problems.Add($"attachment hash/size mismatch: {expected.Name} on {entry.Path} (got {size} B, sha256 {sha})");
             }
@@ -277,7 +277,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// human something to re-run — and then say what happened.</summary>
     private async Task<Promoter.Exit> CommitPromotionAsync(PromoterState state, PendingRequest request, CancellationToken ct)
     {
-        await new StagingMaintenance(cli, cfg).FlushAsync(ct);
+        await new StagingMaintenance(cli, cfg).FlushAsync(ct).ConfigureAwait(false);
         state.LastPromotedUtc = DateTimeOffset.UtcNow;
         state.LastMainMtimeUtc = File.GetLastWriteTimeUtc(cfg.MainVaultPath);
         state.LastPromotedEntryCount = request.Entries.Count;
@@ -298,7 +298,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// no-op (that is the normal clean-staging case).</summary>
     private async Task<bool> ClearRecycleBinAsync(string dbPath, CancellationToken ct)
     {
-        var result = await cli.RemoveGroupAsync(dbPath, cfg.StagingPassword, null, StagingMaintenance.RecycleBinGroupName, ct);
+        var result = await cli.RemoveGroupAsync(dbPath, cfg.StagingPassword, null, StagingMaintenance.RecycleBinGroupName, ct).ConfigureAwait(false);
         if (result.Success) return true;
         if (result.StdErr.Contains("not found", StringComparison.OrdinalIgnoreCase)) return false;
         throw new KeePassXCCliException("Could not clear the Recycle Bin in the merge source: " + Redact.Apply(result.FailureSummary, cfg.KnownSecrets));

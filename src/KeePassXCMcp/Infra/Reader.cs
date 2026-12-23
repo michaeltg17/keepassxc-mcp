@@ -275,21 +275,21 @@ public static class ReaderRunner
 
         public async Task<int> RunAsync(CancellationToken ct)
         {
-            await PrintWindowIntroAsync(ct);
+            await PrintWindowIntroAsync(ct).ConfigureAwait(false);
 
             // Both refusals come BEFORE a master key is asked for, so nobody types one into a window that was
             // never going to work. Both exit 1, like every reader refusal.
             if (RefuseIfMainVaultMissing()) return 1;
             if (RefuseIfAnotherReaderOpen()) return 1;
 
-            var password = await AskForMainVaultPasswordAsync(ct);
+            var password = await AskForMainVaultPasswordAsync(ct).ConfigureAwait(false);
             if (password is null) return 1;
 
             try
             {
                 OpenSessionFile();
                 PrintSessionOpenedBanner();
-                return await ServeSessionAsync(password, ct);
+                return await ServeSessionAsync(password, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -297,7 +297,7 @@ public static class ReaderRunner
             }
             finally
             {
-                await FinishSessionAsync(password);
+                await FinishSessionAsync(password).ConfigureAwait(false);
             }
         }
 
@@ -309,7 +309,7 @@ public static class ReaderRunner
         private async Task PrintWindowIntroAsync(CancellationToken ct)
         {
             await HumanWindow.PrintIdentityBannerAsync(ui,
-                "keepassxc-mcp reader — main-vault read session (reads only; a vault write can never happen here)", ct);
+                "keepassxc-mcp reader — main-vault read session (reads only; a vault write can never happen here)", ct).ConfigureAwait(false);
             ui.Line("what this session CAN do : read entry metadata · put ONE entry's password on your clipboard for a paste", Tone.Muted);
             ui.Line($"                       (only an entry you have allowed, one entry at a time; each copy clears itself after {ReaderProtocol.DefaultClipboardTtlSeconds} s;", Tone.Muted);
             ui.Line("                         every allow, every copy and every clear is logged in this window)", Tone.Muted);
@@ -357,7 +357,7 @@ public static class ReaderRunner
             var asked = await HumanWindow.TryMainVaultPasswordAsync(
                 ui, cfg,
                 "ctrl+c gives up · unlocking READS ONLY · no vault write can happen here",
-                entered => cli.UnlockProbeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, ct));
+                entered => cli.UnlockProbeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, ct)).ConfigureAwait(false);
             if (asked is MainVaultPromptResult.Accepted unlocked) return unlocked.Password;
 
             ui.Line("The terminal went away at the password prompt — exiting.", Tone.Warning);
@@ -400,7 +400,7 @@ public static class ReaderRunner
             var lastActivity = DateTimeOffset.UtcNow;
             while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(PollMs, ct);
+                await Task.Delay(PollMs, ct).ConfigureAwait(false);
                 copies.Reap(ui); // notices the timers that fired and says so in the window
 
                 if (File.Exists(paths.ReaderCommandFile))
@@ -418,7 +418,7 @@ public static class ReaderRunner
                         return 0;
                     }
 
-                    var result = await ServiceAsync(cfg, cli, password, cmd, copies, consent, pipes, ui, ct);
+                    var result = await ServiceAsync(cfg, cli, password, cmd, copies, consent, pipes, ui, ct).ConfigureAwait(false);
                     // "reads served" counts lookups. A copy and a command run are counted in their
                     // own ledgers, and calling them reads would misstate what the session did.
                     if (cmd.Op is not ("copy" or "pipe")) readsServed++;
@@ -516,7 +516,7 @@ public static class ReaderRunner
         /// names a different pid stays for that window to clean up).</summary>
         private async Task FinishSessionAsync(string password)
         {
-            await copies.FinishAtSessionEndAsync(cli, cfg, password, ui);
+            await copies.FinishAtSessionEndAsync(cli, cfg, password, ui).ConfigureAwait(false);
             if (File.Exists(paths.ReaderSessionFile))
             {
                 var owned = ReaderProtocol.TryReadAtomic<ReaderSession>(paths.ReaderSessionFile)?.Pid == Environment.ProcessId;
@@ -535,7 +535,7 @@ public static class ReaderRunner
             {
                 case "search":
                 {
-                    var search = await cli.SearchAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ct);
+                    var search = await cli.SearchAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ct).ConfigureAwait(false);
                     var paths = search.StdOut
                         .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                         .Select(p => p.TrimStart('/'));
@@ -543,7 +543,7 @@ public static class ReaderRunner
                 }
                 case "get":
                 {
-                    var show = await cli.ShowAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ct: ct);
+                    var show = await cli.ShowAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ct: ct).ConfigureAwait(false);
                     return Done(cmd, show.StdOut, password);
                 }
                 case "copy-allow":
@@ -576,7 +576,7 @@ public static class ReaderRunner
                     // Do not ask about something that does not exist — a human should never be
                     // prompted to approve a typo, and the path they approve should be the real one.
                     // Same rule for the pipe ask (F13): see UnknownEntryAsync.
-                    var unknown = await UnknownEntryAsync(cmd, cfg, cli, password, path, ct);
+                    var unknown = await UnknownEntryAsync(cmd, cfg, cli, password, path, ct).ConfigureAwait(false);
                     if (unknown is not null) return unknown;
 
                     var ttl = ReaderProtocol.DefaultClipboardTtlSeconds;
@@ -663,12 +663,12 @@ public static class ReaderRunner
                     var deadline = DateTime.UtcNow + ReaderProtocol.ClipboardConfirmWindow;
                     while (DateTime.UtcNow < deadline)
                     {
-                        await Task.Delay(100, ct);
+                        await Task.Delay(100, ct).ConfigureAwait(false);
                         if (child.HasExited) break;
                     }
                     if (child.Failed)
                     {
-                        var why = await child.FailureAsync();
+                        var why = await child.FailureAsync().ConfigureAwait(false);
                         child.DisposeQuietly();
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = Redact.Apply("keepassxc-cli clip: " + why, [password, .. cfg.KnownSecrets]) };
                     }
@@ -701,7 +701,7 @@ public static class ReaderRunner
                         return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(existing) };
                     }
 
-                    var unknown = await UnknownEntryAsync(cmd, cfg, cli, password, path, ct);
+                    var unknown = await UnknownEntryAsync(cmd, cfg, cli, password, path, ct).ConfigureAwait(false);
                     if (unknown is not null) return unknown;
 
                     var now = pipes.CurrentAnswer(existing);
@@ -771,7 +771,7 @@ public static class ReaderRunner
                     // else — not the file protocol, not the log, not the result. (Verified CLI
                     // behaviour, SPEC.md: plain `show` masks it.)
                     var value = await cli.ReadPasswordForPipeAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath,
-                        cmd.Arg, ct);
+                        cmd.Arg, ct).ConfigureAwait(false);
                     if (value.Length == 0)
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = $"'{path}' has no password to give — nothing was run" };
                     if (value.Contains('\n'))
@@ -782,7 +782,7 @@ public static class ReaderRunner
                     var seconds = ReaderProtocol.PipeTimeoutSeconds(cmd.TimeoutSeconds);
                     ui.Line($"{DateTime.Now:HH:mm:ss}  pipe run     : '{path}' → {shown} (up to {seconds} s · stdin only · output masked)", Tone.Accent);
                     var outcome = await ValuePipe.RunAsync(cmd.Command, cmd.Args, value,
-                        TimeSpan.FromSeconds(seconds), [password, .. cfg.KnownSecrets], ct);
+                        TimeSpan.FromSeconds(seconds), [password, .. cfg.KnownSecrets], ct).ConfigureAwait(false);
                     value = string.Empty; // held for the run, not after it: this window keeps no copy
 
                     if (outcome.TimedOut)
@@ -836,7 +836,7 @@ public static class ReaderRunner
         string password, string path, CancellationToken ct)
     {
         var leaf = path.Contains('/') ? path[(path.LastIndexOf('/') + 1)..] : path;
-        var probe = await cli.TrySearchAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, leaf, ct);
+        var probe = await cli.TrySearchAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, leaf, ct).ConfigureAwait(false);
         var candidates = probe.StdOut
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(p => p.TrimStart('/')).ToList();
@@ -924,7 +924,7 @@ public static class ReaderRunner
             try
             {
                 var cleared = await cli.FinishClipboardCopyAsync(
-                    cfg.MainVaultPath, password, cfg.MainKeyfilePath, path, 1, cts.Token);
+                    cfg.MainVaultPath, password, cfg.MainKeyfilePath, path, 1, cts.Token).ConfigureAwait(false);
                 if (!cleared.Success)
                     ui.Line("                  the clear did not run (" +
                         Redact.Apply(cleared.FailureSummary, [password, .. cfg.KnownSecrets]) +

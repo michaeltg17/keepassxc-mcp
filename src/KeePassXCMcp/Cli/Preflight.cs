@@ -64,7 +64,7 @@ internal static class Preflight
     {
         try
         {
-            return await verb();
+            return await verb().ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is ArgumentException or KeePassXCCliException or InvalidOperationException)
         {

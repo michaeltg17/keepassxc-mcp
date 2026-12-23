@@ -16,7 +16,7 @@ public static class VaultListStagedTool
     {
         try
         {
-            var snapshot = await StagingOps.SnapshotStagingAsync(VaultContext.Config, VaultContext.Cli, VaultContext.Staging);
+            var snapshot = await StagingOps.SnapshotStagingAsync(VaultContext.Config, VaultContext.Cli, VaultContext.Staging).ConfigureAwait(false);
             var attachmentCount = snapshot.Entries.Sum(e => e.Attachments.Count);
             return $"Staged entries: {snapshot.Entries.Count} ({attachmentCount} attachments). " +
                    "Call vault_promote to record a promotion request for the human approver.\n" +

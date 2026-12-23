@@ -19,7 +19,7 @@ public static class VaultPromoteTool
     {
         try
         {
-            var snapshot = await StagingOps.SnapshotStagingAsync(VaultContext.Config, VaultContext.Cli, VaultContext.Staging);
+            var snapshot = await StagingOps.SnapshotStagingAsync(VaultContext.Config, VaultContext.Cli, VaultContext.Staging).ConfigureAwait(false);
             if (snapshot.Entries.Count == 0)
                 return "Nothing staged — staging database is empty. No promotion request recorded.";
 

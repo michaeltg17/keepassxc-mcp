@@ -40,7 +40,7 @@ public static class VaultCopyAllowTool
         // The reader owns the decision and the prompt, so the wait is its prompt timeout plus room
         // for the round trip — a normal reader round trip must not be cut short here.
         var result = await ReaderClient.SendAsync(VaultContext.Paths, "copy-allow", path,
-            ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30), reask: again);
+            ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30), reask: again).ConfigureAwait(false);
 
         if (!result.Ok)
         {
