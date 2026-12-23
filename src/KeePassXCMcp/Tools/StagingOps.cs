@@ -160,11 +160,14 @@ public static class StagingOps
         VaultConfig cfg, KeePassXCCli cli, string entryPath, CancellationToken ct = default)
     {
         var raw = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct);
-        if (!raw.Contains(entryPath))
+        // Ordinal on purpose, and written rather than left to the default: these are entry paths this program
+        // wrote, and a culture-sensitive comparison would treat spellings keepassxc separates as one. Same for
+        // the bin path below.
+        if (!raw.Contains(entryPath, StringComparer.Ordinal))
             throw new KeePassXCCliException($"Staging verification failed: '{entryPath}' is not visible in the live staging listing after writing.");
 
         var binPath = RecycledPathFor(entryPath);
-        if (!raw.Contains(binPath)) return false;
+        if (!raw.Contains(binPath, StringComparer.Ordinal)) return false;
         var purge = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, binPath, ct);
         if (!purge.Success)
             throw new KeePassXCCliException($"Could not supersede the removed copy at '{binPath}': " + Redact.Apply(purge.FailureSummary, cfg.KnownSecrets));
@@ -237,7 +240,7 @@ public static class StagingOps
             throw new ArgumentException("entryPath must not be empty.", nameof(entryPath));
 
         var staged = await staging.ListEntryPathsAsync(ct);
-        if (!staged.Contains(entryPath))
+        if (!staged.Contains(entryPath, StringComparer.Ordinal))
             throw new InvalidOperationException(
                 $"'{entryPath}' is not in staging. Nothing changed. Current staged entries:\n{ToJson(staged)}");
 
