@@ -5,6 +5,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- Same culture decision as the shipped binary (src/KeePassXCMcp.csproj): one culture, declared in the
+         build rather than repeated at each call site. The test host then renders numbers and dates the way
+         the process under test does, so an expected string cannot depend on the machine running the suite. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
     <!-- xunit.v3: suppress the runner's app entrypoint; the test host drives it. -->
     <GenerateProgram>false</GenerateProgram>
     <!-- .NET 11 SDK: VSTest is retired; global.json selects the MTP runner. -->
