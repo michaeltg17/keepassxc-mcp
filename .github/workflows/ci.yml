@@ -36,13 +36,13 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # ONE SDK version for every leg, from one file: global.json (`sdk.version` + `rollForward:
       # disable`, so a machine without exactly that SDK fails loudly instead of building with whatever
       # it happens to have). The Linux image tag is built from the same number, and the build-asset
       # action installs from it too, so tests and shipped binaries compile alike.
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
 
@@ -105,7 +105,7 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       should_release: ${{ steps.exists.outputs.should_release }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The version this release carries is computed exactly once, here, and handed to everything
       # downstream: the tag check below, the asset build (which passes it to -p:Version= AND to the
@@ -138,7 +138,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The build recipe lives in one place (.github/actions/build-asset) — shared
       # with the beta workflow, so a beta always verifies the bytes that ship. The
@@ -156,9 +156,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: asset-*
           merge-multiple: true

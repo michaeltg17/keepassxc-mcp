@@ -27,7 +27,7 @@ runs:
     # The SDK that builds the shipped binaries is the SDK the tests ran on: both read the exact pin in
     # global.json. The caller must have checked the repo out (it does — this action is used after
     # checkout), since the pin lives in the repository.
-    - uses: actions/setup-dotnet@v6
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
       with:
         global-json-file: ${{ github.workspace }}/global.json
 
@@ -64,7 +64,7 @@ runs:
           tar -czf keepassxc-mcp-$V-${{ inputs.rid }}.tar.gz -C out/${{ inputs.rid }} keepassxc-mcp
         fi
 
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: ${{ inputs.artifact-prefix }}-${{ inputs.rid }}
         path: keepassxc-mcp-*
