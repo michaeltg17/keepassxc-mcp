@@ -391,7 +391,7 @@ public class PromoteCliTests
         //Given a previous promote that recorded an older mtime, then the main vault
         // file changed outside the flow — the next merge might miss someone else's edits
         using var h = await VaultHarness.CreateAsync();
-        new PromoterState { LastPromotedUtc = DateTimeOffset.UtcNow.AddDays(-1), LastMainMtimeUtc = File.GetLastWriteTimeUtc(h.MainPath).AddMinutes(-30) }.Save(h.Paths);
+        new PromoterState { LastPromotedUtc = DateTimeOffset.UtcNow.AddDays(-1), LastMainMtimeUtc = new DateTimeOffset(File.GetLastWriteTimeUtc(h.MainPath).AddMinutes(-30), TimeSpan.Zero) }.Save(h.Paths);
         File.SetLastWriteTimeUtc(h.MainPath, DateTime.UtcNow.AddMinutes(5));
 
         await h.StageAsync("Inbox", "MtimeEntry", "body");
