@@ -22,9 +22,9 @@ public sealed class Secret
     public Secret(string value)
     {
         if (string.IsNullOrEmpty(value))
-            throw new ArgumentException("the secret value must not be empty.");
+            throw new ArgumentException("the secret value must not be empty.", nameof(value));
         if (value.Contains('\r') || value.Contains('\n'))
-            throw new ArgumentException("the secret value must be a single line (no newlines) — it travels via stdin line protocol.");
+            throw new ArgumentException("the secret value must be a single line (no newlines) - it travels via stdin line protocol.", nameof(value));
         _value = value;
     }
 

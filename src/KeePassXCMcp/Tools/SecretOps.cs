@@ -83,7 +83,7 @@ public static class SecretOps
     public static Secret ReadValueFile(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
-            throw new ArgumentException("the value file path must not be empty.");
+            throw new ArgumentException("the value file path must not be empty.", nameof(path));
         if (!File.Exists(path))
             throw new InvalidOperationException($"No file at '{path}'.");
         var size = new FileInfo(path).Length;
@@ -110,7 +110,7 @@ public static class SecretOps
         CancellationToken ct = default)
     {
         if (origin is not (Origin.Piped or Origin.Imported or Origin.SeenByModel))
-            throw new ArgumentException($"origin must be '{Origin.Piped}', '{Origin.Imported}' or '{Origin.SeenByModel}'.");
+            throw new ArgumentException($"origin must be '{Origin.Piped}', '{Origin.Imported}' or '{Origin.SeenByModel}'.", nameof(origin));
 
         var (group, title) = SplitLabel(label);
         await PrepareStagingAsync(cfg, cli, staging, group, ct);

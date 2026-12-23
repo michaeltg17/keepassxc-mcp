@@ -32,7 +32,7 @@ public static class VaultStageValueTool
         try
         {
             if (value is null == valueFile is null)
-                throw new ArgumentException("exactly one of 'value' (literal, tagged seen-by-model) or 'valueFile' (path the server reads, tagged imported-from-file) is required.");
+                throw new ArgumentException("exactly one of 'value' (literal, tagged seen-by-model) or 'valueFile' (path the server reads, tagged imported-from-file) is required.", nameof(value));
 
             var (secret, origin) = valueFile is not null
                 ? (SecretOps.ReadValueFile(valueFile), Origin.Imported)

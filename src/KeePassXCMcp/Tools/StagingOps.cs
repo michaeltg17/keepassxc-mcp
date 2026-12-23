@@ -32,11 +32,13 @@ public static class StagingOps
 {
     public static string ValidateSegment(string value, string what)
     {
+        // `what` is the caller's human name for the field being validated ("title" or "group"), so it is also
+        // the name worth reporting as the offending parameter - nameof(value) would say "value".
         var trimmed = value.Trim();
-        if (trimmed.Length == 0) throw new ArgumentException($"{what} must not be empty.");
+        if (trimmed.Length == 0) throw new ArgumentException($"{what} must not be empty.", what);
         if (trimmed.Contains('/') || trimmed == "." || trimmed == "..")
-            throw new ArgumentException($"{what} must not contain '/' or path segments (got '{value}'). Use nested groups via the group parameter.");
-        if (trimmed.Any(char.IsControl)) throw new ArgumentException($"{what} must not contain control characters.");
+            throw new ArgumentException($"{what} must not contain '/' or path segments (got '{value}'). Use nested groups via the group parameter.", what);
+        if (trimmed.Any(char.IsControl)) throw new ArgumentException($"{what} must not contain control characters.", what);
         return trimmed;
     }
 
@@ -135,7 +137,7 @@ public static class StagingOps
         foreach (var source in files ?? [])
         {
             if (!File.Exists(source))
-                throw new ArgumentException($"Attachment source file not found: {source}");
+                throw new ArgumentException($"Attachment source file not found: {source}", nameof(files));
             var name = Path.GetFileName(source);
             await cli.ImportAttachmentAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, name, source, ct);
 
@@ -232,7 +234,7 @@ public static class StagingOps
         string entryPath, string confirm, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(entryPath))
-            throw new ArgumentException("entryPath must not be empty.");
+            throw new ArgumentException("entryPath must not be empty.", nameof(entryPath));
 
         var staged = await staging.ListEntryPathsAsync(ct);
         if (!staged.Contains(entryPath))
@@ -241,7 +243,7 @@ public static class StagingOps
 
         // The only friction knob: the caller must repeat the exact path.
         if (confirm != entryPath)
-            throw new ArgumentException($"confirmation does not match — pass the exact entry path ('{entryPath}') as confirm to remove it. Nothing changed.");
+            throw new ArgumentException($"confirmation does not match — pass the exact entry path ('{entryPath}') as confirm to remove it. Nothing changed.", nameof(confirm));
 
         var rm = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct);
         if (!rm.Success)
