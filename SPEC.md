@@ -281,15 +281,31 @@ not assumed away.
 - **F12 Promote** — existing staging → main gate, unchanged. One hardening added in
   0.4.0 (field anomaly: merge had carried the staging Recycle Bin — group + its removed
   copies — into the main vault): promote copies the staging file to a throwaway
-  `staging.kdbx.merge-source`, clears the Recycle Bin group there (`rmdir` removes a
-  group WITH its entries — verified; an absent bin is a no-op), and runs both the
-  dry-run and the real merge from that copy. The human's diff therefore equals exactly
+  `staging.kdbx.merge-source` and sanitizes it in **two steps, in this order**: every group with
+  no entry anywhere under it is pruned (`rmdir`, topmost group of each chain only, since `rmdir`
+  is recursive — the 0.5.0-beta.7 field anomaly: promoting one entry also created
+  `/Passwords/Services` and `/Passwords/Services/infra`, each shown in the dry-run as
+  `(Number of entries in group: 0)`, because staging `mkdir`s the whole group chain and a
+  discarded entry leaves that skeleton standing), then the Recycle Bin group is cleared (`rmdir`
+  removes a group WITH its entries — verified; an absent bin is a no-op). Both steps call
+  `rmdir`, and `rmdir` parks what it removes in *that database's own* bin, so the order is part
+  of the contract: with a pruned group still alive in the copy's bin and the same group UUID
+  already in main, merge moves **main's** group into main's bin
+  (`Moved: '/Passwords/Recycle Bin/Services'` — measured). The invariant this installs:
+  **promote creates a folder in the main vault only when a promoted entry lands in it** — a group
+  that holds a promoted entry is never entry-less, so the prune cannot remove structure the
+  promotion needs and `group` stays the placement channel for the staging tools. Both the dry-run
+  and the real merge then run from that copy. The human's diff therefore equals exactly
   what merges; real staging is untouched on every failure path (the 0.3.0
   verification-failure contract: request + parked copies all kept) and is flushed only
   on success. A post-merge delta check (fail on any NEW main-vault path under a
   `Recycle Bin` segment) was removed: it could only report damage after the merge had
   already written the vault, and the clean merge source above is the protection — its
-  outcome is asserted end-to-end by `RecycledStagedEntries_AreNeitherListedNorPromoted`.
+  outcome is asserted end-to-end by `RecycledStagedEntries_AreNeitherListedNorPromoted`;
+   the prune by `DiscardedStagedEntry_LeavesNoEmptyFolderInTheMainVault` (the field shape,
+   including the window's own "Excluded N folder(s)" line), the "groups stay a feature" half by
+   `PromotedEntryInANewGroup_TakesThatGroupIntoTheMainVault`, and the step order by
+   `PruningAnEmptyGroup_AboveAGroupMainAlreadyHas_IsANoOp_AndNeverParksItInTheBin`.
   Both matched the bin by its literal name, so a renamed or localized bin escaped either:
   kdbx identifies the bin by group UUID while keepassxc-cli exposes only the name — the
   same limit `StagingMaintenance.IsRecycled` shares.

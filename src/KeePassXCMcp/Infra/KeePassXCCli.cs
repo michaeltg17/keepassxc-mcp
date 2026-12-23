@@ -255,11 +255,24 @@ public sealed class KeePassXCCli(string exePath)
     /// the prefixed variant being parsed as an entry).</summary>
     public async Task<IReadOnlyList<string>> ListEntryPathsAsync(string dbPath, string password, string? keyfilePath, CancellationToken ct = default)
     {
+        var lines = await ListTreeLinesAsync(dbPath, password, keyfilePath, ct).ConfigureAwait(false);
+        return lines
+            .Where(line => !line.EndsWith('/', StringComparison.Ordinal)
+                           && !string.Equals(line[(line.LastIndexOf('/', StringComparison.Ordinal) + 1)..], "[empty]", StringComparison.Ordinal))
+            .ToList();
+    }
+
+    /// <summary>`ls -q -R -f` as lines, UNFILTERED: group paths end with '/', entry paths don't, and an
+    /// empty group prints as a `[empty]` sentinel on its own line or as `Some Group/[empty]`. Verified
+    /// against the real CLI: the root group itself is never printed, so every path here is root-relative —
+    /// the same path space `mkdir`, `rmdir`, `add` and `rm` take (unlike the `merge` diff, which prints
+    /// absolute paths including the root group's name). Everything that is not a group line and not a
+    /// sentinel is an entry; the entry-only view is <see cref="ListEntryPathsAsync"/>.</summary>
+    public async Task<IReadOnlyList<string>> ListTreeLinesAsync(string dbPath, string password, string? keyfilePath, CancellationToken ct = default)
+    {
         var result = await RunCheckedAsync(WithKeyfile(["ls", "-q", "-R", "-f"], keyfilePath).Concat([dbPath]).ToList(), [password], ct).ConfigureAwait(false);
         return result.StdOut
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(line => !line.EndsWith('/', StringComparison.Ordinal)
-                           && !string.Equals(line[(line.LastIndexOf('/', StringComparison.Ordinal) + 1)..], "[empty]", StringComparison.Ordinal))
             .ToList();
     }
 

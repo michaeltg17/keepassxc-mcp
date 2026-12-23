@@ -218,6 +218,114 @@ public class PromoteCliTests
     }
 
     [RequiresPtyFact]
+    public async Task DiscardedStagedEntry_LeavesNoEmptyFolderInTheMainVault()
+    {
+        // The v0.5.0-beta.7 field observation: promoting ONE entry also created two folders at the
+        // top level of a real main vault — `/Passwords/Services` and `/Passwords/Services/infra`,
+        // each shown in the dry-run as "(Number of entries in group: 0)". merge copies the source
+        // database's structure wholesale, and staging keeps the folder skeleton a discarded entry
+        // leaves behind. Nothing in the suite reached that state before.
+
+        //Given a staged entry in a nested group, discarded with keepassxc-cli rm (a human tidying
+        // staging: the copy is parked in the bin, the scaffold stays), then one entry in another
+        // group to promote.
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Services/infra", "Gone", "discarded before promote");
+        var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Services/infra/Gone");
+        Assert.True(rm.Success, rm.FailureSummary);
+        await h.StageAsync("Inbox", "Kept", "the one entry this promote is about");
+        await h.RecordPromotionRequestAsync();
+
+        //When the human approves in a real window.
+        var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        exit.Should().Be(Promoter.Exit.Ok);
+
+        //Then: the entry lands, and nothing that holds no entry comes with it.
+        (await h.MainHasEntryAsync("Inbox/Kept")).Should().BeTrue();
+
+        //Then: the review says what was excluded, in the same shape as the bin line it already used.
+        window.Should().Contain("Excluded 1 folder(s) left by discarded staged entries");
+        window.Should().Contain("Excluded removed (Recycle Bin) copies");
+
+        //Then: the dry-run the human was shown never promised an empty group — that line is the
+        // fingerprint of the bug, and it is now absent rather than merely harmless.
+        window.Should().NotContain("Number of entries in group: 0");
+
+        //Then: the main vault's own tree (groups included, which the entry-only listing cannot see)
+        // holds neither the scaffold nor a bin.
+        var tree = await h.Cli.ListTreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
+        tree.Should().NotContain("Services/").And.NotContain("Services/infra/");
+        tree.Should().NotContain(p => p.Contains("Recycle Bin", StringComparison.Ordinal));
+        tree.Should().NotContain(p => p.EndsWith("Gone", StringComparison.Ordinal));
+    }
+
+    [RequiresPtyFact]
+    public async Task PromotedEntryInANewGroup_TakesThatGroupIntoTheMainVault()
+    {
+        //The counterpart, because `group` is the placement channel of the staging tools and this card
+        // must not quietly root-ify the vault: a group that carries a promoted entry is never
+        // entry-less, so the prune cannot remove the structure the promotion needs.
+
+        //Given a staged entry two groups deep that the main vault does not have…
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Svcs/Deep", "Token", "placement stays a feature");
+        await h.RecordPromotionRequestAsync();
+
+        //When…
+        var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        exit.Should().Be(Promoter.Exit.Ok);
+
+        //Then: the entry is in main, under the groups it was staged in.
+        (await h.MainHasEntryAsync("Svcs/Deep/Token")).Should().BeTrue();
+        var tree = await h.Cli.ListTreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
+        tree.Should().Contain("Svcs/").And.Contain("Svcs/Deep/");
+
+        //Then: nothing was pruned, and the run says so by not claiming it did.
+        window.Should().NotContain("folder(s) left by discarded staged entries");
+    }
+
+    [RequiresPtyFact]
+    public async Task PruningAnEmptyGroup_AboveAGroupMainAlreadyHas_IsANoOp_AndNeverParksItInTheBin()
+    {
+        // The order of the two merge-source steps is the claim here. Measured on keepassxc-cli 2.8.0:
+        // merging a source whose group is still alive in that source's own Recycle Bin answers
+        // `Moved: '/Passwords/Recycle Bin/Services' · Previous location: Services` — MAIN's group, moved
+        // into main's bin. Clearing the copy's bin before pruning would create that state by
+        // construction, so the merge source is pruned first and its bin cleared after.
+
+        //Given a staging entry merged into main by a raw merge (main now owns Services/infra), then that
+        // entry hard-deleted from staging (rm parks a copy; removing the bin leaves the empty scaffold),
+        // then a second entry staged and promoted — the retry shape where main already has the group.
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Services/infra", "First", "merged into main by hand");
+        var merge = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword, null, h.StagingPath, VaultHarness.StagingPassword, dryRun: false);
+        Assert.True(merge.Success, merge.FailureSummary);
+        (await h.MainHasEntryAsync("Services/infra/First")).Should().BeTrue();
+
+        var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Services/infra/First");
+        Assert.True(rm.Success, rm.FailureSummary);
+        var binClear = await h.Cli.RemoveGroupAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Recycle Bin");
+        Assert.True(binClear.Success, binClear.FailureSummary);
+        await h.StageAsync("Inbox", "Second", "what this promote is about");
+        await h.RecordPromotionRequestAsync();
+
+        //When…
+        var (exit, window) = await RunPromoteAsync(h, "y", VaultHarness.MainPassword);
+        exit.Should().Be(Promoter.Exit.Ok);
+
+        //Then: the scaffold was pruned from the copy…
+        window.Should().Contain("Excluded 1 folder(s) left by discarded staged entries");
+
+        //Then: and main is untouched by it — the group it already has is still there with its entry, and
+        // no Recycle Bin was created in it. A no-op, not a move and not a delete.
+        (await h.MainHasEntryAsync("Services/infra/First")).Should().BeTrue();
+        (await h.MainHasEntryAsync("Inbox/Second")).Should().BeTrue();
+        var tree = await h.Cli.ListTreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
+        tree.Should().Contain("Services/infra/");
+        tree.Should().NotContain(p => p.Contains("Recycle Bin", StringComparison.Ordinal));
+    }
+
+    [RequiresPtyFact]
     public async Task Approve_WithKeyfileVault()
     {
         //Given a main vault whose protection needs password AND keyfile

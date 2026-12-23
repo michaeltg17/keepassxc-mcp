@@ -59,8 +59,9 @@ then `OK: 1 entries promoted …`. Ask yourself only: would a person know what t
 trust the diff?
 
 The mechanics of that flow — the password prompt re-asking until a password matches, exit codes,
-denial, the post-merge verification, the staging flush, the Recycle-Bin exclusion — are
-`PromoteCliTests`' job, not yours. Do not re-check them here.
+denial, the post-merge verification, the staging flush, the merge-source exclusion (the Recycle-Bin
+copies and the empty folders a discarded entry leaves behind) — are `PromoteCliTests`' job, not
+yours. Do not re-check them here.
 
 ## 3. The paste, on your own desktop
 
@@ -82,7 +83,9 @@ its own copy (SECURITY.md invariant 12).
 Open the real vault in KeePassXC. The marker entry (and any test values you staged along the way) is
 there with a real password you have never seen and the agent never had. After a promote, the main vault
 has **no Recycle Bin group** and no entries under one — a removed staged copy must not follow the
-entry home.
+entry home — and **no folders that hold nothing**: a group appears in the main vault only because a
+promoted entry landed in it. Discarding a staged entry and promoting something else is the case to
+look at; before v0.5.0-beta.7 that left empty folders at the top level of a real vault.
 
 ## 5. Closing the window
 

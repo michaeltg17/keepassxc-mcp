@@ -181,16 +181,78 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
 
     /// <summary>merge copies the source database's structure WHOLESALE — the 0.4.0 beta field run carried
     /// the staging Recycle Bin (the group + its removed copies) into the main vault. So the merge runs from
-    /// a throwaway COPY of the staging database with its Recycle Bin emptied: the dry-run the human reviews
-    /// equals exactly what the merge will do, and the real staging — parked copies included — stays
-    /// untouched until verification passes and the normal flush runs (every failure path keeps everything,
-    /// per the 0.3.0 verification-failure contract).</summary>
+    /// a throwaway COPY of the staging database, sanitized in two steps: entry-less folders pruned (#90),
+    /// then the Recycle Bin emptied. The dry-run the human reviews equals exactly what the merge will do,
+    /// and the real staging — parked copies and folder skeleton included — stays untouched until
+    /// verification passes and the normal flush runs (every failure path keeps everything, per the 0.3.0
+    /// verification-failure contract).</summary>
     private async Task PrepareMergeSourceAsync(string mergeSource, CancellationToken ct)
     {
         File.Copy(cfg.StagingVaultPath, mergeSource, overwrite: true);
+
+        // Prune first, bin clear last — the reason is in PruneEntrylessGroupsAsync.
+        var pruned = await PruneEntrylessGroupsAsync(mergeSource, ct).ConfigureAwait(false);
+        if (pruned > 0)
+            ui.Line($"Excluded {pruned} folder(s) left by discarded staged entries from the merge — real staging untouched, they are not part of the promotion.", Tone.Muted);
+
         if (await ClearRecycleBinAsync(mergeSource, ct).ConfigureAwait(false))
             ui.Line("Excluded removed (Recycle Bin) copies from the merge — real staging untouched, they are not part of the promotion.", Tone.Muted);
     }
+
+    /// <summary>Removes every group of the merge-source copy that has no entry anywhere under it, and
+    /// returns how many were removed (#90). Staging creates the whole group chain for any grouped stage
+    /// (`StagingOps.StageEntryAsync`), and a discarded entry leaves that skeleton standing, so the folders
+    /// a human never asked for reach the main vault: the v0.5.0-beta.7 field run added `/Passwords/Services`
+    /// and `/Passwords/Services/infra` to a real vault for one promoted entry. What is left standing is now
+    /// exactly the structure that carries a promoted entry — a group holding one is never entry-less, so the
+    /// invariant this installs cannot prune a group the promotion needs.</summary>
+    /// <remarks>The order with <see cref="ClearRecycleBinAsync"/> is not cosmetic: `rmdir` does not delete,
+    /// it parks the group in THIS database's own Recycle Bin. Clearing the bin first would leave the pruned
+    /// groups alive in the copy's bin, and with a same-UUID group already in main, merge then moves
+    /// MAIN's group into main's bin (measured: `Moved: '/Passwords/Recycle Bin/Services'`) — the 0.4.0
+    /// anomaly, made worse. Only the topmost entry-less group of a chain is asked for, because `rmdir` is
+    /// recursive. The bin group itself is never a candidate here: removing it is the next step's job.</remarks>
+    private async Task<int> PruneEntrylessGroupsAsync(string dbPath, CancellationToken ct)
+    {
+        var lines = await cli.ListTreeLinesAsync(dbPath, cfg.StagingPassword, null, ct).ConfigureAwait(false);
+
+        // Group lines end with '/', and the root group is never printed — so these are root-relative names
+        // in the same path space rmdir takes. Sentinels are neither a group nor an entry.
+        var groups = lines
+            .Where(static l => l.EndsWith('/', StringComparison.Ordinal))
+            .Select(static l => l[..^1])
+            .Where(static g => g.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        static string LastSegment(string l) => l[(l.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
+        bool IsSentinel(string l) => string.Equals(LastSegment(l), "[empty]", StringComparison.Ordinal);
+        bool IsEntry(string l) => !l.EndsWith('/', StringComparison.Ordinal) && !IsSentinel(l);
+
+        var removable = groups
+            .Where(g => !IsRecycleBinGroup(g))
+            .Where(g => !lines.Any(l => IsEntry(l) && l.StartsWith(g + "/", StringComparison.Ordinal)))
+            .ToList();
+
+        // rmdir takes the subtree, so a chain of empty groups is one call at its top.
+        var topmost = removable
+            .Where(g => !removable.Any(other => !string.Equals(other, g, StringComparison.Ordinal)
+                                                && g.StartsWith(other + "/", StringComparison.Ordinal)))
+            .ToList();
+
+        foreach (var group in topmost)
+        {
+            var result = await cli.RemoveGroupAsync(dbPath, cfg.StagingPassword, null, group, ct).ConfigureAwait(false);
+            if (result.Success) continue;
+            throw new KeePassXCCliException(
+                $"Could not prune the empty group '{group}' from the merge source: " + Redact.Apply(result.FailureSummary, cfg.KnownSecrets));
+        }
+
+        return topmost.Count;
+    }
+
+    private static bool IsRecycleBinGroup(string group) =>
+        string.Equals(group, StagingMaintenance.RecycleBinGroupName, StringComparison.Ordinal);
 
     /// <summary>Asks the shared window prompt (#53) and checks each answer here, by <c>merge --dry-run</c>,
     /// which doubles as the READ-ONLY credential probe — nothing is written to the main vault until a typed
@@ -297,7 +359,9 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
 
     /// <summary>Clears the Recycle Bin group of a staging database file — `rmdir` removes
     /// the group WITH its entries (verified against the real CLI). An absent bin is a
-    /// no-op (that is the normal clean-staging case).</summary>
+    /// no-op (that is the normal clean-staging case). In the merge source this runs AFTER
+    /// <see cref="PruneEntrylessGroupsAsync"/>: it is also what removes the group copies the
+    /// prune just parked here, so it must keep running second.</summary>
     private async Task<bool> ClearRecycleBinAsync(string dbPath, CancellationToken ct)
     {
         var result = await cli.RemoveGroupAsync(dbPath, cfg.StagingPassword, null, StagingMaintenance.RecycleBinGroupName, ct).ConfigureAwait(false);
