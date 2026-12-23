@@ -607,7 +607,11 @@ public static class ReaderRunner
                         ? $"waiting for your key in this window (up to {secs} s)"
                         : $"re-ask: {now}; your key now replaces that (up to {secs} s)";
                     ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard ask  : '{path}' — {askNote}", Tone.Muted);
-                    var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout);
+                    // A copy started before this question can reach its deadline DURING the question, and
+                    // nothing else runs while the window is parked here — so this is where that clear gets
+                    // noticed. Same Reap() the poll loop uses, not a second version of it (#85).
+                    var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout,
+                        onIdle: () => copies.Reap(ui));
                     // Only a real key changes anything. Silence is NOT a second answer: a human who was
                     // away from the window must not undo a decision they made in it, so an unanswered
                     // re-ask leaves a no — or a spent permission — exactly as sticky as it was. The
@@ -723,7 +727,12 @@ public static class ReaderRunner
                         ? $"waiting for your key in this window (up to {secs} s)"
                         : $"re-ask: {now}; your key now replaces that (up to {secs} s)";
                     ui.Line($"{DateTime.Now:HH:mm:ss}  pipe ask     : '{path}' → {shown} — {askNote}", Tone.Muted);
-                    var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout);
+                    // Same as the clipboard ask: a copy can be counting down while this question is open
+                    // (the agent copies a password, then asks to run a command with another), and the
+                    // window is parked here for the whole question. The clear belongs in the log when it
+                    // happens, whichever question was on screen (#85).
+                    var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout,
+                        onIdle: () => copies.Reap(ui));
                     // Same rule as the clipboard ask: silence is not a second answer, so a question the
                     // human never answered leaves their earlier decision standing, sticky as before.
                     var answered = answer != ApproverConsole.Consent.NoAnswer;
@@ -944,10 +953,14 @@ public static class ReaderRunner
             ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard copy : {entryPath} → your clipboard (clears in {ttl} s)", Tone.Accent);
         }
 
-        /// <summary>Notes the timers that have fired. Called on every poll tick, so the window
-        /// says "cleared" within a second of the clipboard actually going empty. A copy that
-        /// produced output (a failure keepassxc-cli reported late, after we had already answered)
-        /// is shown too — a silent failure here would be the one thing a human could not see.</summary>
+        /// <summary>Notes the timers that have fired. Called on every poll tick AND from the idle branch of a
+        /// consent prompt (<see cref="ApproverConsole.ReadConsent"/>), so the window says "cleared" within a
+        /// second of the clipboard actually going empty even when the session is parked waiting for a key —
+        /// a parked window is a stopped poll loop, which is how a clear came to be reported 18 s late
+        /// (#85). Safe to call from either place: one thread services one request at a time, a reaped child
+        /// leaves the list, and the two callers can never run at once. A copy that produced output (a
+        /// failure keepassxc-cli reported late, after we had already answered) is shown too — a silent
+        /// failure here would be the one thing a human could not see.</summary>
         public void Reap(ConsoleUi ui)
         {
             for (var i = _live.Count - 1; i >= 0; i--)

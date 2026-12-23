@@ -7,8 +7,9 @@ namespace KeePassXCMcp.Tests;
 /// file asserts them together — the password DOES reach the desktop (otherwise the flow is
 /// useless), and NOTHING the agent can read ever carries it: not the tool receipt, not the
 /// reader protocol files, not the reader window's own log. Plus the timer contract: the newest
-/// copy owns the clear-timer, the clipboard really does go empty, and no copy outlives the
-/// session that started it.
+/// copy owns the clear-timer, the clipboard really does go empty, no copy outlives the session
+/// that started it, and a clear that happens while a question is open is reported at that moment
+/// rather than after the answer (#85).
 ///
 /// Permission to copy (INV-G) is granted here by typing `y` in the reader window (PtyTerminal);
 /// the grant rules themselves are CopyConsentTests.</summary>
@@ -158,6 +159,90 @@ public class ClipboardCopyTests
         // …and the window said what it did, while it was still there to say it.
         (await reader.Window).Should().Contain("clipboard copy")
             .And.Contain("this session is ending").And.NotContain(secret);
+    }
+
+    [RequiresClipboardFact]
+    public async Task CopyDeadlinePassingWhileAQuestionIsOpen_TheWindowReportsTheClearAtThatMoment()
+    {
+        //Given an entry the human allowed for ONE copy. A spent one-time permission is one of the two
+        // answers a re-ask may legitimately revisit, and that is how a question ends up open while a copy
+        // is still counting down — the exact shape of the real session this was reported from (#85):
+        // a copy at 14:10:56, a re-ask at 14:10:58, and the window's own "clear" line only at 14:11:14.
+        using var h = await VaultHarness.CreateAsync();
+        var secret = "clear-during-prompt-" + Guid.NewGuid().ToString("n");
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/ClearDuringPrompt", secret);
+
+        using var reader = ClipboardHarness.StartReader(h, ["y"]);
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+        var first = await ClipboardHarness.AskAsync(h, "Inbox/ClearDuringPrompt");
+        Assert.True(first.Ok, first.Error);
+        first.Output.Should().Be("once");
+
+        //When a copy starts with the product's own deadline, and a re-ask then opens while that timer is
+        //still running and nobody is at the window.
+        var copy = await ClipboardHarness.CopyAsync(h, "Inbox/ClearDuringPrompt", ReaderProtocol.DefaultClipboardTtlSeconds);
+        Assert.True(copy.Ok, copy.Error);
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal),
+            "the copy that is counting down", 5);
+        var reask = Task.Run(() => ClipboardHarness.AskAsync(h, "Inbox/ClearDuringPrompt", reask: true));
+        await reader.Terminal.WaitUntilShownAsync("re-ask", "the re-ask of the spent permission", 30);
+
+        //Then: the question really is open and interactive at this moment — a key that is not an answer is
+        // named, and the question stays. Without this, the assertion below could be measuring a window
+        // that never asked anything.
+        await reader.Terminal.PressAsync("\r");
+        await reader.Terminal.WaitUntilShownAsync("is not an answer", "the named non-answer", 30);
+
+        //Then: the clear is reported WHILE the question is open. The bound is the copy's own deadline plus
+        // a grace period, which is what gives this test its teeth: with the defect present the poll loop
+        // stays stopped until the question ends on its own 120 s timeout, so nothing here can print the
+        // line in time. (A wait shorter than the TTL measures nothing — that is how the first draft of
+        // this test passed with the bug in place.)
+        var wait = ReaderProtocol.DefaultClipboardTtlSeconds + 10;
+        await reader.Terminal.WaitUntilAsync(t => t.Contains("clipboard clear", StringComparison.Ordinal),
+            "the copy's clear line, while the question is still open", wait);
+
+        //Then: and it arrived with no answer given. One allow line exists at this point — the key the
+        // human typed at the FIRST ask; the second question is still unanswered.
+        var midQuestion = reader.Tail();
+        Count(midQuestion, "clipboard allow").Should().Be(1, "the question is still open — nothing else was answered");
+        Count(midQuestion, "clipboard clear").Should().Be(1);
+
+        //When the human finally answers the question that was open all along.
+        await reader.Terminal.PressAsync("y");
+        var answered = await reask;
+
+        //Then: that answer is used normally — a prompt that outlived a copy is not a broken prompt.
+        answered.Ok.Should().BeTrue(answered.Error);
+        answered.Output.Should().Be("once");
+        answered.Prompted.Should().BeTrue();
+        answered.Answered.Should().BeTrue();
+
+        //Then: and the session carries on.
+        var still = await ReaderClient.SendAsync(h.Paths, "search", "ClearDuringPrompt",
+            TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        Assert.True(still.Ok, still.Error);
+        still.Output.Should().Contain("Inbox/ClearDuringPrompt");
+
+        //Then: read as a whole, the window's record puts the clear before the answer it waited for. That
+        // ordering IS the promise ("every copy and every clear is logged in this window" — MANUAL_TEST.md);
+        // a clear logged after the answer misstates how long a password sat on the desktop.
+        await ClipboardHarness.CloseAndKillAsync(h, reader);
+        var log = await reader.Window;
+        Count(log, "clipboard clear").Should().Be(1);
+        log.IndexOf("clipboard clear").Should().BeGreaterThan(0);
+        log.IndexOf("clipboard clear").Should().BeLessThan(log.LastIndexOf("clipboard allow"));
+        log.Should().NotContain(secret);
+    }
+
+    /// <summary>How many times the window wrote <paramref name="marker"/>. Counting rather than
+    /// <c>Contains</c> is what lets this test say "the clear arrived, and no answer did".</summary>
+    private static int Count(string text, string marker)
+    {
+        var n = 0;
+        for (var at = text.IndexOf(marker, StringComparison.Ordinal); at >= 0; at = text.IndexOf(marker, at + marker.Length, StringComparison.Ordinal))
+            n++;
+        return n;
     }
 
     [RequiresPtyFact]

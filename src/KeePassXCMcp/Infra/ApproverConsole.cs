@@ -78,8 +78,15 @@ public static class ApproverConsole
     /// arrives while the human may be somewhere else entirely, and a reader session that waits
     /// forever answers nothing at all (not even the reads).
     /// <paramref name="repeatHint"/> is the one-line key reminder re-shown after a key that was not
-    /// an answer — silence there would read as if the key had been accepted.</summary>
-    public static Consent ReadConsent(string prompt, string repeatHint, TimeSpan timeout)
+    /// an answer — silence there would read as if the key had been accepted.
+    ///
+    /// <paramref name="onIdle"/> runs on every tick that finds no key waiting. That is not a convenience
+    /// hook: while this method is parked, the caller's whole session is parked with it (one thread, one
+    /// request at a time), so this is the ONLY place anything else can be noticed until the human answers.
+    /// The reader uses it for a clipboard copy whose deadline passes during the question — the window
+    /// promises to say "cleared" when the clipboard went empty, and a clear reported after the answer is a
+    /// record that misstates how long a password sat there.</summary>
+    public static Consent ReadConsent(string prompt, string repeatHint, TimeSpan timeout, Action? onIdle = null)
     {
         var deadline = DateTime.UtcNow + timeout;
 
@@ -105,6 +112,13 @@ public static class ApproverConsole
                             Console.Error.Write(repeatHint);
                             break;
                     }
+                }
+                else
+                {
+                    // Nothing was pressed, so this tick is idle: the session gets its one chance to notice
+                    // what happened while the question was open. Idempotent by contract — the caller reaps
+                    // the same way it does between requests.
+                    onIdle?.Invoke();
                 }
             }
             catch (InvalidOperationException)
