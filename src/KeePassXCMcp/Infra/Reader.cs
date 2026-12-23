@@ -410,7 +410,7 @@ public static class ReaderRunner
                     File.Delete(paths.ReaderCommandFile);
                     if (cmd is null || string.IsNullOrEmpty(cmd.Id)) continue;
 
-                    if (cmd.Op == "close")
+                    if (string.Equals(cmd.Op, "close", StringComparison.Ordinal))
                     {
                         ReaderProtocol.WriteAtomic(paths.ReaderResultFile, new ReaderResult { Id = cmd.Id, Ok = true, Output = "closed" });
                         ui.Line("Closed by request.", Tone.Success);
@@ -774,7 +774,7 @@ public static class ReaderRunner
                         cmd.Arg, ct).ConfigureAwait(false);
                     if (value.Length == 0)
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = $"'{path}' has no password to give — nothing was run" };
-                    if (value.Contains('\n'))
+                    if (value.Contains('\n', StringComparison.Ordinal))
                         // Same contract as the file/pipe ingest (SPEC.md F2): one line, never a
                         // silently truncated first line.
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = "the entry's password is multi-line — this flow hands a command exactly one line" };
@@ -835,7 +835,7 @@ public static class ReaderRunner
     private static async Task<ReaderResult?> UnknownEntryAsync(ReaderCommand cmd, VaultConfig cfg, KeePassXCCli cli,
         string password, string path, CancellationToken ct)
     {
-        var leaf = path.Contains('/') ? path[(path.LastIndexOf('/') + 1)..] : path;
+        var leaf = path.Contains('/', StringComparison.Ordinal) ? path[(path.LastIndexOf('/', StringComparison.Ordinal) + 1)..] : path;
         var probe = await cli.TrySearchAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, leaf, ct).ConfigureAwait(false);
         var candidates = probe.StdOut
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -996,12 +996,12 @@ public static class ReaderRunner
 
         private Entry RowFor(string path)
         {
-            var row = _rows.Find(r => r.Path == path);
+            var row = _rows.Find(r => string.Equals(r.Path, path, StringComparison.Ordinal));
             if (row is null) _rows.Add(row = new Entry(path));
             return row;
         }
 
-        public CopyGrant Of(string path) => _rows.Find(r => r.Path == path)?.Grant ?? CopyGrant.None;
+        public CopyGrant Of(string path) => _rows.Find(r => string.Equals(r.Path, path, StringComparison.Ordinal))?.Grant ?? CopyGrant.None;
 
         public void Set(string path, CopyGrant grant) => RowFor(path).Grant = grant;
 
@@ -1091,12 +1091,12 @@ public static class ReaderRunner
 
         private Entry RowFor(string key, string path, string command)
         {
-            var row = _rows.Find(r => r.Key == key);
+            var row = _rows.Find(r => string.Equals(r.Key, key, StringComparison.Ordinal));
             if (row is null) _rows.Add(row = new Entry(key, path, command));
             return row;
         }
 
-        public CopyGrant Of(string key) => _rows.Find(r => r.Key == key)?.Grant ?? CopyGrant.None;
+        public CopyGrant Of(string key) => _rows.Find(r => string.Equals(r.Key, key, StringComparison.Ordinal))?.Grant ?? CopyGrant.None;
 
         public void Set(string key, string path, string command, CopyGrant grant) =>
             RowFor(key, path, command).Grant = grant;
@@ -1108,7 +1108,7 @@ public static class ReaderRunner
         /// way to land here, and it needs a different answer from never having asked.</summary>
         public string Reason(string path, string command, string key)
         {
-            var near = _rows.Find(r => r.Path == path && r.Grant is CopyGrant.Session);
+            var near = _rows.Find(r => string.Equals(r.Path, path, StringComparison.Ordinal) && r.Grant is CopyGrant.Session);
             var extra = near is null
                 ? ""
                 : $" (you did allow '{near.Command}' with this entry — this is a different command, so it is a new ask)";
@@ -1124,7 +1124,7 @@ public static class ReaderRunner
         /// keep the session one, count it.</summary>
         public void Commit(string key, ConsoleUi ui)
         {
-            var row = _rows.Find(r => r.Key == key);
+            var row = _rows.Find(r => string.Equals(r.Key, key, StringComparison.Ordinal));
             if (row is null) return;
             row.Runs++;
             Runs++;
@@ -1212,18 +1212,18 @@ public static class ReaderRunner
 
             // The same path the consent ledgers use, so the summary's rows and the permission rows
             // name an entry identically. A search term is not a path and is kept exactly as asked.
-            var target = op == "get" ? CopyConsent.Key(arg) : (arg ?? "").Trim();
+            var target = string.Equals(op, "get", StringComparison.Ordinal) ? CopyConsent.Key(arg) : (arg ?? "").Trim();
             var failed = !result.Ok;
 
             var matches = -1;
-            if (op == "search" && !failed)
+            if (string.Equals(op, "search", StringComparison.Ordinal) && !failed)
                 matches = result.Output
                     .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Select(p => p.TrimStart('/'))
                     .Distinct(StringComparer.Ordinal)
                     .Count();
 
-            var row = _rows.Find(r => r.Op == op && r.Target == target && r.Failed == failed);
+            var row = _rows.Find(r => string.Equals(r.Op, op, StringComparison.Ordinal) && string.Equals(r.Target, target, StringComparison.Ordinal) && r.Failed == failed);
             if (row is null) _rows.Add(new Row(op, target, failed) { Matches = matches });
             else
             {

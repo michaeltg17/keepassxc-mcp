@@ -73,7 +73,7 @@ public sealed class ProvenanceStore
     public ProvenanceRecord Upsert(string entryPath, string? uuid, string origin)
     {
         var now = DateTimeOffset.UtcNow;
-        var existing = Records.FirstOrDefault(r => r.Path == entryPath);
+        var existing = Records.FirstOrDefault(r => string.Equals(r.Path, entryPath, StringComparison.Ordinal));
         if (existing is null)
         {
             var rec = new ProvenanceRecord { Path = entryPath, Uuid = uuid, Origin = origin, CreatedAtUtc = now, LastChangedUtc = now };
@@ -86,7 +86,7 @@ public sealed class ProvenanceStore
         return existing;
     }
 
-    public bool Remove(string entryPath) => Records.RemoveAll(r => r.Path == entryPath) > 0;
+    public bool Remove(string entryPath) => Records.RemoveAll(r => string.Equals(r.Path, entryPath, StringComparison.Ordinal)) > 0;
 
-    public IReadOnlyList<ProvenanceRecord> Exposed => Records.Where(r => r.Origin == Origin.SeenByModel).ToList();
+    public IReadOnlyList<ProvenanceRecord> Exposed => Records.Where(r => string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal)).ToList();
 }

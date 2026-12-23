@@ -132,7 +132,7 @@ public class McpE2ETests
         {
             await using var client = await ConnectAsync(harness);
             enabledReply = Text(await client.CallToolAsync("vault_open_approver", new Dictionary<string, object?>()));
-            if (enabledReply.Contains("opened via"))
+            if (enabledReply.Contains("opened via", StringComparison.Ordinal))
                 await ApproverWindowCloser.CloseOpenedWindowAsync(VaultHarness.ServerExePath, TestContext.Current.CancellationToken);
         }
 

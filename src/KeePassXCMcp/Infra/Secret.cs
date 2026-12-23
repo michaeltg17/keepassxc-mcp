@@ -23,7 +23,7 @@ public sealed class Secret
     {
         if (string.IsNullOrEmpty(value))
             throw new ArgumentException("the secret value must not be empty.", nameof(value));
-        if (value.Contains('\r') || value.Contains('\n'))
+        if (value.Contains('\r', StringComparison.Ordinal) || value.Contains('\n', StringComparison.Ordinal))
             throw new ArgumentException("the secret value must be a single line (no newlines) - it travels via stdin line protocol.", nameof(value));
         _value = value;
     }

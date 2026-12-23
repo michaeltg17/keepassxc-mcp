@@ -62,9 +62,9 @@ public sealed class HumanWindowTests
         IntroAsync(VaultHarness h, string mode)
     {
         using var window = await PtyTerminal.StartAsync(h, mode);
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), $"the {mode} Enter gate", 90);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate, StringComparison.Ordinal), $"the {mode} Enter gate", 90);
         await window.PressAsync("\r");
-        await window.WaitUntilAsync(t => t.Contains("main vault :"), $"the {mode} vault identity line", 90);
+        await window.WaitUntilAsync(t => t.Contains("main vault :", StringComparison.Ordinal), $"the {mode} vault identity line", 90);
 
         var text = window.Text;
         var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();

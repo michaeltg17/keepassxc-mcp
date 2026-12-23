@@ -94,7 +94,7 @@ public static class VaultReaderTools
             return $"No entry found at '{entryPath}' (or it has no title). Search with vault_search to find paths.";
 
         var store = ProvenanceStore.Load(VaultContext.Paths);
-        var prov = store.Records.FirstOrDefault(r => r.Path == entryPath.Trim() || (r.Uuid == show.Uuid && show.Uuid.Length > 0));
+        var prov = store.Records.FirstOrDefault(r => string.Equals(r.Path, entryPath.Trim(), StringComparison.Ordinal) || (string.Equals(r.Uuid, show.Uuid, StringComparison.Ordinal) && show.Uuid.Length > 0));
 
         var lines = new List<string>
         {

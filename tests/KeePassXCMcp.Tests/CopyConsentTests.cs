@@ -38,7 +38,7 @@ public class CopyConsentTests
 
         //Then: the grant is real — the value reaches the desktop
         Assert.True(first.Ok, first.Error);
-        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret, "the one allowed copy", 5);
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal), "the one allowed copy", 5);
 
         //When it copies the same entry a second time
         var second = await ClipboardHarness.CopyAsync(h, "Inbox/OneEntry");
@@ -76,7 +76,7 @@ public class CopyConsentTests
 
         //Then: the session grant is real — the value reaches the desktop
         Assert.True(copy.Ok, copy.Error);
-        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal),
             "the session-allowed copy", 5);
 
         //When the agent asks about the same entry again, only to check what it is allowed
@@ -211,7 +211,7 @@ public class CopyConsentTests
 
         //Then: the copy reaches the desktop, and the permission is used up
         Assert.True(copy.Ok, copy.Error);
-        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal),
             "the copy that spends the one-time permission", 5);
 
         //When the agent re-asks deliberately
@@ -225,7 +225,7 @@ public class CopyConsentTests
         await ClipboardHarness.CloseAndKillAsync(h, reader);
         var asks = (await reader.Window)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Where(l => l.Contains("clipboard ask"))
+            .Where(l => l.Contains("clipboard ask", StringComparison.Ordinal))
             .ToList();
         asks.Should().HaveCount(2);
         asks[0].Should().NotContain("re-ask", "a first ask has no earlier answer to replace");
@@ -262,7 +262,7 @@ public class CopyConsentTests
         await ClipboardHarness.CloseAndKillAsync(h, reader);
         var asks = (await reader.Window)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Where(l => l.Contains("clipboard ask"))
+            .Where(l => l.Contains("clipboard ask", StringComparison.Ordinal))
             .ToList();
         asks.Should().HaveCount(2);
         asks[0].Should().NotContain("re-ask", "a first ask has no earlier answer to change");

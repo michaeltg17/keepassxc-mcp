@@ -40,7 +40,7 @@ public static class ClipboardProbe
             if (!clip.Success) return (false, "keepassxc-cli clip: " + clip.FailureSummary);
 
             var read = ReadTextOrNull();
-            if (read != value)
+            if (!string.Equals(read, value, StringComparison.Ordinal))
                 return (false, $"clipboard read-back returned {(string.IsNullOrEmpty(read) ? "nothing" : "a different value")}");
 
             // Leave the user's clipboard empty rather than holding the probe value. (Testing the

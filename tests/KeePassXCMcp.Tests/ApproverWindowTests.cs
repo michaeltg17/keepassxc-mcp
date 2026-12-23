@@ -27,13 +27,13 @@ public class ApproverWindowTests
             //Then: the identity banner prints first, whatever the flow goes on to do — path, version and
             // sha256 of the exact binary that would ask for the master password, so a human at the
             // window always knows what they are authenticating.
-            await window.WaitUntilAsync(t => t.Contains("its sha256"), "the identity banner with its sha256", 60);
+            await window.WaitUntilAsync(t => t.Contains("its sha256", StringComparison.Ordinal), "the identity banner with its sha256", 60);
             window.Text.Should().Contain(VaultHarness.ServerExePath)
                 .And.Contain($"(v{AppInfo.Version})")
                 .And.MatchRegex(@"its sha256\s*: [0-9a-f]{64}");
 
             //When the human presses Enter at the review gate
-            await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the review gate", 60);
+            await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate, StringComparison.Ordinal), "the review gate", 60);
             await window.PressAsync("\r");
 
             //Then: it refuses clearly, in the same window the banner was read in

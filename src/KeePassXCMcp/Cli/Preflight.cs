@@ -14,7 +14,7 @@ internal static class Preflight
     internal static string? Flag(string[] args, string name)
     {
         for (var i = 0; i < args.Length - 1; i++)
-            if (args[i] == name) return args[i + 1];
+            if (string.Equals(args[i], name, StringComparison.Ordinal)) return args[i + 1];
         return null;
     }
 

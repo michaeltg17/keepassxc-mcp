@@ -254,8 +254,8 @@ public sealed class KeePassXCCli(string exePath)
         var result = await RunCheckedAsync(WithKeyfile(["ls", "-q", "-R", "-f"], keyfilePath).Concat([dbPath]).ToList(), [password], ct).ConfigureAwait(false);
         return result.StdOut
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(line => !line.EndsWith('/')
-                           && line[(line.LastIndexOf('/') + 1)..] != "[empty]")
+            .Where(line => !line.EndsWith('/', StringComparison.Ordinal)
+                           && !string.Equals(line[(line.LastIndexOf('/', StringComparison.Ordinal) + 1)..], "[empty]", StringComparison.Ordinal))
             .ToList();
     }
 

@@ -178,7 +178,7 @@ internal static class ClipboardHarness
 
     public static async Task AddMainEntryAsync(VaultHarness h, string path, string value)
     {
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, path[..path.LastIndexOf('/')]);
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, path[..path.LastIndexOf('/', StringComparison.Ordinal)]);
         var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
             path, new Secret(value), "clipboard drill", "svc-user", "https://example.test");
         Assert.True(add.Success, add.FailureSummary);

@@ -216,9 +216,9 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// produced, so nothing is computed twice.</summary>
     private static void PrintDryRunDiff(CliResult dryRun) =>
         ConsoleUi.ForStdout().Diff(dryRun.StdOut
-            .Replace("\r\n", "\n")
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Where(line => !line.TrimStart().StartsWith("Enter password to unlock"))
+            .Where(line => !line.TrimStart().StartsWith("Enter password to unlock", StringComparison.Ordinal))
             .Select(line => line.TrimEnd()));
 
     /// <summary>The real merge, with the password that passed the probe. A failed merge is said twice on
@@ -252,15 +252,15 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
                 continue;
             }
             var parsed = ShowParser.Parse(show.StdOut);
-            foreach (var expected in request.Attachments.Where(a => a.EntryPath == entry.Path))
+            foreach (var expected in request.Attachments.Where(a => string.Equals(a.EntryPath, entry.Path, StringComparison.Ordinal)))
             {
-                if (parsed.Attachments.All(a => a.Name != expected.Name))
+                if (parsed.Attachments.All(a => !string.Equals(a.Name, expected.Name, StringComparison.Ordinal)))
                 {
                     problems.Add($"attachment missing after merge: {expected.Name} on {entry.Path}");
                     continue;
                 }
                 var (sha, size) = await StagingOps.HashStoredAttachmentAsync(cfg, cli, cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, entry.Path, expected.Name, ct).ConfigureAwait(false);
-                if (sha != expected.Sha256 || size != expected.SizeBytes)
+                if (!string.Equals(sha, expected.Sha256, StringComparison.Ordinal) || size != expected.SizeBytes)
                     problems.Add($"attachment hash/size mismatch: {expected.Name} on {entry.Path} (got {size} B, sha256 {sha})");
             }
         }

@@ -36,7 +36,7 @@ public static class StagingOps
         // the name worth reporting as the offending parameter - nameof(value) would say "value".
         var trimmed = value.Trim();
         if (trimmed.Length == 0) throw new ArgumentException($"{what} must not be empty.", what);
-        if (trimmed.Contains('/') || trimmed == "." || trimmed == "..")
+        if (trimmed.Contains('/', StringComparison.Ordinal) || string.Equals(trimmed, ".", StringComparison.Ordinal) || string.Equals(trimmed, "..", StringComparison.Ordinal))
             throw new ArgumentException($"{what} must not contain '/' or path segments (got '{value}'). Use nested groups via the group parameter.", what);
         if (trimmed.Any(char.IsControl)) throw new ArgumentException($"{what} must not contain control characters.", what);
         return trimmed;
@@ -144,7 +144,7 @@ public static class StagingOps
             var (sourceSha, sourceSize) = await Hashing.Sha256FileAsync(source, ct).ConfigureAwait(false);
             var (storedSha, storedSize) = await HashStoredAttachmentAsync(cfg, cli, cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, name, ct).ConfigureAwait(false);
             receipts.Add(new AttachmentReceipt(name, storedSize, storedSha,
-                SourceMatches: storedSha == sourceSha && storedSize == sourceSize));
+                SourceMatches: string.Equals(storedSha, sourceSha, StringComparison.Ordinal) && storedSize == sourceSize));
         }
 
         return receipts;
@@ -184,7 +184,7 @@ public static class StagingOps
         "A copy parked at this title in the staging Recycle Bin was superseded — the entry is live again.";
 
     private static string RecycledPathFor(string entryPath) =>
-        StagingMaintenance.RecycleBinGroupName + "/" + entryPath[(entryPath.LastIndexOf('/') + 1)..];
+        StagingMaintenance.RecycleBinGroupName + "/" + entryPath[(entryPath.LastIndexOf('/', StringComparison.Ordinal) + 1)..];
 
     /// <summary>Export an attachment from a database to a temp file and hash what is actually stored.</summary>
     public static async Task<(string Sha256, long Size)> HashStoredAttachmentAsync(
@@ -219,7 +219,7 @@ public static class StagingOps
                 var (sha, size) = await HashStoredAttachmentAsync(cfg, cli, cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, a.Name, ct).ConfigureAwait(false);
                 attachments.Add(new StagedAttachmentInfo(entryPath, a.Name, size, sha));
             }
-            var idx = entryPath.LastIndexOf('/');
+            var idx = entryPath.LastIndexOf('/', StringComparison.Ordinal);
             entries.Add(new SnapshotEntry(entryPath, idx < 0 ? "" : entryPath[..idx], idx < 0 ? entryPath : entryPath[(idx + 1)..], show.Notes, attachments));
         }
         return new StagingSnapshot(DateTimeOffset.UtcNow, entries);
@@ -245,7 +245,7 @@ public static class StagingOps
                 $"'{entryPath}' is not in staging. Nothing changed. Current staged entries:\n{ToJson(staged)}");
 
         // The only friction knob: the caller must repeat the exact path.
-        if (confirm != entryPath)
+        if (!string.Equals(confirm, entryPath, StringComparison.Ordinal))
             throw new ArgumentException($"confirmation does not match — pass the exact entry path ('{entryPath}') as confirm to remove it. Nothing changed.", nameof(confirm));
 
         var rm = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct).ConfigureAwait(false);
@@ -266,7 +266,7 @@ public static class StagingOps
         // path either. The raw recursive listing is used on purpose: StagingMaintenance.ListEntryPathsAsync
         // filters bin paths out, so it could never show the copy this flow just cleared.
         var after = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct).ConfigureAwait(false);
-        if (after.Any(p => !StagingMaintenance.IsRecycled(p) && p == entryPath))
+        if (after.Any(p => !StagingMaintenance.IsRecycled(p) && string.Equals(p, entryPath, StringComparison.Ordinal)))
             throw new KeePassXCCliException($"Removal verification failed: '{entryPath}' is still in the staged listing.");
         var parked = after.FirstOrDefault(StagingMaintenance.IsRecycled);
         if (parked is not null)
@@ -287,8 +287,8 @@ public static class StagingOps
     {
         var pending = PendingRequest.TryLoad(paths);
         if (pending is null) return;
-        var dropped = pending.Entries.RemoveAll(e => e.Path == entryPath)
-                    + pending.Attachments.RemoveAll(a => a.EntryPath == entryPath);
+        var dropped = pending.Entries.RemoveAll(e => string.Equals(e.Path, entryPath, StringComparison.Ordinal))
+                    + pending.Attachments.RemoveAll(a => string.Equals(a.EntryPath, entryPath, StringComparison.Ordinal));
         if (dropped > 0) PendingRequest.Save(paths, pending);
     }
 

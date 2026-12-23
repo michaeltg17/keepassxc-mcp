@@ -69,7 +69,7 @@ public static class VaultValueReader
                 $"keepassxc-cli show -a {attribute} '{entryPath}' exited {proc.ExitCode}: {stderr.Trim()}");
 
         return stdout.EndsWith("\r\n", StringComparison.Ordinal) ? stdout[..^2]
-            : stdout.EndsWith('\n') ? stdout[..^1]
+            : stdout.EndsWith('\n', StringComparison.Ordinal) ? stdout[..^1]
             : stdout;
     }
 }

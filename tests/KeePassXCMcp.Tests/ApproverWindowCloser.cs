@@ -63,7 +63,7 @@ internal static class ApproverWindowCloser
         {
             var parentOf = SnapshotParentPids();
             var windows = parentOf.Where(kv => kv.Value == verbPid)
-                .Where(kv => ProcessName(kv.Key) == "cmd")
+                .Where(kv => string.Equals(ProcessName(kv.Key), "cmd", StringComparison.Ordinal))
                 .Select(kv => kv.Key)
                 .ToList();
             if (windows.Count == 0)

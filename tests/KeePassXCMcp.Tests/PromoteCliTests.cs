@@ -25,7 +25,7 @@ public class PromoteCliTests
         VaultHarness harness, params string[] answers)
     {
         using var window = await PtyTerminal.StartAsync(harness, "promote");
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the review gate", 60);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate, StringComparison.Ordinal), "the review gate", 60);
         await window.PressAsync("\r");
 
         static string KeysFor(string answer, bool atPasswordPrompt) => answer switch
@@ -35,7 +35,7 @@ public class PromoteCliTests
         };
 
         var answered = 0;
-        if (answers.Length > 0 && await window.WaitUntilOrEndAsync(t => t.Contains(PtyTerminal.MergeQuestion), 60))
+        if (answers.Length > 0 && await window.WaitUntilOrEndAsync(t => t.Contains(PtyTerminal.MergeQuestion, StringComparison.Ordinal), 60))
         {
             await window.PressAsync(KeysFor(answers[0], atPasswordPrompt: false));
             answered = 1;
@@ -50,7 +50,7 @@ public class PromoteCliTests
         {
             var admitted = i - answered;
             if (!await window.WaitUntilOrEndAsync(
-                    t => t.Contains(PtyTerminal.PasswordPrompt) && AdmittedPasswordAnswers(t) >= admitted, 60))
+                    t => t.Contains(PtyTerminal.PasswordPrompt, StringComparison.Ordinal) && AdmittedPasswordAnswers(t) >= admitted, 60))
                 break;
             await window.PressAsync(KeysFor(answers[i], atPasswordPrompt: true));
         }

@@ -29,7 +29,7 @@ public static class VaultAuditTool
         };
         foreach (var r in store.Records)
         {
-            var mark = r.Origin == Origin.SeenByModel ? "  <-- ROTATE or dismiss" : "";
+            var mark = string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal) ? "  <-- ROTATE or dismiss" : "";
             lines.Add($"- {r.Path}: {r.Origin} (changed {r.LastChangedUtc:O}){mark}");
         }
         if (exposed.Count > 0)

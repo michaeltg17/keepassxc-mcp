@@ -27,7 +27,7 @@ public class ConsentKeystrokeTests
 
         //Given the agent asks to copy, and a human is about to answer at the window
         var ask = ClipboardHarness.AskAsync(h, entry);
-        await window.WaitUntilAsync(t => t.Contains(PromptMarker), "the copy-permission prompt and its key line", 30);
+        await window.WaitUntilAsync(t => t.Contains(PromptMarker, StringComparison.Ordinal), "the copy-permission prompt and its key line", 30);
         var shownBefore = Count(window.Text, PromptMarker);
 
         //When Enter is pressed by accident at the prompt
@@ -37,7 +37,7 @@ public class ConsentKeystrokeTests
         // key line is shown again, and the agent's request has NOT been answered either way. A
         // refusal would be sticky, so "Enter means nothing here" is not cosmetics: it is the
         // difference between a human losing a copy they meant to allow and not.
-        await window.WaitUntilAsync(t => t.Contains("is not an answer") && t.Contains("the question is still open"),
+        await window.WaitUntilAsync(t => t.Contains("is not an answer", StringComparison.Ordinal) && t.Contains("the question is still open", StringComparison.Ordinal),
             "the not-an-answer line naming Enter", 30);
         // the question is re-shown, so a human who stepped away still sees the keys
         Count(window.Text, PromptMarker).Should().BeGreaterThan(shownBefore);
@@ -70,13 +70,13 @@ public class ConsentKeystrokeTests
         await window.OpenReaderSessionAsync(h);
 
         var ask = ClipboardHarness.AskAsync(h, entry);
-        await window.WaitUntilAsync(t => t.Contains(PromptMarker), "the copy-permission prompt and its key line", 30);
+        await window.WaitUntilAsync(t => t.Contains(PromptMarker, StringComparison.Ordinal), "the copy-permission prompt and its key line", 30);
 
         //When the human presses Esc, then a stray letter
         await window.PressAsync("\x1b");
-        await window.WaitUntilAsync(t => t.Contains("Escape is not an answer"), "the not-an-answer line naming Escape", 30);
+        await window.WaitUntilAsync(t => t.Contains("Escape is not an answer", StringComparison.Ordinal), "the not-an-answer line naming Escape", 30);
         await window.PressAsync("x");
-        await window.WaitUntilAsync(t => t.Contains("'x' is not an answer"), "the not-an-answer line naming the stray letter", 30);
+        await window.WaitUntilAsync(t => t.Contains("'x' is not an answer", StringComparison.Ordinal), "the not-an-answer line naming the stray letter", 30);
 
         //Then: none of them decided anything — the ask is still open after three keys
         ask.IsCompleted.Should().BeFalse("Esc and a stray letter are not answers, so the question stays open");
@@ -133,7 +133,7 @@ public class ConsentKeystrokeTests
 
         //When the human presses a — one key, no Enter
         var ask = ClipboardHarness.AskAsync(h, entry);
-        await window.WaitUntilAsync(t => t.Contains(PromptMarker), "the copy-permission prompt and its key line", 30);
+        await window.WaitUntilAsync(t => t.Contains(PromptMarker, StringComparison.Ordinal), "the copy-permission prompt and its key line", 30);
         await window.PressAsync("a");
 
         var answer = await ask;
@@ -170,7 +170,7 @@ public class ConsentKeystrokeTests
 
         //Given a copy question the human has not answered
         var ask = ClipboardHarness.AskAsync(h, entry);
-        await window.WaitUntilAsync(t => t.Contains(PromptMarker), "the copy-permission prompt and its key line", 30);
+        await window.WaitUntilAsync(t => t.Contains(PromptMarker, StringComparison.Ordinal), "the copy-permission prompt and its key line", 30);
 
         //When the terminal closes out from under the reader
         window.Kill();
@@ -189,11 +189,11 @@ public class ConsentKeystrokeTests
         // one-reader rule forever, or every later window would be refused by a window nobody can see.
         ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse();
         using var next = await PtyTerminal.StartReaderAsync(h);
-        await next.WaitUntilAsync(t => t.Contains("Press Enter in this window"), "a NEW window's Enter gate", 60);
+        await next.WaitUntilAsync(t => t.Contains("Press Enter in this window", StringComparison.Ordinal), "a NEW window's Enter gate", 60);
         await next.PressAsync("\r");
         // If the dead window still counted as a live session, this is where the new one would
         // report that another reader session is already open instead of asking for the password.
-        await next.WaitUntilAsync(t => t.Contains("Master password"), "a NEW window's password prompt", 60);
+        await next.WaitUntilAsync(t => t.Contains("Master password", StringComparison.Ordinal), "a NEW window's password prompt", 60);
     }
 
     /// <summary>Part of the key line, in the words the contract fixes on every surface (prompt,

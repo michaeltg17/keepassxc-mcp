@@ -33,7 +33,7 @@ public static class SecretOps
 
     public static (string? Group, string Title) SplitLabel(string label)
     {
-        var idx = label.LastIndexOf('/');
+        var idx = label.LastIndexOf('/', StringComparison.Ordinal);
         var group = idx < 0 ? null : label[..idx];
         var title = idx < 0 ? label : label[(idx + 1)..];
         title = StagingOps.ValidateSegment(title, "title");
@@ -91,11 +91,11 @@ public static class SecretOps
             throw new InvalidOperationException($"'{path}' is {size} bytes — value files hold a single short line, not file contents (limit {MaxValueFileBytes} bytes).");
 
         var text = File.ReadAllText(path); // UTF-8, BOM detected
-        if (text.EndsWith("\r\n")) text = text[..^2];
+        if (text.EndsWith("\r\n", StringComparison.Ordinal)) text = text[..^2];
         else if (text.Length > 0 && (text[^1] == '\n' || text[^1] == '\r')) text = text[..^1];
         if (text.Length == 0)
             throw new InvalidOperationException($"'{path}' holds no value — nothing to stage.");
-        if (text.Contains('\n') || text.Contains('\r'))
+        if (text.Contains('\n', StringComparison.Ordinal) || text.Contains('\r', StringComparison.Ordinal))
             throw new InvalidOperationException($"'{path}' has more than one line — this flow stages a single-line value; check the file (a whole PEM/keyring is not a single secret).");
         return new Secret(text);
     }

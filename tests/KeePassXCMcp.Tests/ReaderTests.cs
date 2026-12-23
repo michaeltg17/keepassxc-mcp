@@ -138,9 +138,9 @@ public class ReaderTests
         using var window = await PtyTerminal.StartAsync(h, "reader");
 
         //When the human presses Enter and then types a wrong password five times
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the reader's Enter gate", 60);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate, StringComparison.Ordinal), "the reader's Enter gate", 60);
         await window.PressAsync("\r");
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt), "the master-password prompt", 30);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt, StringComparison.Ordinal), "the master-password prompt", 30);
 
         for (var tried = 1; tried <= 5; tried++)
         {
@@ -175,9 +175,9 @@ public class ReaderTests
         using var h = await VaultHarness.CreateAsync();
         using var window = await PtyTerminal.StartAsync(h, "reader");
 
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the reader's Enter gate", 60);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate, StringComparison.Ordinal), "the reader's Enter gate", 60);
         await window.PressAsync("\r");
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt), "the master-password prompt", 30);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt, StringComparison.Ordinal), "the master-password prompt", 30);
         await window.PressAsync("totally-wrong-reader-password\r");
         await window.WaitUntilShownAsync("Attempt failed", "the honest answer to a wrong password", 30);
 
@@ -209,9 +209,9 @@ public class ReaderTests
             extraArgs: ["--server", "999999"]);
 
         //When the session unlocks successfully despite the dead server
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the reader's Enter gate", 60);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate, StringComparison.Ordinal), "the reader's Enter gate", 60);
         await window.PressAsync("\r");
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt), "the master-password prompt", 60);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt, StringComparison.Ordinal), "the master-password prompt", 60);
         await window.PressAsync(VaultHarness.MainPassword + "\r");
 
         //Then: the guard closes it — clean exit, the reason in the window, session file gone
@@ -243,7 +243,7 @@ public class ReaderTests
 
             //Then: no Enter, no password, no vault touched — and still the human knows exactly what they
             // are being asked to authenticate, and that this window only reads.
-            await window.WaitUntilAsync(t => t.Contains("its sha256"), "the identity banner with its sha256", 60);
+            await window.WaitUntilAsync(t => t.Contains("its sha256", StringComparison.Ordinal), "the identity banner with its sha256", 60);
             window.Text.Should().Contain(VaultHarness.ServerExePath)
                 .And.Contain($"(v{AppInfo.Version})")
                 .And.MatchRegex(@"its sha256\s*: [0-9a-f]{64}")

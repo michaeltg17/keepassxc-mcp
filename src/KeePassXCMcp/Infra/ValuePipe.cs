@@ -162,7 +162,7 @@ public static class ValuePipe
         foreach (var a in args)
         {
             sb.Append(' ');
-            sb.Append(a.Length == 0 || a.Any(c => char.IsWhiteSpace(c) || c is '"' or '\'') ? "\"" + a.Replace("\"", "\\\"") + "\"" : a);
+            sb.Append(a.Length == 0 || a.Any(c => char.IsWhiteSpace(c) || c is '"' or '\'') ? "\"" + a.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"" : a);
         }
         return sb.ToString();
     }

@@ -42,7 +42,7 @@ public static class ApproverLauncher
 
     private static LaunchResult OpenWindows(string exe, string args)
     {
-        if (exe.Contains('"')) return Manual(args, $"executable path contains a quote: {exe}");
+        if (exe.Contains('"', StringComparison.Ordinal)) return Manual(args, $"executable path contains a quote: {exe}");
         // cmd /k keeps the window open after the mode exits so the outcome/exit code stays
         // readable. cmd quote-stripping: /k ""<exe>" promote" runs "<exe>" promote.
         var psi = new ProcessStartInfo("cmd.exe", $"/k \"\"{exe}\" {args}\"")
@@ -56,7 +56,7 @@ public static class ApproverLauncher
 
     private static LaunchResult OpenMacOS(string exe, string args)
     {
-        if (exe.Contains('"')) return Manual(args, $"executable path contains a quote: {exe}");
+        if (exe.Contains('"', StringComparison.Ordinal)) return Manual(args, $"executable path contains a quote: {exe}");
         var psi = new ProcessStartInfo("/usr/bin/osascript") { UseShellExecute = false };
         psi.ArgumentList.Add("-e");
         psi.ArgumentList.Add($"tell application \"Terminal\" to do script \"\\\"{exe}\\\" {args}\"");
@@ -69,7 +69,7 @@ public static class ApproverLauncher
 
     private static LaunchResult OpenLinux(string exe, string args)
     {
-        if (exe.Contains('\'')) return Manual(args, $"executable path contains a single quote: {exe}");
+        if (exe.Contains('\'', StringComparison.Ordinal)) return Manual(args, $"executable path contains a single quote: {exe}");
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) &&
             string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
             return Manual(args, "no DISPLAY/WAYLAND_DISPLAY — this looks like a headless session");

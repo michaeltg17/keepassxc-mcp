@@ -26,13 +26,13 @@ internal static class AuditCommand
                 // recent-requests style table; seen-by-model rows are the ones to act on.
                 ui.Table(
                     ["entry path", "origin", "changed", "remedy"],
-                    store.Records.Select(r => new[] { r.Path, r.Origin.ToString(), r.LastChangedUtc.ToString("O"), r.Origin == Origin.SeenByModel ? "rotate or dismiss" : "" }).ToList(),
-                    store.Records.Select(r => r.Origin == Origin.SeenByModel ? Tone.Accent : Tone.Muted).ToList());
+                    store.Records.Select(r => new[] { r.Path, r.Origin.ToString(), r.LastChangedUtc.ToString("O"), string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal) ? "rotate or dismiss" : "" }).ToList(),
+                    store.Records.Select(r => string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal) ? Tone.Accent : Tone.Muted).ToList());
             }
             else
             {
                 foreach (var r in store.Records)
-                    ui.Line($"  {r.Path}: {r.Origin} (changed {r.LastChangedUtc:O})" + (r.Origin == Origin.SeenByModel ? "  <-- rotate or dismiss" : ""));
+                    ui.Line($"  {r.Path}: {r.Origin} (changed {r.LastChangedUtc:O})" + (string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal) ? "  <-- rotate or dismiss" : ""));
             }
             if (store.Exposed.Count > 0)
                 ui.Line("Rotate the seen-by-model entries (vault_rotate before promote, or at the service), or delete this file to start fresh — it never contains secret values.", Tone.Faint);

@@ -38,7 +38,7 @@ public static class ReaderClient
                     continue;
                 }
                 File.Delete(paths.ReaderResultFile!);
-                if (res.Id == id) return res;
+                if (string.Equals(res.Id, id, StringComparison.Ordinal)) return res;
                 // A result for a different id is stale by definition — discard and keep waiting.
             }
             return new ReaderResult

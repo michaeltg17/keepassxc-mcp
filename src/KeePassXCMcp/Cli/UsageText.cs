@@ -53,7 +53,7 @@ internal static class UsageText
             Linux/macOS, or set KEEPASSXC_MCP_CONFIG. Keep config and the kdbx files out of VCS/sync folders.
             """;
 
-        foreach (var line in block.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n'))
+        foreach (var line in block.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\r", "\n", StringComparison.Ordinal).Split('\n'))
         {
             if (!ui.Rich)
             {
@@ -61,11 +61,11 @@ internal static class UsageText
                 continue;
             }
             var cmd = System.Text.RegularExpressions.Regex.Match(line, @"^(?<lead>\s*keepassxc-mcp(?:\s+\S+)?)(?<desc>\s.*)$");
-            if (line.StartsWith("keepassxc-mcp") || line.TrimStart() == "usage:")
+            if (line.StartsWith("keepassxc-mcp", StringComparison.Ordinal) || string.Equals(line.TrimStart(), "usage:", StringComparison.Ordinal))
                 ui.Line(line, Tone.AccentStructural);
             else if (cmd.Success)
                 ui.Segments((cmd.Groups["lead"].Value, Tone.Accent), (cmd.Groups["desc"].Value, Tone.Text));
-            else if (line.TrimStart().StartsWith("config:"))
+            else if (line.TrimStart().StartsWith("config:", StringComparison.Ordinal))
                 ui.Segments(("config:", Tone.AccentStructural), (line.TrimStart()["config:".Length..], Tone.Muted));
             else
                 ui.Line(line, Tone.Muted); // descriptions, continuation lines, blanks

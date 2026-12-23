@@ -18,7 +18,7 @@ public static partial class ShowParser
 
     public static ShowOutput Parse(string showOutput)
     {
-        var lines = showOutput.Replace("\r\n", "\n").Split('\n');
+        var lines = showOutput.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         string title = "", notes = "", uuid = "", userName = "", url = "";
         var attachments = new List<ParsedAttachment>();
         var inNotes = false;

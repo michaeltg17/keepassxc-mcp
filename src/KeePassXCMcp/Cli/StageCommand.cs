@@ -36,8 +36,8 @@ internal static class StageCommand
             var receipt = await SecretOps.StageValueAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg),
                 label, channel.Value!, channel.Origin!, Preflight.Flag(args, "--notes")).ConfigureAwait(false);
             var ui = ConsoleUi.ForStdout();
-            ui.Line(channel.Origin == Origin.Imported
-                ? $"Value read from '{file}' → staging (no agent saw it). Provenance: imported-from-file. The file was left untouched."
+            ui.Line(string.Equals(channel.Origin, Origin.Imported
+, StringComparison.Ordinal) ? $"Value read from '{file}' → staging (no agent saw it). Provenance: imported-from-file. The file was left untouched."
                 : "Value piped stdin → staging (no agent saw it). Provenance: piped.", Tone.Success);
             if (receipt.ReplacedRecycledCopy) ui.Line(StagingOps.SupersededNote, Tone.Warning);
             ui.Line(SecretOps.ToJson(receipt)); // machine-readable receipt, raw

@@ -46,7 +46,7 @@ public class ClipboardCopyTests
 
         //Then: the value really landed on the desktop — and the reader protocol files, which
         // carry the whole exchange, still hold none of its bytes.
-        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal),
             "the copied password (probe says: " + ClipboardProbe.Why + ")", 5);
         ReaderProtocolFilesTests.AssertNoSecretBytes(h.Paths, secret);
 
@@ -74,8 +74,8 @@ public class ClipboardCopyTests
 
         using var reader = ClipboardHarness.StartReader(h, ["a", "a"]); // both entries allowed for the session
         await ClipboardHarness.WaitSessionOpenAsync(h);
-        Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CopyA")).Output == "session");
-        Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CopyB")).Output == "session");
+        Assert.True(string.Equals((await ClipboardHarness.AskAsync(h, "Inbox/CopyA")).Output, "session", StringComparison.Ordinal));
+        Assert.True(string.Equals((await ClipboardHarness.AskAsync(h, "Inbox/CopyB")).Output, "session", StringComparison.Ordinal));
 
         //When a second copy is requested while the first is still live
         var first = await ClipboardHarness.CopyAsync(h, "Inbox/CopyA", ttlSeconds: 3);
@@ -85,18 +85,18 @@ public class ClipboardCopyTests
         // box went empty for no reason".
         Assert.True(first.Ok, first.Error);
         first.Output.Should().Be("3"); // the applied TTL is reported truthfully, not assumed
-        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == firstValue, "the first copy", 5);
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, firstValue, StringComparison.Ordinal), "the first copy", 5);
 
         var second = await ClipboardHarness.CopyAsync(h, "Inbox/CopyB", ttlSeconds: 10);
         Assert.True(second.Ok, second.Error);
-        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secondValue, "the second copy", 5);
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secondValue, StringComparison.Ordinal), "the second copy", 5);
 
         //Then: well past the first copy's 3 s deadline, the second value is still there…
         await Task.Delay(TimeSpan.FromSeconds(4.5), TestContext.Current.CancellationToken);
         ClipboardProbe.ReadTextOrNull().Should().Be(secondValue);
 
         // …and the second copy's own timer does still end it.
-        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t != secondValue,
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => !string.Equals(t, secondValue, StringComparison.Ordinal),
             "the clipboard to go empty on its own", 15);
 
         await ClipboardHarness.CloseAndKillAsync(h, reader);
@@ -114,12 +114,12 @@ public class ClipboardCopyTests
         using var reader = ClipboardHarness.StartReader(h, ["a"]);
         var started = reader.StartedUtc;
         await ClipboardHarness.WaitSessionOpenAsync(h);
-        Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CloseWhileLive")).Output == "session");
+        Assert.True(string.Equals((await ClipboardHarness.AskAsync(h, "Inbox/CloseWhileLive")).Output, "session", StringComparison.Ordinal));
 
         var copy = await ClipboardHarness.CopyAsync(h, "Inbox/CloseWhileLive", ttlSeconds: 30);
         Assert.True(copy.Ok, copy.Error);
         copy.Output.Should().Be("30");
-        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => t == secret,
+        await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal),
             "the copy that is still counting down", 5);
 
         //When the human closes the session while that copy is still counting down. Then the session AND
@@ -146,7 +146,7 @@ public class ClipboardCopyTests
 
         //Then: the value is gone. The deadline is honoured by the session that made the copy, and the
         // desktop is left empty rather than holding a password nobody owns any more.
-        (await ClipboardHarness.WaitClipboardAsync(t => t != secret, 10))
+        (await ClipboardHarness.WaitClipboardAsync(t => !string.Equals(t, secret, StringComparison.Ordinal), 10))
             .Should().BeTrue("a copy must not outlive the session that started it");
 
         // …and nothing this test started is still alive to change the desktop later. This is the part

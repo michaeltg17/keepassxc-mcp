@@ -108,8 +108,8 @@ public class ConsoleUiTests
         // first and its bottom border comes last, with the inner card entirely between them.
         var outerTitle = text.IndexOf("OuterCard", StringComparison.Ordinal);
         var innerTitle = text.IndexOf("InnerCard", StringComparison.Ordinal);
-        var innerBottom = text.IndexOf('└', innerTitle);
-        var outerBottom = text.LastIndexOf('└');
+        var innerBottom = text.IndexOf('└', innerTitle, StringComparison.Ordinal);
+        var outerBottom = text.LastIndexOf('└', StringComparison.Ordinal);
         outerTitle.Should().BeGreaterThan(-1, "the outer card is drawn");
         innerTitle.Should().BeGreaterThan(outerTitle, "the inner card is drawn inside it, not before it");
         innerBottom.Should().BeInRange(innerTitle, outerBottom);
@@ -119,14 +119,14 @@ public class ConsoleUiTests
         // reattaching half of the fix. Its line carries the outer card's border (left and right: exactly
         // one card's worth) and it sits between the inner card's bottom border and the outer card's.
         // Before the fix this row printed loose, with no border at all, after the inner card.
-        var afterRow = text.Split('\n').Single(l => l.Contains("row-reattached"));
+        var afterRow = text.Split('\n').Single(l => l.Contains("row-reattached", StringComparison.Ordinal));
         afterRow.TrimStart().Should().StartWith("│", "inside the outer card, not loose output");
         Borders(afterRow).Should().Be(2, "one card's worth of border — the inner card is closed");
         text.IndexOf("row-reattached", StringComparison.Ordinal).Should().BeInRange(innerBottom, outerBottom);
 
         //Then: the nested row really is inside both cards — two cards' worth of border on its line — so
         // nesting is containment, not two cards printed one after the other.
-        var nestedRow = text.Split('\n').Single(l => l.Contains("row-nested"));
+        var nestedRow = text.Split('\n').Single(l => l.Contains("row-nested", StringComparison.Ordinal));
         Borders(nestedRow).Should().Be(4, "the outer card's border and the inner card's border");
 
         //Then: nothing was lost on the way — every row that was written is present (SPEC/SECURITY:
@@ -278,9 +278,9 @@ public class ConsoleUiTests
         using var window = await PtyTerminal.StartAsync(h, "reader", PtyTerminal.Render.Rich,
             extraArgs: ["--server", "999999"]);
 
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate), "the reader's Enter gate", 60);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate, StringComparison.Ordinal), "the reader's Enter gate", 60);
         await window.PressAsync("\r");
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt), "the master-password prompt", 60);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.PasswordPrompt, StringComparison.Ordinal), "the master-password prompt", 60);
         await window.PressAsync(VaultHarness.MainPassword + "\r");
 
         //Then: the READ-session identity is unmistakable, the password prompt explains
