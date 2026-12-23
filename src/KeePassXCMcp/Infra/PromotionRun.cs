@@ -131,7 +131,9 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     private void WarnIfMainVaultDrifted(PromoterState state)
     {
         var mainMtime = File.GetLastWriteTimeUtc(cfg.MainVaultPath);
-        if (state.LastMainMtimeUtc is { } seen && mainMtime != seen)
+        // Both sides are UTC instants and the comparison now says so: `seen` is stored as a DateTimeOffset
+        // (it is JSON state), and comparing it to a DateTime let the compiler pick the conversion for us.
+        if (state.LastMainMtimeUtc is { } seen && mainMtime != seen.UtcDateTime)
             ui.Line(
                 $"WARNING: main vault file changed since the last promote (mtime {mainMtime:O} vs recorded {seen:O}) — " +
                 "something wrote it outside this flow (GUI edit? sync tool?). Review the dry-run diff carefully.", Tone.Warning);
@@ -279,7 +281,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     {
         await new StagingMaintenance(cli, cfg).FlushAsync(ct).ConfigureAwait(false);
         state.LastPromotedUtc = DateTimeOffset.UtcNow;
-        state.LastMainMtimeUtc = File.GetLastWriteTimeUtc(cfg.MainVaultPath);
+        state.LastMainMtimeUtc = new DateTimeOffset(File.GetLastWriteTimeUtc(cfg.MainVaultPath), TimeSpan.Zero);
         state.LastPromotedEntryCount = request.Entries.Count;
         state.Save(paths);
         PendingRequest.Clear(paths);
