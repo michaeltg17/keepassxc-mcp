@@ -148,6 +148,38 @@ internal static class PtyTerminal
         return (new Window(connection), target);
     }
 
+    /// <summary>Reads the file a redirected-stream test wrote, once the child has let go of it. A Windows
+    /// sharing violation here is a race with the child's own handle, not a finding, so it is retried briefly;
+    /// a file that never becomes readable is a finding and says so.</summary>
+    public static Task<string> ReadRedirectedFileAsync(string path) => ReadTheRedirectedFileAsync(path, whileRunning: false);
+
+    /// <summary>The same file read while its writer is still running, for the test whose claim is that a live
+    /// process put <em>nothing</em> there. The window is left asking in that test on purpose, so a shared read
+    /// is the only way to look without ending it.</summary>
+    public static Task<string> ReadRedirectedFileWhileRunningAsync(string path) => ReadTheRedirectedFileAsync(path, whileRunning: true);
+
+    private static async Task<string> ReadTheRedirectedFileAsync(string path, bool whileRunning)
+    {
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            try
+            {
+                if (whileRunning)
+                {
+                    using var handle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var shared = new StreamReader(handle);
+                    return await shared.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+                }
+                return await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException)
+            {
+                await Task.Delay(250, TestContext.Current.CancellationToken).ConfigureAwait(false);
+            }
+        }
+        throw new InvalidOperationException($"the redirected stream at '{path}' was never readable");
+    }
+
     /// <summary>Turns one human answer into the keys that give it: a single key, no Enter — that is the
     /// contract the prompts teach. <c>""</c> is an Enter, which deliberately decides nothing;
     /// <c>&lt;ctrl+c&gt;</c> and <c>&lt;esc&gt;</c> are the other keys a person reaches for.</summary>
@@ -158,6 +190,46 @@ internal static class PtyTerminal
         "<esc>" => "\x1b",
         _ => answer,
     };
+
+    /// <summary>Ends the shell AND the mode it started — the cleanup a redirected run needs. The pty's pid is
+    /// the shell's in that shape, and keepassxc-mcp runs as its child, so closing the window alone can leave a
+    /// process holding a temp folder: the failure a test then reports is a cleanup error instead of the
+    /// assertion that failed. <c>taskkill /T</c> walks the tree on Windows; on POSIX the pty child is a
+    /// process-group leader (forkpty), so a negative pid means "this group". Best effort either way: a window
+    /// that already exited has nothing left to end.</summary>
+    public static async Task KillShellTreeAsync(int shellPid)
+    {
+        var windows = OperatingSystem.IsWindows();
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = windows ? "taskkill.exe" : "/bin/kill",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            // taskkill is chatty ("SUCCESS: The process with PID … has been terminated.") and this runs
+            // after tests: its words belong nowhere in the suite's output.
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var a in windows ? new[] { "/T", "/F", "/PID", shellPid.ToString() } : new[] { "-KILL", "-" + shellPid })
+            psi.ArgumentList.Add(a);
+        try
+        {
+            using var killer = System.Diagnostics.Process.Start(psi);
+            if (killer is not null)
+            {
+                // The handlers, even empty ones, are what make the redirected streams actually drain.
+                killer.OutputDataReceived += (_, _) => { };
+                killer.ErrorDataReceived += (_, _) => { };
+                killer.BeginOutputReadLine();
+                killer.BeginErrorReadLine();
+                await killer.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            // Nothing to end, or no kill tool on this image: the window's own Dispose is still what ends it.
+        }
+    }
 
     private static IDictionary<string, string> ChildEnvironment(string configFile, Render render)
     {
@@ -199,6 +271,9 @@ internal static class PtyTerminal
             _ = Task.Run(DrainAsync); // the screen must be read continuously or the child blocks on it
         }
 
+        /// <summary>The pid of the process the pty started. For <see cref="StartAsync"/> that is
+        /// keepassxc-mcp itself; for <c>StartRedirectingAsync</c> it is the shell, and the mode runs as its
+        /// child — which is why cleaning up a redirected run ends the whole tree, not this pid.</summary>
         public int Pid => _pty.Pid;
         public bool HasExited => _pty.HasExited;
         public int ExitCode => _pty.ExitCode;

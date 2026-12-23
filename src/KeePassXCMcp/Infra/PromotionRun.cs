@@ -25,10 +25,18 @@ namespace KeePassXCMcp.Infra;
 ///    would make "loaded before, saved only on success" a habit instead of a fact.</summary>
 internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli)
 {
-    // stderr carries the review (stdout stays reserved for the dry-run diff itself); on a real terminal
-    // both arrive themed — and a terminal has one screen, so the human reads them together, which is why
-    // the e2e tests assert on the window, not on a stream. Every prompt goes through ApproverConsole:
-    // one key, masked echo, and a piped stdin was already refused before this point
+    // The review, the prompts and every hint are on stderr because of the channel rule this repo runs by —
+    // stdout is the machine channel. In server mode stdout carries only JSON-RPC frames (Cli/McpCommand.cs
+    // sends all logging to stderr for exactly that reason); in the verbs it carries the result a script may
+    // capture — the receipt of `generate`/`stage`, `status` text — and the reason for a failure goes to
+    // stderr, never the value. That half is asserted, not assumed: `SecretFlowsTests` (receipt on stdout,
+    // failure on stderr, value in neither) and `StatusModeTests`.
+    // What this comment deliberately does NOT promise is that the split is a feature to use — no
+    // `promote 1>diff.txt` contract, no supported way to save the review or the diff (#83, decided): the
+    // diff's own comment says what that would put in a file. On a real terminal both streams arrive themed,
+    // and a terminal has one screen, so the human reads them together — which is why the e2e tests assert on
+    // the window, not on a stream. Every prompt goes through ApproverConsole: one key, masked echo, and a
+    // piped stdin was already refused before this point
     // (Cli/Preflight.HumanAtATerminal, from Cli/PromoteCommand.cs).
     private readonly ConsoleUi ui = ConsoleUi.ForStderr();
 
@@ -274,10 +282,23 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
                 return await cli.MergeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct).ConfigureAwait(false);
             });
 
-    /// <summary>The dry-run diff itself: stdout, raw bytes when piped; +/- diff colors on a terminal. It is
-    /// printed on stdout and never through the review's <c>ui</c>, because a script that pipes the review
-    /// away still has to receive the diff — and this is the same result the password probe already
-    /// produced, so nothing is computed twice.</summary>
+    /// <summary>The dry-run diff: keepassxc-cli's own lines (on 2.7.10+, <c>Added: …</c>; older builds say
+    /// <c>Creating missing …</c>), rendered raw when piped and with +/- diff colours on a terminal. Within this
+    /// run it is the only thing written to stdout, because it is the one output there that follows the verbs'
+    /// result rule instead of the review's — result on stdout, reason and prose on stderr (see the field
+    /// comment on <see cref="ui"/>).
+    ///
+    /// What that rule does NOT buy is a contract to capture. Nothing reads this text, no flow saves it, and
+    /// <c>promote 1&gt;diff.txt</c> is not a supported step (#83, decided): measured against keepassxc-cli
+    /// 2.8.0, those lines name entry paths, group paths and UUIDs (<c>Added: '/…/Inbox'/{uuid}</c>) — a copy
+    /// of part of a vault's shape, with no provenance record and no rotation prompt, which is INV-1/INV-12
+    /// territory, for a caller that has no way to say what it is for. So the diff is printed for the human in
+    /// front of the window and for nobody else, and it is the same result the password probe already produced:
+    /// nothing here is computed twice.
+    ///
+    /// The prompt line filtered below is not what this build of keepassxc-cli does: its
+    /// <c>Enter password to unlock …</c> prompts arrive on stderr, not in the diff. The filter is kept as a
+    /// guard for a build where they were not, and removing it would be a behaviour change with no evidence.</summary>
     private static void PrintDryRunDiff(CliResult dryRun) =>
         ConsoleUi.ForStdout().Diff(dryRun.StdOut
             .Replace("\r\n", "\n", StringComparison.Ordinal)

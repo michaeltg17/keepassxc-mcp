@@ -168,6 +168,63 @@ public class PromoteCliTests
         (await h.StagedEntryPathsAsync()).Should().BeEmpty();
     }
 
+    /// <summary>The stream the review runs on, asserted instead of commented (#83). The code used to claim
+    /// stdout was "reserved for the dry-run diff", a promise nothing used; what is real is narrower, and this
+    /// holds it: the manifest, the merge question and the password prompt are on the window — the machine
+    /// channel carries keepassxc-cli's diff lines, never a question, and never the staged value (INV-A).
+    ///
+    /// A redirected run is the only way to see which stream carried which word. Every other test in this file
+    /// reads the window as one screen on purpose, because that is what a human sees; here the two halves are
+    /// deliberately pulled apart.</summary>
+    [RequiresPtyFact]
+    public async Task ReviewAndQuestionsStayOnTheWindow_StdoutCarriesTheDiffAndNeverTheValue()
+    {
+        //Given a staged entry whose value this test chose, and the request the merge question needs. The value
+        // goes in through the channel that flow really uses — a pipe carrying the value, not an answer.
+        using var h = await VaultHarness.CreateAsync();
+        const string value = "a-value-nobody-asked-to-save";
+        var (staged, _, _) = await h.RunVerbPipingStdinAsync(value + "\n", "stage",
+            "--label", "Inbox/ChannelProof", "--notes", "the channel test");
+        staged.Should().Be(0);
+        await h.RecordPromotionRequestAsync();
+
+        //When the human approves at a real window — Enter at the gate, y, the master password — while stdout
+        // goes to a file and the window keeps its own transcript.
+        var (window, stdoutFile) = await PtyTerminal.StartRedirectingAsync(
+            h.Paths.ConfigFile, "promote", PtyTerminal.Redirect.Stdout);
+        try
+        {
+            (await window.OpenPromoteSessionAsync(h)).Should().BeTrue("the window asks its own question");
+            var screen = await window.LogAtExitAsync();
+            var diverted = await PtyTerminal.ReadRedirectedFileAsync(stdoutFile);
+
+            //Then: the merge really went through, so a diff really was computed and printed — the assertions
+            // below are about where it went, not about whether it existed.
+            window.WaitForExit(0).Should().BeTrue("the approver window ends when its work is done");
+            ((Promoter.Exit)window.ExitCode).Should().Be(Promoter.Exit.Ok);
+
+            //Then: the window carried the review and every question a person answers.
+            screen.Should().Contain(PtyTerminal.EnterGate).And.Contain("ChannelProof")
+                .And.Contain(PtyTerminal.MergeQuestion).And.Contain(PtyTerminal.PasswordPrompt);
+
+            //Then: the file carried the dry-run diff — the one result this flow has for a machine.
+            diverted.Should().MatchRegex("Added:|Creating missing");
+
+            //Then: and it carried no question and not the value. That last claim is the check the card asked
+            // for before anyone may promise a saved diff: measured here, on the real flow, on the current CLI.
+            diverted.Should().NotContain(PtyTerminal.MergeQuestion)
+                .And.NotContain(PtyTerminal.PasswordPrompt)
+                .And.NotContain(value);
+        }
+        finally
+        {
+            // The shell is the pty's child here, so the tree is what has to go — and a process still holding
+            // the scratch directory would turn this cleanup into the failure the test reports.
+            await PtyTerminal.KillShellTreeAsync(window.Pid);
+            window.Dispose();
+        }
+    }
+
     [RequiresPtyFact]
     public async Task RecycledStagedEntries_AreNeitherListedNorPromoted()
     {

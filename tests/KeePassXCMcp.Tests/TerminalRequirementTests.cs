@@ -13,7 +13,11 @@ namespace KeePassXCMcp.Tests;
 /// (<c>keepassxc-mcp promote 2&gt;log.txt</c>) puts that window's questions in a file, leaving a blank
 /// terminal and a process blocked on a key no one can see the question behind (#82). A refusal is the
 /// answer for both, and the boundary is asserted too: a stream that is NOT one the human reads from does
-/// not remove the window.</summary>
+/// not remove the window.
+///
+/// That boundary is also where the channel rule gets its guard (#83): with the human at a real terminal and
+/// one output diverted, what appears in the file is the answer to "does this stream carry the interface?" —
+/// so the last two tests hold that a result does arrive on stdout, and no prompt ever does.</summary>
 public class TerminalRequirementTests
 {
     [Fact]
@@ -99,7 +103,7 @@ public class TerminalRequirementTests
                 //Then: the reason is written where the human sent the window's words — the file — and says
                 // both what is missing and the supported way to get a real window. It names the output, not
                 // the input: this invocation's stdin is a real terminal.
-                var written = await ReadAfterExitAsync(transcriptFile);
+                var written = await PtyTerminal.ReadRedirectedFileAsync(transcriptFile);
                 written.Should().Contain($"keepassxc-mcp {verb}")
                     .And.Contain("real terminal")
                     .And.Contain("redirected")
@@ -119,7 +123,7 @@ public class TerminalRequirementTests
                 // holds its working directory and the file it redirected. Ending the whole tree before
                 // deleting is what keeps the cleanup from reporting an IOException about a temp folder
                 // instead of the assertion that actually failed.
-                await KillTreeAsync(window.Pid);
+                await PtyTerminal.KillShellTreeAsync(window.Pid);
                 window.Dispose();
                 await DeleteAsync(dir);
             }
@@ -160,48 +164,88 @@ public class TerminalRequirementTests
         {
             // The window is deliberately still asking at this point, so the same tree-then-delete order as
             // the other test is what ends it without leaving it holding the scratch directory.
-            await KillTreeAsync(window.Pid);
+            await PtyTerminal.KillShellTreeAsync(window.Pid);
             window.Dispose();
             await DeleteAsync(dir);
         }
     }
 
-    /// <summary>Ends the shell AND the mode it started. The pty's pid is the shell's, and the mode runs as
-    /// its child, so closing the window alone can leave a process holding a temp folder — which turns a
-    /// cleanup error into the failure a test reports. <c>taskkill /T</c> walks the tree on Windows; on POSIX
-    /// the pty child is a process-group leader (forkpty), so a negative pid means "this group". Best effort
-    /// either way: a window that already exited has nothing left to end.</summary>
-    private static async Task KillTreeAsync(int shellPid)
+    /// <summary>The control the guard below depends on, and a fact in its own right: a verb's result does
+    /// appear on stdout, where a script can capture it. Without this, an empty stdout file in the next test
+    /// would only prove the redirect was broken. <c>--version</c> is the smallest result there is — no vault,
+    /// no config, no prompt.</summary>
+    [RequiresPtyFact]
+    public async Task AResult_DoesAppearOnStdout_WhereAScriptCanReadIt()
     {
-        var windows = OperatingSystem.IsWindows();
-        var psi = new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = windows ? "taskkill.exe" : "/bin/kill",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            // taskkill is chatty ("SUCCESS: The process with PID … has been terminated.") and this runs
-            // after every one of these tests: its words belong nowhere in the suite's output.
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (var a in windows ? new[] { "/T", "/F", "/PID", shellPid.ToString() } : new[] { "-KILL", "-" + shellPid })
-            psi.ArgumentList.Add(a);
+        //Given the same terminal-and-file setup the guard below measures: same helper, same streams.
+        var (dir, configFile) = BareConfig();
+
+        //When `--version` runs there with only its stdout diverted to a file.
+        var (window, stdoutFile) = await PtyTerminal.StartRedirectingAsync(
+            configFile, "--version", PtyTerminal.Redirect.Stdout);
         try
         {
-            using var killer = System.Diagnostics.Process.Start(psi);
-            if (killer is not null)
-            {
-                // The handlers, even empty ones, are what make the redirected streams actually drain.
-                killer.OutputDataReceived += (_, _) => { };
-                killer.ErrorDataReceived += (_, _) => { };
-                killer.BeginOutputReadLine();
-                killer.BeginErrorReadLine();
-                await killer.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
-            }
+            //Then: it ends by itself — a result asks nothing of a person.
+            window.WaitForExit(30_000).Should().BeTrue("--version has nothing to ask, so it finishes");
+
+            //Then: and the result is in the file, which is what a script reads. Without this fact, the empty
+            // stdout file in the next test would only prove the redirect was broken.
+            var diverted = await PtyTerminal.ReadRedirectedFileAsync(stdoutFile);
+            diverted.Should().Contain("keepassxc-mcp", "stdout is where a script captures a result; the guard " +
+                           "below depends on that channel being real");
         }
-        catch (Exception)
+        finally
         {
-            // Nothing to end, or no kill tool on this image: the window's own Kill() is still what ends it.
+            await PtyTerminal.KillShellTreeAsync(window.Pid);
+            window.Dispose();
+            await DeleteAsync(dir);
+        }
+    }
+
+    /// <summary>The channel rule as one guard (#83). What replaced the claim "stdout stays reserved for the
+    /// dry-run diff" — written for F10's saved copy, which #74 removed — is the narrower rule that is
+    /// actually load-bearing: nothing on stdout may need an answer from a person, so answering stays the job
+    /// of the window the human is looking at.
+    ///
+    /// Only one run can observe this: a real terminal with stdout diverted (#82's boundary). With a pipe on
+    /// stdin these modes refuse before any prompt is written, and with stderr diverted they refuse now too. So
+    /// the human is genuinely at a window, its transcript is on that window, and its stdout is a file — if any
+    /// part of the interface went there, it would appear in that file.</summary>
+    [RequiresPtyFact]
+    public async Task Interface_NeverCrossesIntoStdout_AnsweringStaysTheWindowsJob()
+    {
+        //Given the same bare config: the Enter gate comes before any vault is opened, so nothing the flow
+        // writes here is anything but the interface.
+        var (dir, configFile) = BareConfig();
+
+        //When only stdout goes to a file, with the human at a real terminal.
+        var (window, stdoutFile) = await PtyTerminal.StartRedirectingAsync(
+            configFile, "reader", PtyTerminal.Redirect.Stdout);
+        try
+        {
+            //Then: the interface arrived on the window, where a person can answer it.
+            await window.WaitUntilShownAsync(PtyTerminal.EnterGate, "the reader's Enter gate", 60);
+
+            //Then: none of it crossed into stdout — no prompt, no question, no narration. A machine channel
+            // may carry a result; what is on it must never need an answer, because a script cannot give one.
+            // Read while the shell still holds the file open: the window is deliberately still running here.
+            var diverted = await PtyTerminal.ReadRedirectedFileWhileRunningAsync(stdoutFile);
+            diverted.Should().NotContain(PtyTerminal.EnterGate,
+                    "stdout is the machine channel: the prompts belong to the window, which is where the " +
+                    "only possible answer is")
+                .And.NotContain("Review and confirm")
+                .And.NotContain(PtyTerminal.PasswordPrompt)
+                .And.NotContain("(y/n)");
+
+            //Then: and answering is still the window's job — the flow waits for its human instead of having
+            // exited because a stream went somewhere a script could read.
+            window.HasExited.Should().BeFalse("diverting stdout takes nothing away from the window");
+        }
+        finally
+        {
+            await PtyTerminal.KillShellTreeAsync(window.Pid);
+            window.Dispose();
+            await DeleteAsync(dir);
         }
     }
 
@@ -237,24 +281,5 @@ public class TerminalRequirementTests
               "stagingPassword": "unused", "keepassxcCliPath": "keepassxc-cli" }
             """);
         return (dir, Path.Combine(dir, "config.json"));
-    }
-
-    /// <summary>The redirected stream's contents, once the child has let go of the file. A Windows sharing
-    /// violation here is a race with the child's own handle, not a finding, so it is retried briefly;
-    /// text that never arrives is still a finding and says so.</summary>
-    private static async Task<string> ReadAfterExitAsync(string path)
-    {
-        for (var attempt = 0; attempt < 40; attempt++)
-        {
-            try
-            {
-                return await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
-            }
-            catch (IOException)
-            {
-                await Task.Delay(250, TestContext.Current.CancellationToken);
-            }
-        }
-        throw new InvalidOperationException($"the redirected transcript at '{path}' was never readable");
     }
 }
