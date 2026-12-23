@@ -17,7 +17,7 @@ public class PipeFlowTests
         string.Join("\n", result.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().Select(c => c.Text));
 
     private static Dictionary<string, object?> Args(string entryPath, string command, string[] args,
-        bool again = false, int timeoutSeconds = 0) => new()
+        bool again = false, int timeoutSeconds = 0) => new(StringComparer.Ordinal)
     {
         ["entryPath"] = entryPath,
         ["command"] = command,
@@ -72,7 +72,7 @@ public class PipeFlowTests
 
         //Then: close the window and read its log. Every ask, grant and run is there, with the exact
         // command a human agreed to — and never the value itself.
-        await client.CallToolAsync("vault_reader_close", new Dictionary<string, object?>());
+        await client.CallToolAsync("vault_reader_close", new Dictionary<string, object?>(StringComparer.Ordinal));
         await reader.WaitForExitAsync(TestContext.Current.CancellationToken);
         (await reader.Window)
             .Should().Contain("pipe NO").And.Contain("pipe ask").And.Contain("pipe allow").And.Contain("pipe run")

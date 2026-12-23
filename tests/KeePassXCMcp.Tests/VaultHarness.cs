@@ -27,8 +27,8 @@ public sealed class VaultHarness : IDisposable
         var dir = Path.Combine(Path.GetTempPath(), "kpxc-mcp-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var harness = new VaultHarness(dir, mainWithKeyfile);
-        await harness.Cli.DbCreateAsync(harness.MainPath, MainPassword, harness.MainHasKeyfile ? harness.KeyfilePath : null);
-        await harness.Cli.DbCreateAsync(harness.StagingPath, StagingPassword);
+        await harness.Cli.DbCreateAsync(harness.MainPath, MainPassword, harness.MainHasKeyfile ? harness.KeyfilePath : null).ConfigureAwait(false);
+        await harness.Cli.DbCreateAsync(harness.StagingPath, StagingPassword).ConfigureAwait(false);
         harness.WriteConfigFile();
         return harness;
     }
@@ -75,14 +75,14 @@ public sealed class VaultHarness : IDisposable
 
     public async Task<(string EntryPath, List<(string Name, string Sha256, long Size)> Attachments)> StageAsync(string group, string title, string notes, params string[] attachmentSourcePaths)
     {
-        var receipt = await StagingOps.StageEntryAsync(Config, Cli, Staging, group, title, notes, attachmentSourcePaths);
+        var receipt = await StagingOps.StageEntryAsync(Config, Cli, Staging, group, title, notes, attachmentSourcePaths).ConfigureAwait(false);
         return (receipt.Entry, receipt.Attachments.Select(a => (a.Name, a.Sha256, a.Bytes)).ToList());
     }
 
     /// <summary>Records a PendingRequest from current staging (what vault_promote does).</summary>
     public async Task<PendingRequest> RecordPromotionRequestAsync()
     {
-        var snapshot = await StagingOps.SnapshotStagingAsync(Config, Cli, Staging);
+        var snapshot = await StagingOps.SnapshotStagingAsync(Config, Cli, Staging).ConfigureAwait(false);
         var request = new PendingRequest
         {
             RequestedAtUtc = snapshot.SnapshotAtUtc,
@@ -99,7 +99,7 @@ public sealed class VaultHarness : IDisposable
     /// (status, the window launchers) rather than what a tool returns — the two are different
     /// surfaces, and only one of them is a person at a keyboard.</summary>
     public async Task<(int Exit, string StdOut, string StdErr)> RunVerbAsync(params string[] argv) =>
-        await RunVerbCapturingPidAsync(null, argv);
+        await RunVerbCapturingPidAsync(null, argv).ConfigureAwait(false);
 
     /// <summary>Same as <see cref="RunVerbAsync"/>, but reports the child's pid the moment it starts.
     /// The window-launching verbs need this: the window they open is a child of THAT pid, and the verb
@@ -120,9 +120,9 @@ public sealed class VaultHarness : IDisposable
 
         using var proc = System.Diagnostics.Process.Start(psi)!;
         onStarted?.Invoke(proc.Id);
-        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        await proc.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         return (proc.ExitCode, stdout, stderr);
     }
 
@@ -147,16 +147,16 @@ public sealed class VaultHarness : IDisposable
         using var proc = System.Diagnostics.Process.Start(psi)!;
         if (stdin is not null) proc.StandardInput.Write(stdin);
         proc.StandardInput.Close();
-        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        await proc.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         return (proc.ExitCode, stdout, stderr);
     }
 
     // ---- main-vault assertions (always via keepassxc-cli with the main password) ----
 
     public async Task<string> ShowMainAsync(string entryPath) =>
-        (await Cli.ShowAsync(MainPath, MainPassword, MainHasKeyfile ? KeyfilePath : null, entryPath)).StdOut;
+        (await Cli.ShowAsync(MainPath, MainPassword, MainHasKeyfile ? KeyfilePath : null, entryPath).ConfigureAwait(false)).StdOut;
 
     /// <summary>The password a vault entry actually holds, read by a child process the test starts
     /// itself (<see cref="VaultValueReader"/>), NOT through <see cref="Cli"/>. The difference is the
@@ -170,9 +170,9 @@ public sealed class VaultHarness : IDisposable
         VaultValueReader.ReadAsync(MainPath, MainPassword, MainHasKeyfile ? KeyfilePath : null, entryPath);
 
     public async Task<bool> MainHasEntryAsync(string entryPath) =>
-        (await Cli.ShowRawAsync(MainPath, MainPassword, MainHasKeyfile ? KeyfilePath : null, entryPath)).Success;
+        (await Cli.ShowRawAsync(MainPath, MainPassword, MainHasKeyfile ? KeyfilePath : null, entryPath).ConfigureAwait(false)).Success;
 
-    public async Task<IReadOnlyList<string>> StagedEntryPathsAsync() => await Staging.ListEntryPathsAsync();
+    public async Task<IReadOnlyList<string>> StagedEntryPathsAsync() => await Staging.ListEntryPathsAsync().ConfigureAwait(false);
 
     public static string ServerExePath => Path.Combine(
         AppContext.BaseDirectory, "serverapp",

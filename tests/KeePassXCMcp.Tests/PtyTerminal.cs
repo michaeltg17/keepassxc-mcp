@@ -85,7 +85,7 @@ internal static class PtyTerminal
             Rows = 50,
             InheritEnvironment = true, // the dictionary below adds to the environment, it is not the environment
             Environment = ChildEnvironment(configFile, render),
-        }, TestContext.Current.CancellationToken);
+        }, TestContext.Current.CancellationToken).ConfigureAwait(false);
 
         return new Window(connection);
     }
@@ -108,7 +108,7 @@ internal static class PtyTerminal
 
     private static IDictionary<string, string> ChildEnvironment(string configFile, Render render)
     {
-        var env = new Dictionary<string, string>
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             // The window must be on THIS test's config. Inheriting the environment is not enough:
             // the test process does not carry KEEPASSXC_MCP_CONFIG, so a window that is not told
@@ -167,8 +167,8 @@ internal static class PtyTerminal
         public async Task PressAsync(string keys)
         {
             var bytes = Encoding.UTF8.GetBytes(keys);
-            await _pty.WriterStream.WriteAsync(bytes);
-            await _pty.WriterStream.FlushAsync();
+            await _pty.WriterStream.WriteAsync(bytes).ConfigureAwait(false);
+            await _pty.WriterStream.FlushAsync().ConfigureAwait(false);
         }
 
         public Task PressCtrlCAsync() => PressAsync("\x03");
@@ -195,11 +195,11 @@ internal static class PtyTerminal
         /// the master password typed at the prompt, one key at a time.</summary>
         public async Task OpenReaderSessionAsync(VaultHarness h, string? password = null)
         {
-            await WaitUntilShownAsync(EnterGate, "the reader's Enter gate", 60);
-            await PressAsync("\r");
-            await WaitUntilShownAsync(PasswordPrompt, "the master-password prompt", 60);
-            await PressAsync((password ?? VaultHarness.MainPassword) + "\r");
-            await WaitUntilShownAsync(SessionOpen, "the open read session", 60);
+            await WaitUntilShownAsync(EnterGate, "the reader's Enter gate", 60).ConfigureAwait(false);
+            await PressAsync("\r").ConfigureAwait(false);
+            await WaitUntilShownAsync(PasswordPrompt, "the master-password prompt", 60).ConfigureAwait(false);
+            await PressAsync((password ?? VaultHarness.MainPassword) + "\r").ConfigureAwait(false);
+            await WaitUntilShownAsync(SessionOpen, "the open read session", 60).ConfigureAwait(false);
         }
 
         /// <summary>Drives <c>promote</c> the way the human flow does: Enter at the review gate, then y
@@ -208,13 +208,13 @@ internal static class PtyTerminal
         /// question that cannot come.</summary>
         public async Task<bool> OpenPromoteSessionAsync(VaultHarness h, bool approve = true, string? password = null)
         {
-            await WaitUntilShownAsync(EnterGate, "the review gate", 60);
-            await PressAsync("\r");
-            if (!await WaitUntilShownOrEndAsync(MergeQuestion, "the merge question", 60)) return false;
-            await PressAsync(approve ? "y" : "n");
+            await WaitUntilShownAsync(EnterGate, "the review gate", 60).ConfigureAwait(false);
+            await PressAsync("\r").ConfigureAwait(false);
+            if (!await WaitUntilShownOrEndAsync(MergeQuestion, "the merge question", 60).ConfigureAwait(false)) return false;
+            await PressAsync(approve ? "y" : "n").ConfigureAwait(false);
             if (!approve) return true;
-            await WaitUntilShownAsync(PasswordPrompt, "the master-password prompt", 60);
-            await PressAsync((password ?? VaultHarness.MainPassword) + "\r");
+            await WaitUntilShownAsync(PasswordPrompt, "the master-password prompt", 60).ConfigureAwait(false);
+            await PressAsync((password ?? VaultHarness.MainPassword) + "\r").ConfigureAwait(false);
             return true;
         }
 
@@ -249,7 +249,7 @@ internal static class PtyTerminal
                     if (throwOnEnd) throw new InvalidOperationException($"the window ended before showing {what}:{Describe()}");
                     return false;
                 }
-                await Task.Delay(100, TestContext.Current.CancellationToken);
+                await Task.Delay(100, TestContext.Current.CancellationToken).ConfigureAwait(false);
             }
             if (throwOnTimeout) throw new TimeoutException($"the window never showed {what} in {seconds:0}s:{Describe()}");
             return false;
@@ -263,13 +263,13 @@ internal static class PtyTerminal
         {
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Max(1, milliseconds / 1000));
             while (_streamEnded is null && !_pty.HasExited && DateTime.UtcNow < deadline)
-                await Task.Delay(100, TestContext.Current.CancellationToken);
+                await Task.Delay(100, TestContext.Current.CancellationToken).ConfigureAwait(false);
 
             // A pty keeps its screen open until every handle to it is closed, so a grandchild that
             // outlives the window (keepassxc-cli, a detached clipboard helper) can hold it open after
             // the window is gone. The process ending is the fact; the last words are already buffered.
             if (!_pty.HasExited) _pty.WaitForExit(10_000);
-            await Task.Delay(150);
+            await Task.Delay(150).ConfigureAwait(false);
             return Text;
         }
 
@@ -294,7 +294,7 @@ internal static class PtyTerminal
             {
                 while (true)
                 {
-                    var read = await _pty.ReaderStream.ReadAsync(bytes);
+                    var read = await _pty.ReaderStream.ReadAsync(bytes).ConfigureAwait(false);
                     if (read <= 0) break;
                     // Decoded with retained state: a UTF-8 sequence split across two reads is still one
                     // character, and a mask or a box-drawing character must not turn into replacement

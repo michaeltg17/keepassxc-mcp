@@ -46,7 +46,7 @@ internal static class ApproverWindowCloser
                 catch (InvalidOperationException) { } // already gone
                 return;
             }
-            await Task.Delay(500, ct);
+            await Task.Delay(500, ct).ConfigureAwait(false);
         }
         // Not found: nothing to clean up; the test's verdict is unaffected.
     }
@@ -68,7 +68,7 @@ internal static class ApproverWindowCloser
                 .ToList();
             if (windows.Count == 0)
             {
-                await Task.Delay(300, ct);
+                await Task.Delay(300, ct).ConfigureAwait(false);
                 continue;
             }
             foreach (var window in windows)

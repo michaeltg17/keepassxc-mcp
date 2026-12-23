@@ -28,13 +28,13 @@ public class ClipboardCopyTests
         //When the agent asks for permission through the tool it really calls
         await using var client = await ClipboardHarness.ConnectAsync(h);
         var allow = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow",
-            new Dictionary<string, object?> { ["entryPath"] = "Inbox/LoginEntry" }));
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["entryPath"] = "Inbox/LoginEntry" }));
 
         //Then: the entry is allowed for the session, and the receipt never carries the value
         allow.Should().Contain("Allowed for this session").And.NotContain(secret);
 
         //When the agent calls vault_copy through real MCP
-        var reply = ClipboardHarness.Text(await client.CallToolAsync("vault_copy", new Dictionary<string, object?>
+        var reply = ClipboardHarness.Text(await client.CallToolAsync("vault_copy", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/LoginEntry",
         }));
@@ -56,7 +56,7 @@ public class ClipboardCopyTests
 
         //Then: close it and read the window's own log. It shows what happened to the desktop
         // (so a human can tell whether a paste landed in time) and never prints the value.
-        await client.CallToolAsync("vault_reader_close", new Dictionary<string, object?>());
+        await client.CallToolAsync("vault_reader_close", new Dictionary<string, object?>(StringComparer.Ordinal));
         await reader.WaitForExitAsync(TestContext.Current.CancellationToken);
         (await reader.Window).Should().Contain("clipboard allow").And.Contain("Inbox/LoginEntry")
             .And.Contain("clipboard copy").And.Contain("clipboard clear").And.NotContain(secret);
@@ -196,26 +196,26 @@ public class ClipboardCopyTests
         await using var client = await ClipboardHarness.ConnectAsync(h);
 
         // no reader session: the answer names the prerequisite, and promises nothing was copied
-        var noSession = ClipboardHarness.Text(await client.CallToolAsync("vault_copy", new Dictionary<string, object?>
+        var noSession = ClipboardHarness.Text(await client.CallToolAsync("vault_copy", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/Whatever",
         }));
         noSession.Should().Contain("No reader session is open");
 
         //Then: the same for the permission ask — an agent must never be told "granted" by silence
-        var noSessionAsk = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>
+        var noSessionAsk = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/Whatever",
         }));
         noSessionAsk.Should().Contain("No reader session is open").And.Contain("Nothing was allowed");
 
         // a path that is not a single line never reaches the protocol
-        var badPath = ClipboardHarness.Text(await client.CallToolAsync("vault_copy", new Dictionary<string, object?>
+        var badPath = ClipboardHarness.Text(await client.CallToolAsync("vault_copy", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/line1\nline2",
         }));
         badPath.Should().StartWith("Error:");
-        var badAsk = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>
+        var badAsk = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/line1\nline2",
         }));

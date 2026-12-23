@@ -29,9 +29,9 @@ public class GeneratedValueThroughPromoteTests
             Name = "keepassxc-mcp",
             Command = VaultHarness.ServerExePath,
             Arguments = ["mcp"],
-            EnvironmentVariables = new Dictionary<string, string?> { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
+            EnvironmentVariables = new Dictionary<string, string?>(StringComparer.Ordinal) { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
         });
-        return await McpClient.CreateAsync(transport);
+        return await McpClient.CreateAsync(transport).ConfigureAwait(false);
     }
 
     [RequiresPtyFact]
@@ -53,7 +53,7 @@ public class GeneratedValueThroughPromoteTests
         string rotated;
         {
             await using var client = await ConnectAsync(h);
-            rotated = Text(await client.CallToolAsync("vault_rotate", new Dictionary<string, object?>
+            rotated = Text(await client.CallToolAsync("vault_rotate", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["label"] = path,
                 ["length"] = 40,

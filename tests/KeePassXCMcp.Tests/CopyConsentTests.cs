@@ -288,13 +288,13 @@ public class CopyConsentTests
 
         //When the agent asks through the tool it actually calls and the human refuses
         var refused = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow",
-            new Dictionary<string, object?> { ["entryPath"] = "Inbox/ChangedMyMind" }));
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["entryPath"] = "Inbox/ChangedMyMind" }));
 
         //Then: the receipt says the human refused
         refused.Should().Contain("The user refused");
 
         //When the same entry is re-asked on purpose and the human CHANGES their answer
-        var reconsidered = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>
+        var reconsidered = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/ChangedMyMind",
             ["again"] = true,
@@ -307,13 +307,13 @@ public class CopyConsentTests
 
         //When a session yes is asked for
         var granted = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow",
-            new Dictionary<string, object?> { ["entryPath"] = "Inbox/Stands" }));
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["entryPath"] = "Inbox/Stands" }));
 
         //Then: it is allowed for the session
         granted.Should().Contain("Allowed for this session");
 
         //When that standing answer is re-asked on purpose
-        var held = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>
+        var held = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/Stands",
             ["again"] = true,
@@ -451,7 +451,7 @@ public class CopyConsentTests
 
         //When the agent re-asks through the tool and nobody answers the prompt
         await using var client = await ClipboardHarness.ConnectAsync(h);
-        var reask = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>
+        var reask = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/SilentReAsk",
             ["again"] = true,

@@ -24,7 +24,7 @@ public class McpE2ETests
             Name = "keepassxc-mcp",
             Command = VaultHarness.ServerExePath,
             Arguments = ["mcp"],
-            EnvironmentVariables = new Dictionary<string, string?> { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
+            EnvironmentVariables = new Dictionary<string, string?>(StringComparer.Ordinal) { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
         });
         await using var client = await McpClient.CreateAsync(transport);
 
@@ -37,7 +37,7 @@ public class McpE2ETests
             .Contain("vault_stage_entry", "vault_list_staged", "vault_promote", "vault_open_approver");
 
         //When an entry with an attachment is staged over MCP
-        var stage = await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>
+        var stage = await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["group"] = "Inbox/Mcp",
             ["title"] = "McpEntry",
@@ -51,13 +51,13 @@ public class McpE2ETests
         stageText.Should().Contain("Staged into sandbox").And.Contain(expectedSha).And.Contain("900");
 
         //When staged content is listed
-        var list = await client.CallToolAsync("vault_list_staged", new Dictionary<string, object?>());
+        var list = await client.CallToolAsync("vault_list_staged", new Dictionary<string, object?>(StringComparer.Ordinal));
 
         //Then: the entry and its attachment appear
         Text(list).Should().Contain("Inbox/Mcp/McpEntry").And.Contain("note.md");
 
         //When vault_promote records the request
-        var promote = await client.CallToolAsync("vault_promote", new Dictionary<string, object?>());
+        var promote = await client.CallToolAsync("vault_promote", new Dictionary<string, object?>(StringComparer.Ordinal));
 
         //Then: it promises review — and merges nothing itself, with the manifest holding exactly the
         // staged content
@@ -84,7 +84,7 @@ public class McpE2ETests
         await using var client = await ConnectAsync(harness);
 
         //When an agent stages an entry whose title contains a path separator
-        var result = await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>
+        var result = await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["title"] = "Evil/Path",
         });
@@ -106,7 +106,7 @@ public class McpE2ETests
         //When (a) the agent asks with no pending request at all
         {
             await using var client = await ConnectAsync(harness);
-            var reply = Text(await client.CallToolAsync("vault_open_approver", new Dictionary<string, object?>()));
+            var reply = Text(await client.CallToolAsync("vault_open_approver", new Dictionary<string, object?>(StringComparer.Ordinal)));
 
             //Then: the refusal arrives over the real protocol
             reply.Should().Contain("no pending promotion request");
@@ -119,7 +119,7 @@ public class McpE2ETests
         harness.WriteConfigFile(harness.Config with { AllowAgentApproverWindow = false });
         {
             await using var client = await ConnectAsync(harness);
-            var reply = Text(await client.CallToolAsync("vault_open_approver", new Dictionary<string, object?>()));
+            var reply = Text(await client.CallToolAsync("vault_open_approver", new Dictionary<string, object?>(StringComparer.Ordinal)));
 
             //Then: it refuses, naming the setting — and the request survives the refusal
             reply.Should().Contain("allowAgentApproverWindow is false");
@@ -131,7 +131,7 @@ public class McpE2ETests
         string enabledReply;
         {
             await using var client = await ConnectAsync(harness);
-            enabledReply = Text(await client.CallToolAsync("vault_open_approver", new Dictionary<string, object?>()));
+            enabledReply = Text(await client.CallToolAsync("vault_open_approver", new Dictionary<string, object?>(StringComparer.Ordinal)));
             if (enabledReply.Contains("opened via", StringComparison.Ordinal))
                 await ApproverWindowCloser.CloseOpenedWindowAsync(VaultHarness.ServerExePath, TestContext.Current.CancellationToken);
         }
@@ -150,8 +150,8 @@ public class McpE2ETests
             Name = "keepassxc-mcp",
             Command = VaultHarness.ServerExePath,
             Arguments = ["mcp"],
-            EnvironmentVariables = new Dictionary<string, string?> { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
+            EnvironmentVariables = new Dictionary<string, string?>(StringComparer.Ordinal) { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
         });
-        return await McpClient.CreateAsync(transport);
+        return await McpClient.CreateAsync(transport).ConfigureAwait(false);
     }
 }

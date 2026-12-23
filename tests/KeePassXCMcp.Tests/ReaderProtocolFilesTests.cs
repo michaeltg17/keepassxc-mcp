@@ -52,11 +52,11 @@ public class ReaderProtocolFilesTests
     /// <summary>Builds the fixture: three entries sharing one value in one group.</summary>
     private static async Task AddThreeEntriesSharingOneValueAsync(VaultHarness h)
     {
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox").ConfigureAwait(false);
         foreach (var name in new[] { "SecretAlpha", "SecretBeta", "SecretGamma" })
         {
             var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-                $"Inbox/{name}", new Secret(ProtocolSecret), "shared-value probe", null, null);
+                $"Inbox/{name}", new Secret(ProtocolSecret), "shared-value probe", null, null).ConfigureAwait(false);
             Assert.True(add.Success, add.FailureSummary);
         }
     }
@@ -68,10 +68,10 @@ public class ReaderProtocolFilesTests
     /// independent of the code under test.</summary>
     private static async Task AssertRawCliSeesTheWholeFlowAsync(VaultHarness h)
     {
-        var rawSearch = await h.Cli.SearchAsync(h.MainPath, VaultHarness.MainPassword, null, "Secret");
+        var rawSearch = await h.Cli.SearchAsync(h.MainPath, VaultHarness.MainPassword, null, "Secret").ConfigureAwait(false);
         Assert.True(rawSearch.Success, rawSearch.FailureSummary);
         rawSearch.StdOut.Should().Contain("Inbox/SecretAlpha").And.Contain("Inbox/SecretBeta").And.Contain("Inbox/SecretGamma");
-        var rawValue = await VaultValueReader.ReadAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/SecretBeta");
+        var rawValue = await VaultValueReader.ReadAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/SecretBeta").ConfigureAwait(false);
         rawValue.Should().Be(ProtocolSecret);
     }
 

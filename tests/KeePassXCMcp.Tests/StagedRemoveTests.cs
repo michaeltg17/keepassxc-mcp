@@ -23,9 +23,9 @@ public class StagedRemoveTests
             Name = "keepassxc-mcp",
             Command = VaultHarness.ServerExePath,
             Arguments = ["mcp"],
-            EnvironmentVariables = new Dictionary<string, string?> { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
+            EnvironmentVariables = new Dictionary<string, string?>(StringComparer.Ordinal) { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
         });
-        return await McpClient.CreateAsync(transport);
+        return await McpClient.CreateAsync(transport).ConfigureAwait(false);
     }
 
     [RequiresCliFact]
@@ -35,18 +35,18 @@ public class StagedRemoveTests
         using var harness = await VaultHarness.CreateAsync();
         await using var client = await ConnectAsync(harness);
 
-        var stage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        var stage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Inbox/RemoveMe",
             ["value"] = "doomed-secret-value-1",
         }));
         stage.Should().Contain("Staged into sandbox");
 
-        var promote = Text(await client.CallToolAsync("vault_promote", new Dictionary<string, object?>()));
+        var promote = Text(await client.CallToolAsync("vault_promote", new Dictionary<string, object?>(StringComparer.Ordinal)));
         promote.Should().Contain("Promotion request recorded");
 
         //When the entry is discarded with the exact-path confirm
-        var remove = Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+        var remove = Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/RemoveMe",
             ["confirm"] = "Inbox/RemoveMe",
@@ -57,7 +57,7 @@ public class StagedRemoveTests
 
         //Then: no sidecar still advertises it — not the staged listing, not the promotion manifest, not
         // provenance
-        var list = Text(await client.CallToolAsync("vault_list_staged", new Dictionary<string, object?>()));
+        var list = Text(await client.CallToolAsync("vault_list_staged", new Dictionary<string, object?>(StringComparer.Ordinal)));
         list.Should().NotContain("Inbox/RemoveMe");
         var pending = PendingRequest.TryLoad(harness.Paths);
         pending.Should().NotBeNull();
@@ -90,7 +90,7 @@ public class StagedRemoveTests
         await using var client = await ConnectAsync(harness);
 
         //When the confirm text does not equal the entry path
-        var reply = Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+        var reply = Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/KeepMe",
             ["confirm"] = "Inbox/WRONG",
@@ -112,7 +112,7 @@ public class StagedRemoveTests
         await using var client = await ConnectAsync(harness);
 
         //When removal is asked for a path that was never staged
-        var reply = Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+        var reply = Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/NoSuchEntry",
             ["confirm"] = "Inbox/NoSuchEntry",
@@ -131,12 +131,12 @@ public class StagedRemoveTests
         using var harness = await VaultHarness.CreateAsync();
         await using var client = await ConnectAsync(harness);
 
-        await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Inbox/ReStaged",
             ["value"] = "first-value-aaa",
         });
-        var remove = Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+        var remove = Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/ReStaged",
             ["confirm"] = "Inbox/ReStaged",
@@ -145,7 +145,7 @@ public class StagedRemoveTests
         ProvenanceStore.Load(harness.Paths).Records.Should().BeEmpty();
 
         //When the SAME path is staged again with a new value
-        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Inbox/ReStaged",
             ["value"] = "second-value-bbb",
@@ -193,11 +193,11 @@ public class StagedRemoveTests
         try
         {
             File.WriteAllText(conf, "v1 conf bytes");
-            Text(await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>
+            Text(await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["group"] = "WireGuard", ["title"] = "vpn-laptop", ["notes"] = "v1", ["files"] = new[] { conf },
             })).Should().Contain("Staged into sandbox");
-            Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+            Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["entryPath"] = "WireGuard/vpn-laptop", ["confirm"] = "WireGuard/vpn-laptop",
             })).Should().Contain("DELETED");
@@ -206,7 +206,7 @@ public class StagedRemoveTests
             // live copy is provable by the NEW sha256
             File.WriteAllText(conf, "v2 conf bytes with different content");
             var expectedSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(conf)));
-            var restage = Text(await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>
+            var restage = Text(await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["group"] = "WireGuard", ["title"] = "vpn-laptop", ["notes"] = "v2", ["files"] = new[] { conf },
             }));
@@ -223,7 +223,7 @@ public class StagedRemoveTests
             //Then: the entry is LIVE — in the real listing, with the new attachment, and
             // the raw database shows exactly one copy, none under Recycle Bin
             (await harness.StagedEntryPathsAsync()).Should().Contain("WireGuard/vpn-laptop");
-            var list = Text(await client.CallToolAsync("vault_list_staged", new Dictionary<string, object?>()));
+            var list = Text(await client.CallToolAsync("vault_list_staged", new Dictionary<string, object?>(StringComparer.Ordinal)));
             list.Should().Contain("WireGuard/vpn-laptop");
             var search = await harness.Cli.SearchAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "vpn-laptop");
             search.StdOut.Should().Contain("WireGuard/vpn-laptop").And.NotContain("Recycle Bin");
@@ -240,7 +240,7 @@ public class StagedRemoveTests
         await using var client = await ConnectAsync(harness);
 
         //When a label is staged while nothing is parked behind it
-        var first = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        var first = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Inbox/WgKey", ["value"] = "wireguard-key-v1",
         }));
@@ -259,7 +259,7 @@ public class StagedRemoveTests
         parked.Should().Contain("Recycle Bin/WgKey");
 
         //When the same label is staged again with a new value
-        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Inbox/WgKey", ["value"] = "wireguard-key-v2",
         }));
@@ -284,11 +284,11 @@ public class StagedRemoveTests
         // in #64: its rm parks a copy, the flow clears the bin after it
         using var harness = await VaultHarness.CreateAsync();
         await using var client = await ConnectAsync(harness);
-        Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Inbox/HardDelete", ["value"] = "before-value",
         })).Should().Contain("Staged into sandbox");
-        Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+        Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/HardDelete", ["confirm"] = "Inbox/HardDelete",
         })).Should().Contain("DELETED");
@@ -299,7 +299,7 @@ public class StagedRemoveTests
         raw.Should().NotContain("Inbox/HardDelete").And.NotContain("Recycle Bin/HardDelete");
 
         //When the same label is staged again
-        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Inbox/HardDelete", ["value"] = "after-value",
         }));
@@ -320,11 +320,11 @@ public class StagedRemoveTests
         // RecycleSemantics_BinPathPurgeFreesThePathForRecreate below).
         using var harness = await VaultHarness.CreateAsync();
         await using var client = await ConnectAsync(harness);
-        Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "RootRestage", ["value"] = "before-root-value",
         })).Should().Contain("Staged into sandbox");
-        Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>
+        Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "RootRestage", ["confirm"] = "RootRestage",
         })).Should().Contain("DELETED");
@@ -336,7 +336,7 @@ public class StagedRemoveTests
         raw.Should().NotContain("RootRestage").And.NotContain("Recycle Bin/RootRestage");
 
         //When the same root label is staged again
-        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "RootRestage", ["value"] = "after-root-value",
         }));
@@ -361,7 +361,7 @@ public class StagedRemoveTests
         // the case says what that flow answers now instead.
         using var harness = await VaultHarness.CreateAsync();
         await using var client = await ConnectAsync(harness);
-        Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "RootClash", ["value"] = "first-root-value",
         })).Should().Contain("Staged into sandbox");
@@ -371,7 +371,7 @@ public class StagedRemoveTests
             .Should().Contain("Recycle Bin/RootClash");
 
         //When the same root label is staged again through the tool
-        var reply = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        var reply = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "RootClash", ["value"] = "second-root-value",
         }));
@@ -418,7 +418,7 @@ public class StagedRemoveTests
         (await harness.StagedEntryPathsAsync()).Should().NotContain("Inbox/Pinned"); // the live listing hides it
 
         //When the original path is asked for anyway
-        Func<Task> showParked = async () => await harness.Cli.ShowAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Pinned");
+        Func<Task> showParked = async () => await harness.Cli.ShowAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Pinned").ConfigureAwait(false);
 
         //Then: it does not resolve the parked copy — show exits 1 (verified against the real CLI)
         await Assert.ThrowsAsync<KeePassXCCliException>(showParked);

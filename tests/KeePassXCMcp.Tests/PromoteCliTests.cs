@@ -24,9 +24,9 @@ public class PromoteCliTests
     private static async Task<(Promoter.Exit Exit, string Window)> RunPromoteAsync(
         VaultHarness harness, params string[] answers)
     {
-        using var window = await PtyTerminal.StartAsync(harness, "promote");
-        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate, StringComparison.Ordinal), "the review gate", 60);
-        await window.PressAsync("\r");
+        using var window = await PtyTerminal.StartAsync(harness, "promote").ConfigureAwait(false);
+        await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate, StringComparison.Ordinal), "the review gate", 60).ConfigureAwait(false);
+        await window.PressAsync("\r").ConfigureAwait(false);
 
         static string KeysFor(string answer, bool atPasswordPrompt) => answer switch
         {
@@ -35,9 +35,9 @@ public class PromoteCliTests
         };
 
         var answered = 0;
-        if (answers.Length > 0 && await window.WaitUntilOrEndAsync(t => t.Contains(PtyTerminal.MergeQuestion, StringComparison.Ordinal), 60))
+        if (answers.Length > 0 && await window.WaitUntilOrEndAsync(t => t.Contains(PtyTerminal.MergeQuestion, StringComparison.Ordinal), 60).ConfigureAwait(false))
         {
-            await window.PressAsync(KeysFor(answers[0], atPasswordPrompt: false));
+            await window.PressAsync(KeysFor(answers[0], atPasswordPrompt: false)).ConfigureAwait(false);
             answered = 1;
         }
 
@@ -50,12 +50,12 @@ public class PromoteCliTests
         {
             var admitted = i - answered;
             if (!await window.WaitUntilOrEndAsync(
-                    t => t.Contains(PtyTerminal.PasswordPrompt, StringComparison.Ordinal) && AdmittedPasswordAnswers(t) >= admitted, 60))
+                    t => t.Contains(PtyTerminal.PasswordPrompt, StringComparison.Ordinal) && AdmittedPasswordAnswers(t) >= admitted, 60).ConfigureAwait(false))
                 break;
-            await window.PressAsync(KeysFor(answers[i], atPasswordPrompt: true));
+            await window.PressAsync(KeysFor(answers[i], atPasswordPrompt: true)).ConfigureAwait(false);
         }
 
-        var text = await window.LogAtExitAsync();
+        var text = await window.LogAtExitAsync().ConfigureAwait(false);
         // A run that never ended is only diagnosable from the last thing the window said, and the
         // screen is long: the tail is where a stuck prompt would be.
         window.WaitForExit(0).Should().BeTrue("the approver window ends when its work is done. " +
@@ -682,7 +682,7 @@ public class PromoteCliTests
     private static async Task RemoveStagedAttachmentAsync(VaultHarness h, string entryPath, string attachmentName)
     {
         var rm = await h.Cli.RunAsync(["attachment-rm", "-q", h.StagingPath, entryPath, attachmentName],
-            [VaultHarness.StagingPassword]);
+            [VaultHarness.StagingPassword]).ConfigureAwait(false);
 
         // A setup step that failed quietly would leave the test asserting a merge that still has its
         // attachment, and the "missing" claim would be measuring nothing.

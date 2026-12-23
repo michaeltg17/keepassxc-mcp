@@ -25,7 +25,7 @@ internal static class ClipboardHarness
     public static async Task<McpClient> ConnectAsync(
         VaultHarness harness, IDictionary<string, string?>? extraEnvironment = null)
     {
-        var environment = new Dictionary<string, string?> { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile };
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal) { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile };
         if (extraEnvironment is not null)
             foreach (var (name, value) in extraEnvironment) environment[name] = value;
 
@@ -36,7 +36,7 @@ internal static class ClipboardHarness
             Arguments = ["mcp"],
             EnvironmentVariables = environment,
         });
-        return await McpClient.CreateAsync(transport);
+        return await McpClient.CreateAsync(transport).ConfigureAwait(false);
     }
 
     /// <summary>A real reader window. <paramref name="answers"/> are the keys the human presses at
@@ -99,7 +99,7 @@ internal static class ClipboardHarness
             while (!Terminal.WaitForExit(200))
             {
                 ct.ThrowIfCancellationRequested();
-                await Task.Delay(200, CancellationToken.None); // the wait itself is not cancelled:
+                await Task.Delay(200, CancellationToken.None).ConfigureAwait(false); // the wait itself is not cancelled:
                                                                // the window must be re-polled, not abandoned.
             }
             ThrowIfFaulted();
@@ -113,7 +113,7 @@ internal static class ClipboardHarness
             {
                 try
                 {
-                    await Terminal.OpenReaderSessionAsync(_h);
+                    await Terminal.OpenReaderSessionAsync(_h).ConfigureAwait(false);
                     var promptsAnswered = PromptsOnScreen(); // the banner and any earlier prompt do not count
                     foreach (var answer in answers)
                     {
@@ -121,9 +121,9 @@ internal static class ClipboardHarness
                         // land in whatever reads next (the password prompt would type it into the
                         // password), and the whole point is that a human answers a question they can see.
                         await Terminal.WaitUntilAsync(_ => PromptsOnScreen() > promptsAnswered,
-                            "the copy-permission prompt", 60);
+                            "the copy-permission prompt", 60).ConfigureAwait(false);
                         promptsAnswered = PromptsOnScreen();
-                        await Terminal.PressAsync(PtyTerminal.KeyFor(answer));
+                        await Terminal.PressAsync(PtyTerminal.KeyFor(answer)).ConfigureAwait(false);
                     }
                 }
                 catch (Exception e)
@@ -172,15 +172,15 @@ internal static class ClipboardHarness
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         while (!ReaderProtocol.TryGetLiveSession(h.Paths, out _) && DateTime.UtcNow < deadline)
-            await Task.Delay(200, TestContext.Current.CancellationToken);
+            await Task.Delay(200, TestContext.Current.CancellationToken).ConfigureAwait(false);
         Assert.True(ReaderProtocol.TryGetLiveSession(h.Paths, out _), "reader session never opened");
     }
 
     public static async Task AddMainEntryAsync(VaultHarness h, string path, string value)
     {
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, path[..path.LastIndexOf('/', StringComparison.Ordinal)]);
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, path[..path.LastIndexOf('/', StringComparison.Ordinal)]).ConfigureAwait(false);
         var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            path, new Secret(value), "clipboard drill", "svc-user", "https://example.test");
+            path, new Secret(value), "clipboard drill", "svc-user", "https://example.test").ConfigureAwait(false);
         Assert.True(add.Success, add.FailureSummary);
     }
 
@@ -207,7 +207,7 @@ internal static class ClipboardHarness
         while (DateTime.UtcNow < deadline)
         {
             if (matches(ClipboardProbe.ReadTextOrNull())) return true;
-            await Task.Delay(200, TestContext.Current.CancellationToken);
+            await Task.Delay(200, TestContext.Current.CancellationToken).ConfigureAwait(false);
         }
         return false;
     }
@@ -219,7 +219,7 @@ internal static class ClipboardHarness
     public static async Task AssertClipboardShowsAsync(
         ReaderHandle reader, Func<string?, bool> matches, string what, double seconds)
     {
-        if (await WaitClipboardAsync(matches, seconds)) return;
+        if (await WaitClipboardAsync(matches, seconds).ConfigureAwait(false)) return;
         // Both halves of the picture: what the desktop held at that moment (empty vs. someone
         // else's value is a different bug), and the reader's own lines about the copy. The values
         // in these tests are throwaway tokens from a harness vault, so naming one here is safe.
@@ -272,11 +272,11 @@ internal static class ClipboardHarness
         // Before anything is killed: what counts as "started by this test".
         var since = reader.StartedUtc;
         if (ReaderProtocol.TryGetLiveSession(h.Paths, out _))
-            await CloseAsync(h);
-        try { await reader.WaitForExitAsync(TestContext.Current.CancellationToken); }
+            await CloseAsync(h).ConfigureAwait(false);
+        try { await reader.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
         if (!reader.Terminal.WaitForExit(0)) reader.Terminal.Kill();
-        await WaitNoCopyChildrenAsync(h, since);
+        await WaitNoCopyChildrenAsync(h, since).ConfigureAwait(false);
     }
 
     /// <summary>The keepassxc-cli copy children (`clip`) that started at or after <paramref name="since"/>,
@@ -328,7 +328,7 @@ internal static class ClipboardHarness
             var left = alive.Length;
             foreach (var p in alive) p.Dispose();
             if (left == 0 || DateTime.UtcNow >= deadline) return left;
-            await Task.Delay(200, TestContext.Current.CancellationToken);
+            await Task.Delay(200, TestContext.Current.CancellationToken).ConfigureAwait(false);
         }
     }
 }

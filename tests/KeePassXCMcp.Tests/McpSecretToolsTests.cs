@@ -19,9 +19,9 @@ public class McpSecretToolsTests
             Name = "keepassxc-mcp",
             Command = VaultHarness.ServerExePath,
             Arguments = ["mcp"],
-            EnvironmentVariables = new Dictionary<string, string?> { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
+            EnvironmentVariables = new Dictionary<string, string?>(StringComparer.Ordinal) { ["KEEPASSXC_MCP_CONFIG"] = harness.Paths.ConfigFile },
         });
-        return await McpClient.CreateAsync(transport);
+        return await McpClient.CreateAsync(transport).ConfigureAwait(false);
     }
 
     [RequiresCliFact]
@@ -61,7 +61,7 @@ public class McpSecretToolsTests
         await using var client = await ConnectAsync(harness);
 
         //When vault_generate creates a staged entry
-        var gen = Text(await client.CallToolAsync("vault_generate", new Dictionary<string, object?>
+        var gen = Text(await client.CallToolAsync("vault_generate", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Svcs/toolgen",
             ["length"] = 24,
@@ -87,7 +87,7 @@ public class McpSecretToolsTests
         uuidAfterGen.Should().NotBeNullOrEmpty();
 
         //When vault_rotate regenerates the same label at 40 chars
-        var rot = Text(await client.CallToolAsync("vault_rotate", new Dictionary<string, object?>
+        var rot = Text(await client.CallToolAsync("vault_rotate", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Svcs/toolgen",
             ["length"] = 40,
@@ -116,7 +116,7 @@ public class McpSecretToolsTests
         sidecar.Should().NotContain(value1).And.NotContain(value2)
             .And.NotContain("fingerprint").And.NotContain("Sha256");
 
-        var audit = Text(await client.CallToolAsync("vault_audit", new Dictionary<string, object?>()));
+        var audit = Text(await client.CallToolAsync("vault_audit", new Dictionary<string, object?>(StringComparer.Ordinal)));
         audit.Should().Contain("exposed to a model: 0").And.NotContain("ROTATE or dismiss");
     }
 
@@ -129,7 +129,7 @@ public class McpSecretToolsTests
         const string value = "tool-seen-value-77aa";
 
         //When vault_stage_value stages it
-        var staged = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+        var staged = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Svcs/deploy",
             ["value"] = value,
@@ -146,20 +146,20 @@ public class McpSecretToolsTests
         stored.Should().Be(value);
 
         //When the audit is read
-        var audit = Text(await client.CallToolAsync("vault_audit", new Dictionary<string, object?>()));
+        var audit = Text(await client.CallToolAsync("vault_audit", new Dictionary<string, object?>(StringComparer.Ordinal)));
 
         //Then: the entry is listed with the rotate-or-dismiss remedy
         audit.Should().Contain("Svcs/deploy").And.Contain("ROTATE or dismiss");
 
         //When the staged entry is rotated (the intended remedy)
-        var rot = Text(await client.CallToolAsync("vault_rotate", new Dictionary<string, object?>
+        var rot = Text(await client.CallToolAsync("vault_rotate", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["label"] = "Svcs/deploy",
         }));
 
         //Then: the exposure clears
         rot.Should().Contain("regenerated");
-        audit = Text(await client.CallToolAsync("vault_audit", new Dictionary<string, object?>()));
+        audit = Text(await client.CallToolAsync("vault_audit", new Dictionary<string, object?>(StringComparer.Ordinal)));
         audit.Should().Contain("exposed to a model: 0");
     }
 
@@ -177,7 +177,7 @@ public class McpSecretToolsTests
             await File.WriteAllTextAsync(file, value + "\r\n", TestContext.Current.CancellationToken);
 
             //When vault_stage_value gets only the PATH
-            var staged = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+            var staged = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["label"] = "Net/server-key",
                 ["valueFile"] = file,
@@ -206,7 +206,7 @@ public class McpSecretToolsTests
             sidecar.Should().NotContain(value).And.NotContain("fingerprint");
 
             //Then: the audit reports nothing to rotate — no model ever saw the value
-            var audit = Text(await client.CallToolAsync("vault_audit", new Dictionary<string, object?>()));
+            var audit = Text(await client.CallToolAsync("vault_audit", new Dictionary<string, object?>(StringComparer.Ordinal)));
             audit.Should().Contain("Net/server-key").And.Contain("exposed to a model: 0")
                  .And.NotContain("ROTATE or dismiss");
 
@@ -229,14 +229,14 @@ public class McpSecretToolsTests
         {
             // a multi-line file is rejected outright — staging its first line would
             // silently store the wrong bytes
-            var multiline = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+            var multiline = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["label"] = "Net/bad",
                 ["valueFile"] = multi,
             }));
             multiline.Should().Contain("more than one line").And.NotContain("first-secret-line");
 
-            var missing = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+            var missing = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["label"] = "Net/bad",
                 ["valueFile"] = Path.Combine(Path.GetTempPath(), $"nope-{Guid.NewGuid():N}"),
@@ -244,11 +244,11 @@ public class McpSecretToolsTests
             missing.Should().Contain("No file at");
 
             // exactly-one-channel guard: both parameters, and neither
-            var both = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+            var both = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["label"] = "Net/bad", ["value"] = "inline", ["valueFile"] = multi,
             }));
-            var neither = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>
+            var neither = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["label"] = "Net/bad",
             }));
@@ -275,7 +275,7 @@ public class McpSecretToolsTests
         prov.Save(harness.Paths);
 
         //When one entry is dismissed
-        var one = Text(await client.CallToolAsync("vault_audit_dismiss", new Dictionary<string, object?>
+        var one = Text(await client.CallToolAsync("vault_audit_dismiss", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "A/one",
         }));
@@ -285,7 +285,7 @@ public class McpSecretToolsTests
         ProvenanceStore.Load(harness.Paths).Records.Should().ContainSingle();
 
         //When dismiss-all runs
-        var all = Text(await client.CallToolAsync("vault_audit_dismiss", new Dictionary<string, object?>()));
+        var all = Text(await client.CallToolAsync("vault_audit_dismiss", new Dictionary<string, object?>(StringComparer.Ordinal)));
 
         //Then: the sidecar is empty — an honest zero, not a guess
         all.Should().Contain("discarded");
@@ -300,7 +300,7 @@ public class McpSecretToolsTests
         await using var client = await ConnectAsync(harness);
 
         //When vault_search is called anyway
-        var reply = Text(await client.CallToolAsync("vault_search", new Dictionary<string, object?> { ["term"] = "x" }));
+        var reply = Text(await client.CallToolAsync("vault_search", new Dictionary<string, object?>(StringComparer.Ordinal) { ["term"] = "x" }));
 
         //Then: guidance to open a reader session —
         // not a stack trace or an empty result pretending success

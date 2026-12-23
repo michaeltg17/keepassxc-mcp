@@ -9,7 +9,7 @@ public class SecretFlowsTests
 {
     private static async Task<(int Exit, string StdOut, string StdErr)> RunVerbAsync(
         VaultHarness h, string? stdin, params string[] argv) =>
-        await h.RunVerbPipingStdinAsync(stdin, argv);
+        await h.RunVerbPipingStdinAsync(stdin, argv).ConfigureAwait(false);
 
     [RequiresCliFact]
     public async Task GenerateVerb_StagesGeneratedValue_ProvenanceGenerated_OutputValueFree()

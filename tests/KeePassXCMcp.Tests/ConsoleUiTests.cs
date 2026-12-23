@@ -49,9 +49,9 @@ public class ConsoleUiTests
             foreach (var line in stdin.Split('\n'))
                 proc.StandardInput.WriteLine(line);
         proc.StandardInput.Close();
-        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var stdout = await proc.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        var stderr = await proc.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        await proc.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         return (proc.ExitCode, stdout, stderr);
     }
 
@@ -198,11 +198,11 @@ public class ConsoleUiTests
         //When an MCP client connects with BOTH flags set — that combination is where a stray
         // decoration would hide, and the SDK client is the strict reader here: a banner written where
         // JSON belongs breaks the call rather than passing quietly
-        await using (var both = await ClipboardHarness.ConnectAsync(h, new Dictionary<string, string?>
-                   { ["KEEPASSXC_MCP_RICH"] = "1", ["NO_COLOR"] = "1" }))
+        await using (var both = await ClipboardHarness.ConnectAsync(h, new Dictionary<string, string?>(StringComparer.Ordinal)
+        { ["KEEPASSXC_MCP_RICH"] = "1", ["NO_COLOR"] = "1" }))
         {
             var listed = ClipboardHarness.Text(await both.CallToolAsync("vault_list_staged",
-                new Dictionary<string, object?>()));
+                new Dictionary<string, object?>(StringComparer.Ordinal)));
 
             //Then: the protocol answer carries the content and nothing the theme draws
             listed.Should().Contain("Inbox/NoColorEntry"); // the same content as the plain CLI, no decoration
@@ -210,11 +210,11 @@ public class ConsoleUiTests
 
         //When it connects with the theme actually forced on — so "clean" is not the same as "the theme
         // never loaded"
-        await using (var forced = await ClipboardHarness.ConnectAsync(h, new Dictionary<string, string?>
-                     { ["KEEPASSXC_MCP_RICH"] = "1" }))
+        await using (var forced = await ClipboardHarness.ConnectAsync(h, new Dictionary<string, string?>(StringComparer.Ordinal)
+        { ["KEEPASSXC_MCP_RICH"] = "1" }))
         {
             var listed = ClipboardHarness.Text(await forced.CallToolAsync("vault_list_staged",
-                new Dictionary<string, object?>()));
+                new Dictionary<string, object?>(StringComparer.Ordinal)));
 
             //Then: the answer is identical under either rendering
             listed.Should().Contain("Inbox/NoColorEntry");

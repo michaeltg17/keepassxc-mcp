@@ -58,9 +58,9 @@ public static class VaultValueReader
         proc.StandardInput.Flush();
         proc.StandardInput.Close();
 
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-        await proc.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var stdout = await stdoutTask.ConfigureAwait(false);
+        var stderr = await stderrTask.ConfigureAwait(false);
+        await proc.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
 
         // An unsuccessful read is never returned as an empty string: a missing entry and an empty
         // password are different facts, and a test that confuses them reads a pass out of a failure.
