@@ -14,7 +14,7 @@ namespace KeePassXCMcp.Infra;
 /// decides colors, and every section and decision step is drawn as a square-cornered
 /// card. Color, glyphs, boxes and hint lines are DECORATION:
 /// they exist only on the rich path and never change the plain byte stream.</summary>
-public sealed class ConsoleUi
+public sealed partial class ConsoleUi
 {
     private readonly TextWriter _plain;
     private readonly IAnsiConsole? _ansi; // null == the plain fallback wins
@@ -139,7 +139,7 @@ public sealed class ConsoleUi
         return new DirectConsoleWriter(h, fallback());
     }
 
-    private sealed class DirectConsoleWriter : TextWriter
+    private sealed partial class DirectConsoleWriter : TextWriter
     {
         private readonly nint _handle;
         private readonly TextWriter _fallback;
@@ -169,17 +169,22 @@ public sealed class ConsoleUi
             _fallback.Write(s); // content must never be lost — decoration is allowed to degrade
         }
 
-        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        private static extern bool WriteConsoleW(nint hConsoleOutput, string lpBuffer,
-            uint nNumberOfCharsToWrite, out uint lpNumberOfCharsWritten, IntPtr lpReserved);
+        // Source-generated P/Invoke: the marshalling code for the string is written at build time, so the
+        // console writer carries no runtime marshaler for the text it hands to conhost. CharSet.Unicode is
+        // the same contract as StringMarshalling.Utf16, now named per declaration; the old
+        // SetLastError=true is dropped because nothing in this program reads the Win32 error - the failure
+        // path is the false return, which WriteString below already falls back on.
+        [System.Runtime.InteropServices.LibraryImport("kernel32.dll", StringMarshalling = System.Runtime.InteropServices.StringMarshalling.Utf16)]
+        private static partial bool WriteConsoleW(nint hConsoleOutput, string lpBuffer,
+            uint nNumberOfCharsToWrite, out uint lpNumberOfCharsWritten, nint lpReserved);
     }
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern nint GetStdHandle(int nStdHandle);
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern bool GetConsoleMode(nint hConsoleHandle, out uint lpMode);
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern bool SetConsoleMode(nint hConsoleHandle, uint dwMode);
+    [System.Runtime.InteropServices.LibraryImport("kernel32.dll")]
+    private static partial nint GetStdHandle(int nStdHandle);
+    [System.Runtime.InteropServices.LibraryImport("kernel32.dll")]
+    private static partial bool GetConsoleMode(nint hConsoleHandle, out uint lpMode);
+    [System.Runtime.InteropServices.LibraryImport("kernel32.dll")]
+    private static partial bool SetConsoleMode(nint hConsoleHandle, uint dwMode);
 
     private static void TryVt(int stdHandle)
     {

@@ -10,6 +10,10 @@
     <Version>0.5.0</Version>
     <Description>MCP server + CLI giving an AI agent a request/approve/merge path into a KeePassXC vault.</Description>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Only needed by the source-generated P/Invoke in Infra/ConsoleUi.cs: the marshalling code the
+         LibraryImport generator emits for Win32 out-parameters and UTF-16 strings uses pointers.
+         Nothing in this project writes unsafe code by hand. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
