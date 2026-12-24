@@ -186,11 +186,15 @@ internal static class ClipboardHarness
 
     /// <summary>Asks for permission over the exact protocol the tool uses. The human's answer is
     /// typed at the prompt by the window's own keystroke driver, so this must not time out before
-    /// the reader's own prompt timeout — that timeout is the product's, not the test's.</summary>
-    public static Task<ReaderResult> AskAsync(VaultHarness h, string path, bool reask = false) =>
+    /// the reader's own prompt timeout — that timeout is the product's, not the test's.
+    ///
+    /// <paramref name="purpose"/> is what the agent says the copy is for (#91). The tool requires it;
+    /// the protocol does not, and "" means nothing was stated, which is the shape every prompt test here
+    /// was written against — so leaving it out must not change what the window draws.</summary>
+    public static Task<ReaderResult> AskAsync(VaultHarness h, string path, bool reask = false, string purpose = "") =>
         ReaderClient.SendAsync(h.Paths, "copy-allow", path,
             ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30),
-            TestContext.Current.CancellationToken, reask: reask);
+            TestContext.Current.CancellationToken, reask: reask, purpose: purpose);
 
     public static Task<ReaderResult> CopyAsync(VaultHarness h, string path, int ttlSeconds = 0) =>
         ReaderClient.SendAsync(h.Paths, "copy", path, TimeSpan.FromSeconds(60),

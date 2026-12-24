@@ -99,7 +99,11 @@ public class ReaderQueueTests
         await ClipboardHarness.WaitSessionOpenAsync(h);
         await using var asking = await ClipboardHarness.ConnectAsync(h);
         var parkedQuestion = asking.CallToolAsync("vault_copy_allow",
-            new Dictionary<string, object?>(StringComparer.Ordinal) { ["entryPath"] = "Inbox/QuickTwin" }).AsTask();
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["entryPath"] = "Inbox/QuickTwin",
+                ["purpose"] = "the queue test's copy request",
+            }).AsTask();
         await reader.Terminal.WaitUntilAsync(t => t.Contains(PromptKeyLine, StringComparison.Ordinal),
             "the copy-permission prompt and its key line", 60);
 

@@ -153,6 +153,21 @@ from that.
     file is a vault that disagrees with its own audit. Reads never take the claim and never wait for one; the
     claim holds a pid, an operation name and an instant, never an entry value.
 
+16. **Every permission ask tells you what the agent says it is for (SPEC.md INV-J).**
+    `vault_copy_allow` and `vault_pipe_allow` require a `purpose`: one line, at most 200 characters, saying
+    what the task is and which program actually receives the value. The window prints it above the entry path
+    or command line you are being asked about, labelled `agent says :` because it is the agent's claim and not
+    something this program verified. The reason it exists: an entry path tells you *which* password and a
+    command line tells you *what will run*, and neither tells you what a script on the far side of an ssh
+    connection does with your password — which is the thing you are deciding about. Each copy and each run is
+    logged with the reason on record, so the window's record explains itself afterwards. It is **not** part of
+    any permission: the decision stays that entry, that exact command, that session, so a re-worded reason
+    never asks you the same question twice; and when an agent re-checks a grant you already gave while claiming
+    something different, the window's line names the new reason, so a change you were deliberately not
+    interrupted about is still something you can see. Nothing it displays is trusted as a fact: the reason goes
+    through the same redaction filter as everything else this program prints (invariant 6), and a reason too
+    long for one line is cut with the cut shown, because the log is one event per line.
+
 ## The approver window: who launches vs who types
 
 By default (`"allowAgentApproverWindow": true`, omitting the key = true) the agent may
@@ -222,13 +237,16 @@ the only value that stays invisible is the one in the password field.**
   *pasted* into a login box, a web form or a human's hands. keepassxc-cli writes it; the agent
   never receives it and may not read the clipboard afterwards (invariant 12). Needs the same
   reader session as the reads, **and your permission for that exact entry** (`vault_copy_allow`,
-  invariant 13) — no permission, no copy. Every ask, grant, copy and clear is logged in that window.
+  invariant 13) — no permission, no copy. The ask must also say what the copy is for and where the value is
+  going, and the window shows that statement above the question (invariant 16). Every ask, grant, copy and
+  clear is logged in that window.
 - Run one command the human approved with one entry's password on its **standard input**
   (`vault_pipe_allow` + `vault_pipe`): the reader reads the password for that one call, starts the
   command from an argument list (no shell), writes the value to its stdin, and returns the exit code and
   that command's output **masked against the value**. Never argv, never the environment, and never the
   value itself in the answer (invariant 14, SPEC.md F13/E2). The permission is for that entry with that
-  exact command line; every run is bounded and logged in the same window.
+  exact command line; every run is bounded and logged in the same window, and the ask states what the agent
+  says the task is and which program will read the value (invariant 16).
 - Read/write `provenance.json` (and `pending-request.json`, `state.json`) — non-secret
   metadata files, agent-visible by design. Each write is applied to the file as it is now, so one session cannot
   overwrite another's change (invariant 15).
@@ -292,6 +310,10 @@ the only value that stays invisible is the one in the password field.**
   of letting it idle out. Reads it enables are metadata-only; the one flow that reads a password at all
   (`vault_pipe`) needs your permission for that exact command, holds the value for that single run, and
   returns its output masked (invariant 14).
+- **The reason an agent states is its own sentence, not a checked fact (invariant 16).** The ask cannot be
+  made without one, it is shown labelled as the agent's claim, and it can never widen what you agreed to — but
+  nothing here compares it to what the command really does. A vague or wrong reason is possible, and reading it
+  is still your judgement, not a verification this program performed.
 - **The clipboard is shared with your OS and other apps — and that risk is yours, unchanged by
   this tool.** `vault_copy` opens no new trust boundary: you typed the master key yourself into a
   window the agent cannot read, and the value lands on the same system clipboard a manual Ctrl+C

@@ -29,15 +29,22 @@ public static class VaultCopyTool
         "Hygiene: paste only into a masked/password field, and do not screenshot or read back that " +
         "part of the page afterwards, since page text comes to you. The clipboard clears itself " +
         "after ~10 s; the reader window logs the copy and the clear, so if your paste landed too " +
-        "late, call this again (a session permission makes that painless).")]
+        "late, call this again (a session permission makes that painless). Optional `purpose`: one line " +
+        "for the window's record of what this copy was for; the human sees the reason next to each copy. " +
+        "It never changes the permission.")]
     public static async Task<string> CopyAsync(
-        [Description("Exact entry path in the main vault, e.g. 'Network/router-admin'. Its password field is what is copied, and it must be an entry the human has allowed with vault_copy_allow.")] string entryPath)
+        [Description("Exact entry path in the main vault, e.g. 'Network/router-admin'. Its password field is what is copied, and it must be an entry the human has allowed with vault_copy_allow.")] string entryPath,
+        [Description("Optional: restate in one line what THIS copy is for, so the window's record of the copy says why it happened. Same rules as the ask (max 200 characters, one line). It changes no permission — and if you leave it out, the purpose you gave when asking is what gets logged.")] string? purpose = null)
     {
+        var bad = VaultTools.CheckPurpose(purpose, required: false,
+            "what this copy is for and where the value is going");
+        if (bad is not null) return bad;
         if (string.IsNullOrWhiteSpace(entryPath) || entryPath.Any(char.IsControl))
             return "Error: entryPath must be a non-empty single line.";
 
         // ttlSeconds left at 0 on purpose: the TTL is the product's policy, not the agent's choice.
-        var result = await ReaderClient.SendAsync(VaultContext.Paths, "copy", entryPath.Trim()).ConfigureAwait(false);
+        var result = await ReaderClient.SendAsync(VaultContext.Paths, "copy", entryPath.Trim(),
+            purpose: purpose ?? "").ConfigureAwait(false);
         if (!result.Ok)
         {
             // The reader names the real reason (no session · not allowed · no such entry · no

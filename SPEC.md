@@ -129,6 +129,25 @@ human-promote gate for all vault writes.
   ends, so an agent staging during someone's review is asked to wait — and `status` names who holds it, so the
   reason is never a mystery.
 
+- **INV-J (new in 0.5.0)** An ask says **why the agent is asking**. `vault_copy_allow` and `vault_pipe_allow`
+  require `purpose`: one line (max 200 characters, no control characters) stating what the task is and which
+  program actually receives the value; `vault_copy` and `vault_pipe` accept an optional restatement for the
+  record. The window prints it **attributed** — `agent says :`, never merged into the window's own wording,
+  because it is a claim by the agent and not a fact this program checked — above the entry or command line
+  being approved, and logs it with the copy or the run. Why this is a rule and not a nicety: an entry path
+  answers *"which password?"* and a command line answers *"what will run?"*, and neither answers *"what is
+  this for, and which program reads the value?"* — for `ssh host "bash x.sh"`, that last question cannot be
+  answered from the arguments at all, and the human is the one deciding.
+  What it does **not** do is change a permission: the decision stays that entry, that exact command, that
+  session (INV-G/INV-H). `purpose` is never part of a permission key, so re-wording it mints no new ask and
+  re-opens no standing yes; what a standing answer's re-check shows instead is the **drift** — the window's
+  line names the reason it states now, because a human who was deliberately not interrupted cannot otherwise
+  see that the thing they agreed to is being used for something else. The text is redacted before display or
+  logging, like anything else that reaches a terminal from a process holding the vault password (a model
+  repeats what a human typed at it, including that password), and is folded to one line and cut with the cut
+  shown, because the window's record is one event per line. It is never written to a permission file, and its
+  only homes are that request's file while it is queued and that window's log.
+
 ## A. Flows INTO the vault
 
 - **F1 Generate new secret** — `vault_generate(label, profile)`. Value produced by
@@ -206,13 +225,20 @@ human-promote gate for all vault writes.
     validates the path first so no human is asked to approve a typo, and times out honestly. A prompt
     is never repeated for an entry whose yes still stands — `again: true` only re-opens a no, or a
     one-time permission whose copy has been spent (INV-G above).
+  - **The ask carries the agent's stated reason (INV-J).** `vault_copy_allow` requires `purpose`: one line
+    saying what the copy is for and where the value is going — which login box, form or machine. The window
+    shows it above the copy question as `agent says :` (attributed: it is the agent's claim) and puts the
+    reason on record next to the copy in its log. A path like `Network/router-admin` names the entry, not what
+    is about to happen to its password on the human's desktop, and the human decides with both. Rewording it
+    changes nothing about the permission; a standing grant's re-check prints the new reason in parentheses so
+    the drift is still visible to the person who was not interrupted.
   - **One reader session per config.** Two live windows would share one request queue while each
     held its own permissions — an entry allowed in one reads as "no permission" from the other
     (seen in the 0.5.0-beta.1 drill). `reader` mode now refuses to open while a live session
     exists.
 - **F13 Pipe to a command (stdin injection)** ✅ *(implemented on the 0.5.0 line, first in
   `v0.5.0-beta.6`)* —
-  `vault_pipe_allow(entryPath, command, args)` then `vault_pipe(entryPath, command, args)`: the reader
+  `vault_pipe_allow(entryPath, command, args, purpose)` then `vault_pipe(entryPath, command, args)`: the reader
   process reads the entry's password (`keepassxc-cli show -q -s -a Password`), starts that command from
   an argument list (never a shell), writes the password to its **standard input**, closes the pipe, and
   answers with the exit code plus stdout and stderr **masked against the value** (E2). This is for the
@@ -221,7 +247,12 @@ human-promote gate for all vault writes.
   over ssh), handing a token to a tool that posts it somewhere. **The channel is stdin, never argv,
   never the environment (INV-H)** — see that invariant for why. Permission is per entry AND per exact
   command (INV-H): the human reads the whole command line in the reader window and answers with the
-  same `y`/`a`/`n` contract as a copy. Design facts established against the real thing:
+  same `y`/`a`/`n` contract as a copy. **The ask also carries the agent's stated reason (INV-J)**, because the
+  command line is not the question: `ssh host "bash /tmp/x.sh"` says which program starts, not which program
+  reads the standard input or what it does with a password, and `purpose` is where the agent says that. The
+  window shows it above the command line as `agent says :`, and every run line in its log names the reason
+  that was on record. The permission is still entry + exact command: a re-worded reason never reopens the
+  question, and what a standing answer's re-check shows is the drift. Design facts established against the real thing:
   - `show -s -a Password` is the only way to get a password out of keepassxc-cli at all (plain `show`
     and `--all` print `Password: PROTECTED`; `-a Password` without `-s` prints an empty value). So the
     value exists in one process's memory for the length of one call — it is not written to a file, not
@@ -412,8 +443,8 @@ not assumed away.
 | F2/F3 | `vault_stage_value` | `keepassxc-mcp stage --label …` (value on stdin, or `--file <path>`) |
 | F12a | `vault_staged_remove` | — (discard a staged entry before promote) |
 | F4 | `vault_search`, `vault_get` | — (needs a reader session: `keepassxc-mcp reader`) |
-| F6 | `vault_copy_allow`, `vault_copy` | — (needs the same reader session; `keepassxc-cli clip` does the work; per-entry permission required, INV-G) |
-| F13 | `vault_pipe_allow`, `vault_pipe` | — (needs the same reader session; the value goes on the command's stdin; permission required per entry AND per exact command, INV-H) |
+| F6 | `vault_copy_allow(entryPath, purpose)`, `vault_copy(entryPath)` | — (needs the same reader session; `keepassxc-cli clip` does the work; per-entry permission required, INV-G; the ask states the agent's reason, INV-J) |
+| F13 | `vault_pipe_allow(entryPath, command, purpose, args)`, `vault_pipe(entryPath, command, args)` | — (needs the same reader session; the value goes on the command's stdin; permission required per entry AND per exact command, INV-H; the ask states the agent's reason, INV-J) |
 | F10 | `vault_rotate` | — (staged change → promote) |
 | E3 | `vault_audit` (+ dismiss verbs) | `keepassxc-mcp audit` |
 | E1 | `vault_reader_open` / `vault_reader_close` | `keepassxc-mcp reader` |
@@ -457,6 +488,12 @@ expected to size — how long should a promotion review be allowed to take? — 
 "as long as the person at the window needs". So the claim has no TTL, nothing to tune, and no failure mode
 where a slow human is timed out mid-review. `SidecarFiles.MergeAttempts` (3) stays a code constant for the
 same reason as the clipboard TTL: it is not a preference, it is the point where retrying stops being honest.
+
+Config changes for INV-J: **none**, and the 200-character ceiling on a stated reason is a code constant
+(`ReaderProtocol.PurposeLimit`) for the same reason as that merge-attempt count: it is not a preference. It is
+the length of a sentence a person is expected to *read* before deciding, so a setting that let it grow would be
+a setting for skimming. There is also deliberately no "show the reason only in the log" option: a reason that
+is not in front of the human at the moment of the ask is not part of what they decided with.
 
 ## Verified CLI capabilities (2026-12-14, real keepassxc-cli; earlier: 2026-11-22)
 

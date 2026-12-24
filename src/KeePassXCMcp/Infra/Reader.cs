@@ -57,6 +57,17 @@ public sealed class ReaderCommand
     public List<string> Args { get; set; } = [];
     /// <summary>F13 only: how long the child may run; 0 = the product default below.</summary>
     public int TimeoutSeconds { get; set; }
+    /// <summary>What the agent says the task is, in one line (#91). An ask names the entry and the exact
+    /// command — which answers "what will happen?" but not "what is this for, and which program actually
+    /// receives the value?", and for something like <c>ssh … "bash /tmp/x.sh"</c> the second question is
+    /// unanswerable from the command line. So the agent may state its intent, and the window shows it
+    /// labelled <c>agent says :</c> because it is a claim by the agent, never a fact this program checked.
+    ///
+    /// It is NOT part of any permission key: a grant is that entry with that command (INV-G), so rewording
+    /// the reason never mints a new ask and never re-opens a standing yes. Drift is visibility, not a new
+    /// decision path. Redacted before display, one line, never a secret, never written to the session file —
+    /// the window's log and the protocol file for this request are its only homes.</summary>
+    public string Purpose { get; set; } = "";
     /// <summary>The pid of the agent server that sent this request (#88). It is what lets the orphan guard
     /// re-home itself instead of closing a shared window when whichever session happened to open it goes away:
     /// the property being protected is "no live agent is talking to this window", not "the opener lives".
@@ -130,6 +141,11 @@ public static class ReaderProtocol
     public const int MaxIdleMinutes = 240;
 
     /// <summary>Protocol names for <see cref="CopyGrant"/> (also the tool-facing wording).</summary>
+    /// <summary>How long a stated purpose (#91) may be, in characters. It is one line a human reads before
+    /// deciding, on both the tool edge (refused there) and the window (folded and cut here), because the
+    /// record it belongs to is one event per line.</summary>
+    public const int PurposeLimit = 200;
+
     public static string GrantName(CopyGrant g) => g switch
     {
         CopyGrant.Once => "once",
@@ -839,6 +855,10 @@ public static class ReaderRunner
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no entry path given" };
 
                     var existing = consent.Of(path);
+                    // What the agent says this is for (#91), in displayable shape. It is shown at the ask and
+                    // logged with the copy; it is never part of the key above, so a reworded reason cannot
+                    // mint a new ask or re-open a standing yes.
+                    var says = StatedPurpose(cmd, password, cfg);
                     // INV-G: an answer that is STILL GOOD is never asked again. A yes — one copy, or
                     // the whole session — stands whether or not the agent passes again:true, because
                     // re-asking a human who already said yes could only interrupt them to widen or
@@ -850,7 +870,13 @@ public static class ReaderRunner
                     {
                         // Checking, or asking again about an entry that is already allowed: no prompt
                         // either way. The window logs it, so "the agent asked twice" is still visible.
-                        ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard check: '{path}' — {consent.Describe(existing)}{(cmd.Reask ? " (asked again — your earlier answer stands)" : " (not asked again)")}", Tone.Muted);
+                        // If the stated reason has changed since the human answered, the line says so: the
+                        // permission stands (that is INV-G), and what the human could not otherwise see is
+                        // that the thing they agreed to is now being used for something else.
+                        var drift = says.Length > 0 && !string.Equals(says, consent.StatedPurpose(path), StringComparison.Ordinal);
+                        consent.NotePurpose(path, says);
+                        ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard check: '{path}' — {consent.Describe(existing)}{(cmd.Reask ? " (asked again — your earlier answer stands)" : " (not asked again)")}" +
+                            (drift ? $" (the reason it says now: {says})" : ""), Tone.Muted);
                         // Prompted stays false here, and that is the whole point of the flag: the tool
                         // may tell the agent "the human was not interrupted" only for this branch.
                         return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(existing) };
@@ -876,13 +902,19 @@ public static class ReaderRunner
                                (existing == CopyGrant.Denied ? "still no" : "no");
                     var keysLine = $"[{keys} · any other key changes nothing]";
                     var plain = $"\nCopy the password for '{path}'?\n" +
+                                (says.Length == 0 ? "" : $"   agent says : {says}\n") +
                                 (now.Length == 0 ? "" : $"   {now} — your answer now replaces that\n") +
                                 $"   this replaces what is on your clipboard now, and it clears itself in {ttl} s\n" +
                                 $"   {keysLine}: ";
                     ui.PromptBox($"copy to clipboard: '{path}'",
                         (now.Length == 0 ? "" : now + " — this answer replaces it · ") +
-                        $"replaces your clipboard for {ttl} s · {keys} · any other key changes nothing");
+                        $"replaces your clipboard for {ttl} s · {keys} · any other key changes nothing",
+                        says);
                     consent.NotePrompt();
+                    // The stated reason is kept with the entry for the rest of this window (#91), so the copy
+                    // line can name the reason for a copy whose call did not restate one. It is not a
+                    // permission and it decides nothing: the grant above is the decision.
+                    consent.NotePurpose(path, says);
                     // The log line names a re-ask and says what it replaces: an answer that changes
                     // an earlier one has to read as such in the window, not just in the prompt.
                     var secs = (int)ReaderProtocol.ConsentPromptTimeout.TotalSeconds;
@@ -959,7 +991,11 @@ public static class ReaderRunner
                         child.DisposeQuietly();
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = Redact.Apply("keepassxc-cli clip: " + why, [password, .. cfg.KnownSecrets]) };
                     }
-                    copies.Track(child, path, ttl, ui);
+                    // The window's record of a copy says why it happened (#91): this call's stated reason if it
+                    // gave one, otherwise the reason the human was asked with, which is still the reason on
+                    // record. Nothing about that changes the permission — an unallowed copy never gets here.
+                    consent.NotePurpose(path, StatedPurpose(cmd, password, cfg));
+                    copies.Track(child, path, ttl, consent.StatedPurpose(path), ui);
                     // Only a copy that really happened spends a permission.
                     consent.Commit(path, ui);
                     return new ReaderResult { Id = cmd.Id, Ok = true, Output = ttl.ToString() };
@@ -980,10 +1016,20 @@ public static class ReaderRunner
                     var pkey = ValuePipe.KeyOf(path, cmd.Command, cmd.Args);
                     var shown = ValuePipe.Display(cmd.Command, cmd.Args);
                     var existing = pipes.Of(pkey);
+                    // What the agent says this command is for (#91). For a pipe this is the whole gap the field
+                    // exists to close: `ssh host "bash /tmp/x.sh"` says which program starts, not which program
+                    // reads the value or what it does with it, and the human is the one deciding.
+                    var says = StatedPurpose(cmd, password, cfg);
                     var revisit = cmd.Reask && existing is CopyGrant.Denied or CopyGrant.Used;
                     if (existing != CopyGrant.None && !revisit)
                     {
-                        ui.Line($"{DateTime.Now:HH:mm:ss}  pipe check   : '{path}' → {shown} — {pipes.Describe(existing)}{(cmd.Reask ? " (asked again — your earlier answer stands)" : " (not asked again)")}", Tone.Muted);
+                        // Drift is visibility only: the standing answer still applies to that entry with that
+                        // command (INV-G), and what the human could not otherwise notice is that the reason
+                        // they agreed to has changed underneath it.
+                        var drift = says.Length > 0 && !string.Equals(says, pipes.StatedPurpose(pkey), StringComparison.Ordinal);
+                        pipes.NotePurpose(pkey, path, shown, says);
+                        ui.Line($"{DateTime.Now:HH:mm:ss}  pipe check   : '{path}' → {shown} — {pipes.Describe(existing)}{(cmd.Reask ? " (asked again — your earlier answer stands)" : " (not asked again)")}" +
+                            (drift ? $" (the reason it says now: {says})" : ""), Tone.Muted);
                         // Prompted stays false here, as in the clipboard ask above.
                         return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(existing) };
                     }
@@ -996,6 +1042,7 @@ public static class ReaderRunner
                                (existing == CopyGrant.Denied ? "still no" : "no");
                     var keysLine = $"[{keys} · any other key changes nothing]";
                     var plain = $"\nRun a command with the password for '{path}' on its standard input?\n" +
+                                (says.Length == 0 ? "" : $"   agent says : {says}\n") +
                                 $"   command  : {shown}\n" +
                                 "   the password goes on that command's standard input only — never an argument,\n" +
                                 "   never its environment — and whatever it prints comes back to the agent masked\n" +
@@ -1003,8 +1050,12 @@ public static class ReaderRunner
                                 $"   {keysLine}: ";
                     ui.PromptBox($"run a command with a password: '{path}' → {shown}",
                         (now.Length == 0 ? "" : now + " — this answer replaces it · ") +
-                        $"stdin only, output masked · {keys} · any other key changes nothing");
+                        $"stdin only, output masked · {keys} · any other key changes nothing",
+                        says);
                     pipes.NotePrompt();
+                    // Kept with the grant for the rest of this window (#91), so a later run of the same command
+                    // still says why it is being run. Not part of the key: the decision above is the permission.
+                    pipes.NotePurpose(pkey, path, shown, says);
                     var secs = (int)ReaderProtocol.ConsentPromptTimeout.TotalSeconds;
                     var askNote = now.Length == 0
                         ? $"waiting for your key in this window (up to {secs} s)"
@@ -1072,7 +1123,13 @@ public static class ReaderRunner
                         return new ReaderResult { Id = cmd.Id, Ok = false, Error = "the entry's password is multi-line — this flow hands a command exactly one line" };
 
                     var seconds = ReaderProtocol.PipeTimeoutSeconds(cmd.TimeoutSeconds);
-                    ui.Line($"{DateTime.Now:HH:mm:ss}  pipe run     : '{path}' → {shown} (up to {seconds} s · stdin only · output masked)", Tone.Accent);
+                    // The run's record says why it happened (#91): this call's stated reason if it gave one,
+                    // otherwise the reason the human was asked with. The permission was decided above by entry +
+                    // exact command, and nothing here is part of that decision.
+                    pipes.NotePurpose(pkey, path, shown, StatedPurpose(cmd, password, cfg));
+                    var forWhat = pipes.StatedPurpose(pkey);
+                    ui.Line($"{DateTime.Now:HH:mm:ss}  pipe run     : '{path}' → {shown} (up to {seconds} s · stdin only · output masked)" +
+                        (forWhat.Length == 0 ? "" : $" · for: {forWhat}"), Tone.Accent);
                     var outcome = await ValuePipe.RunAsync(cmd.Command, cmd.Args, value,
                         TimeSpan.FromSeconds(seconds), [password, .. cfg.KnownSecrets], ct).ConfigureAwait(false);
                     value = string.Empty; // held for the run, not after it: this window keeps no copy
@@ -1114,6 +1171,31 @@ public static class ReaderRunner
         {
             return new ReaderResult { Id = cmd.Id, Ok = false, Error = Redact.Apply(ex.Message, [password, .. cfg.KnownSecrets]) };
         }
+    }
+
+    /// <summary>The reason the agent says it is asking (#91), in the shape this window may show or log.
+    ///
+    /// Redacted first, like every other piece of text that reaches a terminal from a process that holds the
+    /// vault password: the agent never holds that password, but a value can be repeated in prose, and a
+    /// secret printed into a window or written into a log line is out of the room either way. Then folded to
+    /// one line and cut to the limit the tool edge already enforces — both only ever bite on a client that
+    /// did not come through that edge, and the window's record is one event per line, so a purpose that
+    /// wrapped would read as two events.
+    ///
+    /// An empty result means nothing was stated, which is not the same as an empty sentence: nothing is
+    /// printed then, never a bare label.</summary>
+    private static string StatedPurpose(ReaderCommand cmd, string password, VaultConfig cfg)
+    {
+        var text = (cmd.Purpose ?? "").Trim();
+        if (text.Length == 0) return "";
+        text = string.Concat(Redact.Apply(text, [password, .. cfg.KnownSecrets])
+            .Select(c => char.IsControl(c) ? ' ' : c)).Trim();
+        return text.Length <= ReaderProtocol.PurposeLimit
+            ? text
+            // The cut is shown, not hidden — and the marker is ASCII on purpose: this line is written to
+            // whatever terminal a human happens to have, and a marker that degrades to a dot or a question
+            // mark hides the very thing it exists to say. The total stays at the limit.
+            : text[..(ReaderProtocol.PurposeLimit - 3)] + "...";
     }
 
     /// <summary>Does this entry path really exist? Asked before ANY prompt that names an entry —
@@ -1229,11 +1311,15 @@ public static class ReaderRunner
             }
         }
 
-        public void Track(CliChild child, string entryPath, int ttl, ConsoleUi ui)
+        /// <summary>Starts the record line for a copy that happened. <paramref name="purpose"/> is the reason on
+        /// record for it (#91) — appended to the same line, because the window's log is one event per line and
+        /// a reason that wraps would read as a second event.</summary>
+        public void Track(CliChild child, string entryPath, int ttl, string purpose, ConsoleUi ui)
         {
             _live.Add(new Entry(child, entryPath, ttl));
             Total++;
-            ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard copy : {entryPath} → your clipboard (clears in {ttl} s)", Tone.Accent);
+            ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard copy : {entryPath} → your clipboard (clears in {ttl} s)" +
+                (purpose.Length == 0 ? "" : $" · for: {purpose}"), Tone.Accent);
         }
 
         /// <summary>Notes the timers that have fired. Called on every poll tick AND from the idle branch of a
@@ -1276,6 +1362,11 @@ public static class ReaderRunner
         {
             public CopyGrant Grant { get; set; } = CopyGrant.None;
             public int Copies { get; set; }
+            /// <summary>The last reason the agent stated for this entry (#91) — in memory only, like the
+            /// grant itself. It is not part of the key: the permission is this entry, and a reworded reason
+            /// must never look like a new ask. It is remembered so the copy line can say why the copy
+            /// happened when the copy itself does not restate it.</summary>
+            public string Purpose { get; set; } = "";
         }
 
         private readonly List<Entry> _rows = [];
@@ -1300,6 +1391,18 @@ public static class ReaderRunner
         public CopyGrant Of(string path) => _rows.Find(r => string.Equals(r.Path, path, StringComparison.Ordinal))?.Grant ?? CopyGrant.None;
 
         public void Set(string path, CopyGrant grant) => RowFor(path).Grant = grant;
+
+        /// <summary>The reason last stated for this entry, or "" (nothing has been said about it).</summary>
+        public string StatedPurpose(string path) =>
+            _rows.Find(r => string.Equals(r.Path, path, StringComparison.Ordinal))?.Purpose ?? "";
+
+        /// <summary>Records what the agent says this is for (#91). Never part of the decision: it changes no
+        /// grant and mints no ask. Empty is not a statement, so it never erases an earlier one.</summary>
+        public void NotePurpose(string path, string purpose)
+        {
+            if (purpose.Length == 0) return;
+            RowFor(path).Purpose = purpose;
+        }
 
         public bool Allowed(string path) => Of(path) is CopyGrant.Once or CopyGrant.Session;
 
@@ -1372,6 +1475,10 @@ public static class ReaderRunner
         {
             public CopyGrant Grant { get; set; } = CopyGrant.None;
             public int Runs { get; set; }
+            /// <summary>The last reason the agent stated for this entry with this command (#91) — in memory
+            /// only, like the grant. Not part of the key, so rewording never mints a new ask; remembered so
+            /// the run line can say why the run happened when the run itself does not restate it.</summary>
+            public string Purpose { get; set; } = "";
         }
 
         private readonly List<Entry> _rows = [];
@@ -1396,6 +1503,18 @@ public static class ReaderRunner
 
         public void Set(string key, string path, string command, CopyGrant grant) =>
             RowFor(key, path, command).Grant = grant;
+
+        /// <summary>The reason last stated for this entry with this command, or "" (nothing has been said).</summary>
+        public string StatedPurpose(string key) =>
+            _rows.Find(r => string.Equals(r.Key, key, StringComparison.Ordinal))?.Purpose ?? "";
+
+        /// <summary>Records what the agent says this run is for (#91) — never part of the decision, never an
+        /// ask. Empty is not a statement, so it never erases an earlier one.</summary>
+        public void NotePurpose(string key, string path, string command, string purpose)
+        {
+            if (purpose.Length == 0) return;
+            RowFor(key, path, command).Purpose = purpose;
+        }
 
         public bool Allowed(string key) => Of(key) is CopyGrant.Once or CopyGrant.Session;
 

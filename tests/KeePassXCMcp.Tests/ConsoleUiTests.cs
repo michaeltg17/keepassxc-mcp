@@ -291,6 +291,40 @@ public class ConsoleUiTests
             .And.Contain("orphan guard").And.Contain("Read session summary");
     }
 
+    [RequiresPtyFact]
+    public async Task RichCopyAsk_DrawsTheAgentsReasonInsideTheDecisionBox()
+    {
+        // The box is what a person actually reads in a real terminal; the plain prompt bytes are asserted in
+        // ConsentKeystrokeTests. #91 put the agent's stated reason in both, so both are checked — content,
+        // not colour, which is all this file can see.
+        using var h = await VaultHarness.CreateAsync();
+        const string entry = "Inbox/RichWhy";
+        await ClipboardHarness.AddMainEntryAsync(h, entry, "rich-why-" + Guid.NewGuid().ToString("n"));
+
+        using var window = await PtyTerminal.StartAsync(h, "reader", PtyTerminal.Render.Rich);
+        await window.OpenReaderSessionAsync(h);
+
+        //When the agent asks with a stated reason and the human answers no
+        var ask = ClipboardHarness.AskAsync(h, entry, purpose: "hash the token for the login file");
+        await window.WaitUntilAsync(t => t.Contains("any other key changes nothing", StringComparison.Ordinal),
+            "the copy-permission box and its key line", 60);
+        await window.PressAsync("n");
+        var answer = await ask;
+        answer.Ok.Should().BeTrue(answer.Error);
+
+        await ClipboardHarness.CloseAsync(h);
+        window.WaitForExit(30_000).Should().BeTrue();
+        var drawn = Content(await window.LogAtExitAsync());
+
+        //Then: the reason is drawn, labelled as the agent's statement, and it comes BEFORE the question it is
+        // a reason for — a claim printed under the decision reads as a footnote to it.
+        var says = drawn.IndexOf("agent says : hash the token for the login file", StringComparison.Ordinal);
+        var question = drawn.IndexOf("copy to clipboard: 'Inbox/RichWhy'", StringComparison.Ordinal);
+        says.Should().BeGreaterThan(-1, "the box carries the reason the human is deciding with");
+        question.Should().BeGreaterThan(-1, "the box still asks its own question");
+        says.Should().BeLessThan(question, "the reason is above the question, not after it");
+    }
+
     [RequiresCliFact]
     public async Task RichUnknownMode_ErrorAndUsageAreThemedButTextual()
     {

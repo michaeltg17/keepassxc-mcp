@@ -78,6 +78,14 @@ mechanics are `ClipboardCopyTests`'. What only you can do is confirm the value l
 desktop and disappeared — and do the looking yourself: the agent must not read the clipboard to verify
 its own copy (SECURITY.md invariant 12).
 
+Read the ask itself while you are there. Above the copy question the window shows an
+`agent says :` line — the reason the agent gave for asking — and the copy line in the log repeats it.
+The suite proves that line is present, attributed, one line and value-free; it cannot tell you whether it
+is *worth reading*. So judge it as the person being interrupted: does it say what this is for and which
+program receives the value ("the router's admin login page", not "use the password")? A reason that reads
+like filler is a thing to say about the agent, not about the window: the window's job is to make the claim
+visible and attributed, and yours is to decide with it.
+
 ## 4. Your eyes in the vault GUI
 
 Open the real vault in KeePassXC. The marker entry (and any test values you staged along the way) is
@@ -207,6 +215,9 @@ normal state of a machine with more than one project open, and nothing here asks
 - [ ] two sessions, one vault: the second was told staging is in use and changed nothing, `status` named the
       holder, staging worked again when the review ended, and a killed session's leftover claim did not hold it
       open (#89)
+- [ ] at a real ask, the `agent says :` line above the question told you what the value is for and which
+      program receives it — in words you could act on, not a filler sentence — and the copy/run line in the
+      log carried that reason (#91)
 - [ ] cards, colors and glyphs look right in Windows Terminal and conhost; no literal escape text
 - [ ] `keepassxc-mcp --version` in a real terminal draws like the program's other result lines (before `#84`
       it bypassed the renderer): same colour, legible on your background — including whether the theme's light
@@ -222,7 +233,7 @@ normal state of a machine with more than one project open, and nothing here asks
 | the four ingest origins and their provenance tags, generate/rotate, exposure counts, `audit` and its dismiss, and receipts and `provenance.json` carrying no value, length or hash of one | `SecretFlowsTests`, `McpSecretToolsTests` |
 | two sessions on one config dir: staging is claimed before the work, so a second one is refused and changes nothing (a live holder refused, a claim left by a dead pid dropped, the claim gone when its owner ends, `status` naming who holds it), a `promote` review holds staging from the human's Enter to the window's end, and a sidecar write is re-applied to the newer file instead of over it — or refused, with the reason, when it keeps colliding | `ConcurrencyTests` |
 | the reader session: search returning paths only, no password line, protocol files value-free, the close summary naming every search and entry it answered, the password prompt asking again after every wrong answer (no cap, no counter) and closed input leaving no session, the identity banner, a window killed at the OS level leaving a stale session file, that a dead window never blocks a new one, the idle timeout and an out-of-range `readerIdleMinutes`, the Ctrl+C exit in all three states (at the password prompt, after real reads, and with a copy still counting down: exit 0, no session record left, and a running copy ended by the window itself), and two agent servers on one window — both requests served and each answer read only by the server that asked, a client that gives up taking back only its own request, and a new window clearing answers nobody collected while still serving the requests it finds, and the orphan guard that follows every agent session using the window (a window ends with the last of them, never with the one that happened to open it, and a window a person opened themselves is never put under that watch) | `ReaderTests`, `ReaderQueueTests`, `ReaderProtocolFilesTests`, `WindowVerbTests`, `ConsentKeystrokeTests` |
-| the copy and pipe permission contract at the prompt: no ask no copy, `y`/`a`/`n`, keys that are not answers, a standing yes never re-asked, a re-ask naming what it replaces, silence deciding nothing | `CopyConsentTests`, `ConsentKeystrokeTests` |
+| the copy and pipe permission contract at the prompt: no ask no copy, `y`/`a`/`n`, keys that are not answers, a standing yes never re-asked, a re-ask naming what it replaces, silence deciding nothing — and the reason the agent states with an ask: required before the human is interrupted at all (the tool schema refuses the missing property, the tool's own check refuses a blank, two-line or over-long one), shown as `agent says :` above the thing being approved, logged with the copy and with the run, redacted when it repeats the master password, folded to one line and cut with the cut shown, and never part of what a permission covers: a re-worded reason opens no new question, and the window's check line says what the reason now claims | `CopyConsentTests`, `ConsentKeystrokeTests`, `ClipboardCopyTests`, `PipeFlowTests` |
 | the clipboard mechanics: the value on the real clipboard and nowhere the agent can read, the newest copy owning the clear timer, a close ending a running copy, and a clear whose deadline passes while a permission question is open being logged at that moment rather than after the answer (`#85`) | `ClipboardCopyTests` |
 | the pipe flow: permission for that exact command, the value masked in the child's output, a run spending a one-time permission, an unknown program answered honestly | `PipeFlowTests` |
 | `status` and `audit` text, including `status` after a successful promote, and the staging password never being printed | `StatusModeTests`, `ConsoleUiTests` |

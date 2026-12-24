@@ -15,7 +15,7 @@ public static class ReaderClient
 
     public static async Task<ReaderResult> SendAsync(ConfigPaths paths, string op, string arg,
         TimeSpan? timeout = null, CancellationToken ct = default, int ttlSeconds = 0, bool reask = false,
-        string command = "", List<string>? args = null, int timeoutSeconds = 0)
+        string command = "", List<string>? args = null, int timeoutSeconds = 0, string purpose = "")
     {
         if (!ReaderProtocol.TryGetLiveSession(paths, out _))
             return new ReaderResult { Ok = false, Error = "No reader session is open. Ask the user to run `keepassxc-mcp reader`, or (with their agreement) open the window with vault_reader_open." };
@@ -32,7 +32,7 @@ public static class ReaderClient
             ReaderProtocol.WriteAtomic(commandFile, new ReaderCommand
             {
                 Id = id, Op = op, Arg = arg, TtlSeconds = ttlSeconds, Reask = reask,
-                Command = command, Args = args ?? [], TimeoutSeconds = timeoutSeconds,
+                Command = command, Args = args ?? [], TimeoutSeconds = timeoutSeconds, Purpose = purpose,
                 // The reader re-homes its orphan guard to whoever is actually talking to it (#88), and the
                 // process that matters there is the one writing this request — so it is stamped here, not
                 // passed in: no caller can name somebody else's liveness.

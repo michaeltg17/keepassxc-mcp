@@ -90,6 +90,17 @@ Read before making changes in this repo.
   being protected is unchanged: no process holds the master password with nobody able to ask it anything. A
   window a person opened themselves (`--server 0`) is never put under that watch by an agent's request, and a
   pid that is already dead is never adopted - the guard watches processes, not numbers.
+- **An ask carries the agent's stated reason, and that reason decides nothing** (#91). `vault_copy_allow` and
+  `vault_pipe_allow` require `purpose` (one line, at most `ReaderProtocol.PurposeLimit` characters, refused at the
+  tool edge by `VaultTools.CheckPurpose`); the window shows it as `agent says :` above the entry path or command
+  line and logs it with the copy or the run (`· for: …`), because a path names an entry and a command line names
+  a program, and neither says what the value is for or which program on the far side of an ssh connection reads
+  it. Keep it out of every permission key (`ValuePipe.KeyOf`, `CopyConsent.Key`): the decision is that entry with
+  that exact command (INV-G/INV-H), so re-wording it must never mint a new ask or re-open a standing yes - what
+  the check line shows instead is the drift, in parentheses, which is the only way a human who was deliberately
+  not interrupted can see it. Render it only through `StatedPurpose` (redacted, control characters folded, cut
+  with an ASCII `...` because a marker that degrades hides the cut) - never print `cmd.Purpose` raw - and never
+  fold it into the window's own sentence: it is the agent's claim, and the label is what says so.
 - **Staging has one writer at a time, and a sidecar write is re-applied, never overwritten** (#89). Several
   agent sessions are separate server processes on one config dir, and keepassxc-cli takes no lock on the kdbx, so
   a staging operation claims it first: `StagingClaim.TryTake` writes `<staging-vault>.claim` (pid + operation +

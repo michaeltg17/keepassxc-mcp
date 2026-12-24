@@ -21,6 +21,29 @@ internal static class VaultTools
             return "Error: arguments must not contain control characters — the command is shown to the human exactly as it will run.";
         return null;
     }
+
+    /// <summary>The stated purpose, checked at the edge where the agent composes it (#91). It goes into a
+    /// window that logs one line per ask and per run, and a value that spans two of those lines is a record
+    /// a human cannot read — the same reason the F13 inputs above are checked, and a stronger one here,
+    /// because this one is free prose from a model rather than a command line. <paramref name="says"/> names
+    /// what a good answer contains, because that differs by flow: a copy needs a destination on the user's
+    /// desktop, a command needs the program that really reads the value.</summary>
+    public static string? CheckPurpose(string? purpose, bool required, string says)
+    {
+        var text = purpose ?? "";
+        if (string.IsNullOrWhiteSpace(text))
+            return required
+                ? $"Error: purpose is required — one line saying {says}. The human cannot decide from an " +
+                  "entry path or a command line alone, and nothing was asked."
+                : null;
+        if (text.Any(char.IsControl))
+            return "Error: purpose must be one line, with no control characters — the reader window shows it " +
+                   "as one line above the thing being approved and logs it per run.";
+        if (text.Trim().Length > ReaderProtocol.PurposeLimit)
+            return $"Error: purpose must be at most {ReaderProtocol.PurposeLimit} characters — the human is asked to read it " +
+                   "before deciding, and a sentence that long is skimmed, not read. Shorten it to the task.";
+        return null;
+    }
 }
 
 /// <summary>F13 — the outbound flow for a task with no paste target: the entry's password becomes a
@@ -46,14 +69,18 @@ public static class VaultPipeTool
         "human approving the command before it runs. Returns the exit code and the masked output. A " +
         "non-zero exit is reported honestly, not hidden: the command ran, and what it said is usually " +
         "the answer. Keep the command simple and read-only where you can; you are running it as the " +
-        "user at the reader window, on this machine.")]
+        "user at the reader window, on this machine. State `purpose` when your reason for this run " +
+        "differs from the one you asked permission with: the window logs what it says next to the run, " +
+        "so the human can see why each run happened. It never changes the permission.")]
     public static async Task<string> PipeAsync(
         [Description("Exact entry path in the main vault, e.g. 'Network/router-admin'. Its PASSWORD field is what the command receives.")] string entryPath,
         [Description("The program to run — must be identical to the one you were given permission for (no shell wrapper).")] string command,
         [Description("The command's arguments, one array element each — identical to what vault_pipe_allow showed the human. The secret is not among them.")] string[]? args = null,
+        [Description("Optional: restate in one line what THIS run is for, so the window's record of the run says why it happened. Same rules as the ask (max 200 characters, one line). It changes no permission — the permission is that entry with that exact command — and if you leave it out, the purpose you gave when asking is what gets logged.")] string? purpose = null,
         [Description("How long the command may run, in seconds (default 30, maximum 300). Only raise it for work you expect to be slow; the reader answers one request at a time.")] int timeoutSeconds = 0)
     {
-        var bad = VaultTools.Check(entryPath, command, args);
+        var bad = VaultTools.Check(entryPath, command, args) ?? VaultTools.CheckPurpose(purpose, required: false,
+            "what this run is for");
         if (bad is not null) return bad;
 
         var path = entryPath.Trim();
@@ -66,7 +93,7 @@ public static class VaultPipeTool
         // trip, so a slow command is reported as slow and not as a reader that has gone away.
         var result = await ReaderClient.SendAsync(VaultContext.Paths, "pipe", path,
             ReaderProtocol.PipeResultWindow(limit), command: cmd, args: argList.ToList(),
-            timeoutSeconds: timeoutSeconds).ConfigureAwait(false);
+            timeoutSeconds: timeoutSeconds, purpose: purpose ?? "").ConfigureAwait(false);
 
         if (!result.Ok)
         {

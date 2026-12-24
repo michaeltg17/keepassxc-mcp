@@ -27,11 +27,19 @@ public static class VaultCopyAllowTool
         "re-asking. Use again:true only where a decision can genuinely change: to reconsider a " +
         "refusal, or to ask for another copy after a one-time permission was spent. A denial is not " +
         "a failure to retry: it means this entry is not permitted in " +
-        "this session, so ask the user in chat instead.")]
+        "this session, so ask the user in chat instead. `purpose` is REQUIRED and is part of what the " +
+        "human decides with: the window shows it above the copy question as `agent says :`. Say where " +
+        "the value is going (which login box, which form, which machine) — a path like 'Network/" +
+        "router-admin' tells them the entry's name, not what you are about to do with its password on " +
+        "their desktop. It is your claim, attributed as such; it never widens the permission.")]
     public static async Task<string> AllowAsync(
         [Description("Exact entry path you want permission for, e.g. 'Network/router-admin'. The human sees this path before deciding.")] string entryPath,
+        [Description("Required, one line, at most 200 characters: what the copy is for and where the value is going — which login box, form or machine. The human reads this before deciding; it is shown attributed as your statement, and it is logged with each copy. It does not widen or narrow the permission (that is this entry), and rewording it never re-opens a standing yes.")] string purpose,
         [Description("true = deliberately revisit a decision that CAN change: a refusal, or a one-time permission whose copy has been used. A yes that still stands is never re-asked — the existing answer is returned and the human is not interrupted. Default false: an existing answer is returned without asking again.")] bool again = false)
     {
+        var bad = VaultTools.CheckPurpose(purpose, required: true,
+            "what the copy is for and where the value is going — which login box, form or machine");
+        if (bad is not null) return bad;
         if (string.IsNullOrWhiteSpace(entryPath) || entryPath.Any(char.IsControl))
             return "Error: entryPath must be a non-empty single line — the human is asked about a specific entry.";
 
@@ -40,7 +48,8 @@ public static class VaultCopyAllowTool
         // The reader owns the decision and the prompt, so the wait is its prompt timeout plus room
         // for the round trip — a normal reader round trip must not be cut short here.
         var result = await ReaderClient.SendAsync(VaultContext.Paths, "copy-allow", path,
-            ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30), reask: again).ConfigureAwait(false);
+            ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30), reask: again,
+            purpose: purpose.Trim()).ConfigureAwait(false);
 
         if (!result.Ok)
         {

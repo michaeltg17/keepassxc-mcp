@@ -288,7 +288,11 @@ public class CopyConsentTests
 
         //When the agent asks through the tool it actually calls and the human refuses
         var refused = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow",
-            new Dictionary<string, object?>(StringComparer.Ordinal) { ["entryPath"] = "Inbox/ChangedMyMind" }));
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["entryPath"] = "Inbox/ChangedMyMind",
+                ["purpose"] = "sign in to the test site once",
+            }));
 
         //Then: the receipt says the human refused
         refused.Should().Contain("The user refused");
@@ -297,6 +301,7 @@ public class CopyConsentTests
         var reconsidered = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/ChangedMyMind",
+            ["purpose"] = "sign in to the test site once",
             ["again"] = true,
         }));
 
@@ -307,7 +312,11 @@ public class CopyConsentTests
 
         //When a session yes is asked for
         var granted = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow",
-            new Dictionary<string, object?>(StringComparer.Ordinal) { ["entryPath"] = "Inbox/Stands" }));
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["entryPath"] = "Inbox/Stands",
+                ["purpose"] = "several logins in this task",
+            }));
 
         //Then: it is allowed for the session
         granted.Should().Contain("Allowed for this session");
@@ -316,6 +325,7 @@ public class CopyConsentTests
         var held = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/Stands",
+            ["purpose"] = "the same logins as before",
             ["again"] = true,
         }));
 
@@ -330,6 +340,12 @@ public class CopyConsentTests
         // The only honest witness that the second half asked nothing: three prompts in this whole run.
         Count(log, "clipboard ask").Should().Be(3, "a standing yes is never asked again — not even when asked for");
         log.Should().Contain("your earlier answer stands");
+
+        //Then: #91 — what the agent says is part of what the human decided with, so it is in front of them
+        // at the ask and in the record afterwards. The fourth ask changed the reason but not the
+        // permission, and a human who was not interrupted can still see the drift in this log.
+        log.Should().Contain("agent says : sign in to the test site once");
+        log.Should().Contain("(the reason it says now: the same logins as before)");
     }
 
     [RequiresPtyFact]
@@ -454,6 +470,7 @@ public class CopyConsentTests
         var reask = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/SilentReAsk",
+            ["purpose"] = "checking whether the refusal still stands",
             ["again"] = true,
         }));
 

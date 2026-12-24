@@ -29,7 +29,11 @@ public class ClipboardCopyTests
         //When the agent asks for permission through the tool it really calls
         await using var client = await ClipboardHarness.ConnectAsync(h);
         var allow = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow",
-            new Dictionary<string, object?>(StringComparer.Ordinal) { ["entryPath"] = "Inbox/LoginEntry" }));
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["entryPath"] = "Inbox/LoginEntry",
+                ["purpose"] = "router admin login page",
+            }));
 
         //Then: the entry is allowed for the session, and the receipt never carries the value
         allow.Should().Contain("Allowed for this session").And.NotContain(secret);
@@ -38,6 +42,7 @@ public class ClipboardCopyTests
         var reply = ClipboardHarness.Text(await client.CallToolAsync("vault_copy", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/LoginEntry",
+            ["purpose"] = "the login page is open",
         }));
 
         //Then: the receipt explains the flow and its deadline — and never contains the value.
@@ -61,6 +66,12 @@ public class ClipboardCopyTests
         await reader.WaitForExitAsync(TestContext.Current.CancellationToken);
         (await reader.Window).Should().Contain("clipboard allow").And.Contain("Inbox/LoginEntry")
             .And.Contain("clipboard copy").And.Contain("clipboard clear").And.NotContain(secret);
+
+        //Then: #91 — the human's record says WHY. The reason the agent stated is shown at the ask,
+        // attributed as the agent's statement, and the copy line carries the reason that was on record,
+        // so a copy in the log is never an unexplained event.
+        (await reader.Window).Should().Contain("agent says : router admin login page")
+            .And.Contain("for: the login page is open");
     }
 
     [RequiresClipboardFact]
@@ -291,6 +302,7 @@ public class ClipboardCopyTests
         var noSessionAsk = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/Whatever",
+            ["purpose"] = "checking the no-session path",
         }));
         noSessionAsk.Should().Contain("No reader session is open").And.Contain("Nothing was allowed");
 
@@ -303,7 +315,39 @@ public class ClipboardCopyTests
         var badAsk = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/line1\nline2",
+            ["purpose"] = "checking the bad-path path",
         }));
-        badAsk.Should().StartWith("Error:");
+        badAsk.Should().StartWith("Error:").And.Contain("entryPath");
+
+        //Then: #91 — an ask with no stated reason is refused, and it is visible WHICH layer refuses while
+        // the effect stays the same: nothing reaches the queue, so a human is never interrupted by a
+        // question they cannot answer. Leaving the property out is caught by the tool schema (the parameter
+        // is required); a blank reason reaches the tool's own check, which says what to add.
+        var omitted = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["entryPath"] = "Inbox/Whatever",
+        }));
+        omitted.Should().Contain("vault_copy_allow").And.NotContain("Allowed");
+        var blank = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["entryPath"] = "Inbox/Whatever",
+            ["purpose"] = "   ",
+        }));
+        blank.Should().StartWith("Error:").And.Contain("purpose is required").And.Contain("which login box");
+
+        // A two-line reason would break the window's one-event-per-line record, and a paragraph is
+        // skimmed rather than read, so both are refused with the reason.
+        var multiline = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["entryPath"] = "Inbox/Whatever",
+            ["purpose"] = "one line\nand another",
+        }));
+        multiline.Should().StartWith("Error:").And.Contain("one line");
+        var tooLong = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["entryPath"] = "Inbox/Whatever",
+            ["purpose"] = new string('x', ReaderProtocol.PurposeLimit + 1),
+        }));
+        tooLong.Should().StartWith("Error:").And.Contain(ReaderProtocol.PurposeLimit.ToString());
     }
 }

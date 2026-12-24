@@ -16,15 +16,27 @@ public class PipeFlowTests
     private static string Text(ModelContextProtocol.Protocol.CallToolResult result) =>
         string.Join("\n", result.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().Select(c => c.Text));
 
+    /// <summary>One F13 call's arguments. The purpose is here by default because the ask now requires it:
+    /// a test that never states why it is asking would be asserting a prompt the human could not answer
+    /// (#91), and every call would have to remember to say it. Pass `purpose` to change the stated reason —
+    /// which is how the drift case stays honest about being the same grant. Kept short like every phrase
+    /// asserted in a window: the record line already names a whole command.</summary>
     private static Dictionary<string, object?> Args(string entryPath, string command, string[] args,
-        bool again = false, int timeoutSeconds = 0) => new(StringComparer.Ordinal)
+        string purpose = "set the svc password", bool again = false, int timeoutSeconds = 0) => new(StringComparer.Ordinal)
     {
         ["entryPath"] = entryPath,
         ["command"] = command,
+        ["purpose"] = purpose,
         ["args"] = args,
         ["again"] = again,
         ["timeoutSeconds"] = timeoutSeconds,
     };
+
+    /// <summary>The window is a 200-column terminal and soft-wraps a long record line at a word boundary,
+    /// so a line that carries a whole command plus its reason arrives split across two lines. The claim is
+    /// about the record, not about the terminal's width, so the assertion re-joins the whitespace.</summary>
+    private static string Flat(string window) =>
+        System.Text.RegularExpressions.Regex.Replace(window, "\\s+", " ");
 
     [RequiresPipeFact]
     public async Task VaultPipe_RunsOnlyWhatTheHumanAllowed_MasksTheValue_AndANewCommandIsANewAsk()
@@ -78,6 +90,92 @@ public class PipeFlowTests
             .Should().Contain("pipe NO").And.Contain("pipe ask").And.Contain("pipe allow").And.Contain("pipe run")
             .And.Contain("Inbox/PipeSvc").And.Contain(StdinEchoProbe.Command)
             .And.NotContain(secret);
+
+        //Then: #91 — the reason the agent gave is in front of the human at the ask and next to the run
+        // afterwards, so the window's record says why each run happened. It is the agent's own sentence,
+        // attributed as such, and still no value.
+        Flat(await reader.Window).Should().Contain("agent says : set the svc password")
+            .And.Contain("for: set the svc password");
+    }
+
+    [RequiresPipeFact]
+    public async Task Purpose_IsRequiredToAsk_ButChangingItDecidesNothing_AndTheWindowShowsTheChange()
+    {
+        //Given one entry and a window whose human answers `a` for the command they are shown. The
+        // property under test is #91's boundary: a stated reason informs the human, it is never part of
+        // the permission, so re-wording it must not open a new question or a new decision.
+        using var h = await VaultHarness.CreateAsync();
+        var secret = "pipe-purpose-" + Guid.NewGuid().ToString("n");
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/PipeWhy", secret);
+
+        using var reader = ClipboardHarness.StartReader(h, ["a"]);
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+        await using var client = await ClipboardHarness.ConnectAsync(h);
+
+        //When the agent asks with no stated reason at all
+        var noPurpose = Text(await client.CallToolAsync("vault_pipe_allow",
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["entryPath"] = "Inbox/PipeWhy",
+                ["command"] = StdinEchoProbe.Command,
+                ["args"] = StdinEchoProbe.Args,
+            }));
+
+        //Then: refused, at whichever layer notices — the schema makes the parameter required, and an empty
+        // reason reaches the tool's own check and says what to add. Either way nothing reaches the queue:
+        // the human is never interrupted by a question they cannot answer.
+        noPurpose.Should().Contain("vault_pipe_allow").And.NotContain("Allowed");
+        var blank = Text(await client.CallToolAsync("vault_pipe_allow",
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["entryPath"] = "Inbox/PipeWhy",
+                ["command"] = StdinEchoProbe.Command,
+                ["purpose"] = "",
+                ["args"] = StdinEchoProbe.Args,
+            }));
+        blank.Should().StartWith("Error:").And.Contain("purpose is required")
+            .And.Contain("far side").And.Contain("nothing was asked");
+
+        //When the same ask carries a reason
+        var allowed = Text(await client.CallToolAsync("vault_pipe_allow",
+            Args("Inbox/PipeWhy", StdinEchoProbe.Command, StdinEchoProbe.Args, purpose: "hash it for the login file")));
+
+        //Then: that is the whole flow — one prompt, one session grant for that entry with that command
+        allowed.Should().Contain("Allowed for this session").And.NotContain(secret);
+
+        //When a run restates its reason differently, and the standing answer is then checked with a third wording
+        var ran = Text(await client.CallToolAsync("vault_pipe",
+            Args("Inbox/PipeWhy", StdinEchoProbe.Command, StdinEchoProbe.Args, purpose: "the login file needs it now")));
+        var recheck = Text(await client.CallToolAsync("vault_pipe_allow",
+            Args("Inbox/PipeWhy", StdinEchoProbe.Command, StdinEchoProbe.Args, purpose: "same task, different words", again: true)));
+
+        //Then: the run needed no new permission — the grant is entry + exact command — and the receipt
+        // for the re-check says the human was not asked again.
+        ran.Should().Contain("exited with code 0").And.NotContain(secret);
+        recheck.Should().Contain("You were not asked again");
+
+        //Then: close the window. One ask happened in the whole run, so a changed reason never minted a
+        // second question, and the human who was not interrupted can still read what the agent now claims.
+        await client.CallToolAsync("vault_reader_close", new Dictionary<string, object?>(StringComparer.Ordinal));
+        await reader.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var window = await reader.Window;
+        Flat(window).Should().Contain("agent says : hash it for the login file")
+            .And.Contain("for: the login file needs it now")
+            .And.Contain("(the reason it says now: same task, different words)");
+        Count(window, "pipe ask").Should().Be(1, "a re-worded reason is not a new question about the same entry and command");
+
+        //Then: the reason is not a value channel. The agent's own words went through the protocol file
+        // for the moment that request was queued, and this scan of the config dir is the claim that
+        // nothing this program keeps holds any of it.
+        ReaderProtocolFilesTests.AssertNoSecretBytes(h.Paths, secret);
+    }
+
+    private static int Count(string haystack, string needle)
+    {
+        var n = 0;
+        for (var i = haystack.IndexOf(needle, StringComparison.Ordinal); i >= 0; i = haystack.IndexOf(needle, i + needle.Length, StringComparison.Ordinal))
+            n++;
+        return n;
     }
 
     [RequiresPipeFact]

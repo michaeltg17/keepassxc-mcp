@@ -408,11 +408,17 @@ public sealed partial class ConsoleUi
     /// <summary>A bordered square-cornered box for a decision step (confirm / password) —
     /// the same frame as the section cards. Plain: a no-op — the surface still passes its
     /// exact prompt text to <see cref="ApproverConsole"/>, so the byte stream and the
-    /// masked-read contract are untouched.</summary>
-    public void PromptBox(string question, string hint = "")
+    /// masked-read contract are untouched.
+    ///
+    /// <paramref name="says"/> is somebody else's sentence, shown above the question and labelled for
+    /// what it is (#91): the agent's stated reason for asking. The question and its key line stay the
+    /// thing being answered; a claim is attributed, never merged into the window's own wording.</summary>
+    public void PromptBox(string question, string hint = "", string says = "")
     {
         if (_ansi is null) return;
-        var items = new List<IRenderable> { new SpectreMarkup(Tint(question, Tone.Accent)) };
+        var items = new List<IRenderable>();
+        if (says.Length > 0) items.Add(new SpectreMarkup(Tint("agent says : " + says, Tone.Text)));
+        items.Add(new SpectreMarkup(Tint(question, Tone.Accent)));
         if (hint.Length > 0) items.Add(new SpectreMarkup(Tint(hint, Tone.Faint)));
         var panel = new Panel(new Rows(items)) { Border = BoxBorder.Square, Expand = false };
         Write(panel);

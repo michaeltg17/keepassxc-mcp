@@ -123,6 +123,74 @@ public class ConsentKeystrokeTests
     }
 
     [RequiresPtyFact]
+    public async Task InARealWindow_AnAgentReasonThatNamesTheMasterPassword_IsNeverPrintedOrKept()
+    {
+        // The other half of #91's safety claim. The reason an agent states is free text from a model, and
+        // a model repeats what a human typed at it — including the master password. The window's rule does
+        // not care where the words came from: what it draws and what it keeps holds no value, and the
+        // reason still reaches the human, masked.
+        using var h = await VaultHarness.CreateAsync();
+        const string entry = "Inbox/SaidPw";
+        await ClipboardHarness.AddMainEntryAsync(h, entry, "said-pw-" + Guid.NewGuid().ToString("n"));
+
+        using var window = await PtyTerminal.StartReaderAsync(h);
+        await window.OpenReaderSessionAsync(h);
+
+        //When the agent asks with a reason that repeats the master password, and the human says no
+        var ask = ClipboardHarness.AskAsync(h, entry, purpose: $"log in with {VaultHarness.MainPassword}");
+        await window.WaitUntilAsync(t => t.Contains(PromptMarker, StringComparison.Ordinal), "the copy-permission prompt and its key line", 30);
+        await window.PressAsync("n");
+        var answer = await ask;
+        answer.Ok.Should().BeTrue(answer.Error);
+
+        //Then: the reason really was put in front of the human, with the value replaced by the mask —
+        // not dropped, so the ask is still answerable.
+        window.Text.Should().Contain("agent says : log in with " + Redact.Marker);
+
+        //Then: the value itself is nowhere in what the window drew, and once the exchange is over, in
+        // nothing on disk either: the request file carried the agent's raw words only while it was queued.
+        window.Text.Should().NotContain(VaultHarness.MainPassword);
+        ReaderProtocolFilesTests.AssertNoSecretBytes(h.Paths, VaultHarness.MainPassword);
+
+        await ClipboardHarness.CloseAsync(h);
+        window.WaitForExit(20_000).Should().BeTrue();
+        window.Text.Should().NotContain(VaultHarness.MainPassword); // including the close summary
+    }
+
+    [RequiresPtyFact]
+    public async Task InARealWindow_AReasonThatWouldTakeTwoLines_IsCutAndSaidSo()
+    {
+        // The reader's own half of the length rule: the tool edge refuses a two-line or over-long reason
+        // (#91), but the window cannot assume every client came through that edge, and its record is one
+        // event per line. So a reason that arrived too long is folded and cut, and the cut is shown rather
+        // than hidden — a silent truncation would read as a complete sentence.
+        using var h = await VaultHarness.CreateAsync();
+        const string entry = "Inbox/LongWhy";
+        await ClipboardHarness.AddMainEntryAsync(h, entry, "long-why-" + Guid.NewGuid().ToString("n"));
+
+        using var window = await PtyTerminal.StartReaderAsync(h);
+        await window.OpenReaderSessionAsync(h);
+
+        //When the agent states a reason that is both over the limit and carries a line break
+        var ask = ClipboardHarness.AskAsync(h, entry, purpose: new string('w', ReaderProtocol.PurposeLimit + 20) + "\nsecond half");
+        await window.WaitUntilAsync(t => t.Contains(PromptMarker, StringComparison.Ordinal), "the copy-permission prompt and its key line", 30);
+        await window.PressAsync("n");
+        var answer = await ask;
+        answer.Ok.Should().BeTrue(answer.Error);
+
+        //Then: the text is still on the window's line, cut at the limit with the cut marked, and the part
+        // that fell off the end never became a second line. The comparison drops every space and line
+        // break, including the prompt's own "agent says :" spacing: the claim is about the one line the
+        // window wrote, not about the terminal's width.
+        var flat = System.Text.RegularExpressions.Regex.Replace(window.Text, "\\s+", "");
+        flat.Should().Contain("agentsays:" + new string('w', ReaderProtocol.PurposeLimit - 3) + "...");
+        flat.Should().NotContain("secondhalf");
+
+        await ClipboardHarness.CloseAsync(h);
+        window.WaitForExit(20_000).Should().BeTrue();
+    }
+
+    [RequiresPtyFact]
     public async Task InARealWindow_AForTheSession_AnswersOnceAndNeverInterruptsAgain()
     {
         using var h = await VaultHarness.CreateAsync();

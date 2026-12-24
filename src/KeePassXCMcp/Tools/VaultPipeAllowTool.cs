@@ -29,14 +29,21 @@ public static class VaultPipeAllowTool
         "explain in chat what you needed. Never put the secret in the arguments: the value travels on " +
         "stdin only, and putting it in an argument would make it visible in the process list, in shell " +
         "history and in error messages. If you do not have the value (you should not), this is the " +
-        "flow that gives it to a program without giving it to you.")]
+        "flow that gives it to a program without giving it to you. `purpose` is REQUIRED and is part of " +
+        "what the human is deciding with: the window shows it above the command line as `agent says :`. " +
+        "Say what the task is AND which program actually receives the value — for ssh/docker, the thing " +
+        "on the far side of the connection, because no amount of reading an ssh argument list tells a " +
+        "human what a remote script does with a password. It is your claim, attributed as such, and it " +
+        "is not part of the permission.")]
     public static async Task<string> AllowAsync(
         [Description("Exact entry path in the main vault, e.g. 'Network/router-admin'. Its PASSWORD field is what would be handed to the command.")] string entryPath,
         [Description("The program to run, e.g. 'ssh' or 'docker'. No shell is involved, so this is a real executable name — the human sees it verbatim before agreeing.")] string command,
+        [Description("Required, one line, at most 200 characters: what this is for, and which program ACTUALLY reads the value — for ssh/docker, the program on the far side that receives the standard input. The human reads this before deciding; it is shown attributed as your statement, and it is logged with each run. It does not widen or narrow the permission (that is this entry with this exact command), and rewording it never re-opens a standing yes.")] string purpose,
         [Description("The command's arguments, one array element each, exactly as you would type them (they are not re-parsed by a shell). The secret is NOT one of them; vault_pipe writes it on the command's stdin.")] string[]? args = null,
         [Description("true = deliberately revisit a decision that CAN change: a refusal, or a one-run permission whose run has happened. A yes that still stands is never re-asked — the existing answer is returned and the human is not interrupted. Default false.")] bool again = false)
     {
-        var bad = VaultTools.Check(entryPath, command, args);
+        var bad = VaultTools.Check(entryPath, command, args) ?? VaultTools.CheckPurpose(purpose, required: true,
+            "what this is for and which program actually receives the value (for ssh/docker, the thing on the far side)");
         if (bad is not null) return bad;
 
         var path = entryPath.Trim();
@@ -46,7 +53,7 @@ public static class VaultPipeAllowTool
         // for the round trip — same rule as the clipboard ask.
         var result = await ReaderClient.SendAsync(VaultContext.Paths, "pipe-allow", path,
             ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30), reask: again,
-            command: command.Trim(), args: args?.ToList()).ConfigureAwait(false);
+            command: command.Trim(), args: args?.ToList(), purpose: purpose.Trim()).ConfigureAwait(false);
 
         if (!result.Ok)
         {
