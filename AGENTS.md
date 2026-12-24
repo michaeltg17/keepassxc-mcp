@@ -162,6 +162,13 @@ Applies only when the user asks to start the automatic dev cycle.
 - Mask what a value-injecting child prints, in the process that injected it (`ValuePipe`, INV-E). The
   server cannot do this on the way past: it never saw the value. `Redact.Marker` is what the tests
   assert on.
+- Console output is named by **who reads it**, never by the descriptor: `ConsoleUi.ForHuman()` (the window —
+  narration, prompts, the reason for a failure) or `ConsoleUi.ForScript()` (a result a script may capture);
+  keystroke prompts write on the window's own raw surface (`ConsoleUi.Prompt`, because a prompt, its `*` echo
+  and its redraws are one interaction), and `ConsoleUi.PlainHumanLine()` is only for the few lines that must
+  stay unthemed (the server's own failure, its config error, a Ctrl+C handler). Only `Infra/ConsoleUi.cs` may
+  touch `Console.Out`/`Console.Error` — `ChannelOwnershipTests` fails any other file that does. Server mode's
+  stdout carries JSON-RPC frames and nothing else, and no entry value goes to either stream (INV-A).
 - Commit no machine-specific paths, vault files, or secrets; config lives in the
   user's app-data dir, docs live in the `wiki/` submodule (push it separately).
 - README stays minimal; details go in the wiki.

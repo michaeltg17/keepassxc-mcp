@@ -22,7 +22,7 @@ internal static class StatusCommand
 
         // Same content in the same order always; on a real terminal it arrives as themed
         // cards over the same rows.
-        var ui = ConsoleUi.ForStdout();
+        var ui = ConsoleUi.ForScript();
         var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
         var staging = new StagingMaintenance(cli, cfg);
 

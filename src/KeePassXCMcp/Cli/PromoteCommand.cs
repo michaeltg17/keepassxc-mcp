@@ -20,8 +20,11 @@ internal static class PromoteCommand
         Console.CancelKeyPress += (_, e) =>
         {
             e.Cancel = true;
-            Console.Error.WriteLine();
-            Console.Error.WriteLine("Aborted (Ctrl+C). Staging and vault untouched.");
+            // Plain on purpose, and on the human channel: this runs while the approver's own thread may be
+            // mid-render, so no themed surface is built here — but the words go through the same writer the
+            // window is using, so they land in its order, not after it (#84).
+            ConsoleUi.PlainHumanLine();
+            ConsoleUi.PlainHumanLine("Aborted (Ctrl+C). Staging and vault untouched.");
             Environment.Exit((int)Promoter.Exit.Cancelled);
         };
 
@@ -33,12 +36,12 @@ internal static class PromoteCommand
         var result = ApproverLauncher.TryOpenPromoteWindow();
         if (result.Launched)
         {
-            var ui = ConsoleUi.ForStdout();
+            var ui = ConsoleUi.ForScript();
             ui.Line($"Approver window opened: {result.Detail}", Tone.Success);
             ui.Line("Review the manifest, confirm y, and type the master password in that window.", Tone.Faint);
             return 0;
         }
-        ConsoleUi.ForStderr().Line("Could not open an approver window: " + result.Detail, Tone.Error);
+        ConsoleUi.ForHuman().Line("Could not open an approver window: " + result.Detail, Tone.Error);
         return 1;
     }
 }

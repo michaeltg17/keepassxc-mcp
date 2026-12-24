@@ -20,13 +20,13 @@ internal static class GenerateCommand
         var label = Preflight.Flag(args, "--label");
         if (string.IsNullOrWhiteSpace(label))
         {
-            ConsoleUi.ForStderr().Line("usage: keepassxc-mcp generate --label <group/entry> [--length N]", Tone.Error);
+            ConsoleUi.ForHuman().Line("usage: keepassxc-mcp generate --label <group/entry> [--length N]", Tone.Error);
             return 2;
         }
         var length = 32;
         if (Preflight.Flag(args, "--length") is { } l && !int.TryParse(l, out length))
         {
-            ConsoleUi.ForStderr().Line("--length expects a number.", Tone.Error);
+            ConsoleUi.ForHuman().Line("--length expects a number.", Tone.Error);
             return 2;
         }
 
@@ -34,7 +34,7 @@ internal static class GenerateCommand
         {
             var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
             var receipt = await SecretOps.GenerateAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg), label, new GenProfile(length)).ConfigureAwait(false);
-            var ui = ConsoleUi.ForStdout();
+            var ui = ConsoleUi.ForScript();
             ui.Line("Generated (inside keepassxc-cli) and staged — value never printed anywhere. Provenance: generated.", Tone.Success);
             if (receipt.ReplacedRecycledCopy) ui.Line(StagingOps.SupersededNote, Tone.Warning);
             ui.Line(SecretOps.ToJson(receipt)); // the machine-readable receipt stays raw JSON, theme or not

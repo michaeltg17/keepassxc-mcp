@@ -16,7 +16,7 @@ internal static class AuditCommand
         if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;
 
         var store = ProvenanceStore.Load(paths);
-        var ui = ConsoleUi.ForStdout();
+        var ui = ConsoleUi.ForScript();
         using (ui.Section("Exposure audit"))
         {
             ui.Line($"tracked secrets: {store.Records.Count} (exposed to a model: {store.Exposed.Count})",

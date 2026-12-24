@@ -26,7 +26,7 @@ internal static class Preflight
     ///
     /// The other half of the same requirement is the window's OUTPUT (#82). Everything a person reads
     /// — banner, key hints, the question, the <c>*</c> mask — is drawn on stderr
-    /// (<see cref="ConsoleUi.ForStderr"/>), so <c>keepassxc-mcp reader 2&gt;log.txt</c> leaves a blank
+    /// (<see cref="ConsoleUi.ForHuman"/>), so <c>keepassxc-mcp reader 2&gt;log.txt</c> leaves a blank
     /// terminal and a process blocked in <c>Console.ReadKey</c>: there is no interface to answer, exactly
     /// as with a piped stdin, so it gets the same treatment — the reason, then exit 2, before anything is
     /// asked. The reason goes on stderr because that is where the human sent the window's narration: the
@@ -40,7 +40,7 @@ internal static class Preflight
     {
         if (Console.IsInputRedirected)
         {
-            var piped = ConsoleUi.ForStderr();
+            var piped = ConsoleUi.ForHuman();
             piped.Line($"`keepassxc-mcp {verb}` needs a real terminal: the manifest and the master password are " +
                        "answered by keystrokes in that window, never piped in.", Tone.Error);
             piped.Line($"Run it from a terminal window, or open one with `keepassxc-mcp {verb}-window`.", Tone.Faint);
@@ -49,7 +49,7 @@ internal static class Preflight
 
         if (Console.IsErrorRedirected)
         {
-            var invisible = ConsoleUi.ForStderr();
+            var invisible = ConsoleUi.ForHuman();
             invisible.Line($"`keepassxc-mcp {verb}` needs a real terminal: its questions, its key hints and the " +
                            "password mask are drawn in that window, and this process's error stream is redirected " +
                            "away from any terminal, so there is no window showing them.", Tone.Error);
@@ -63,15 +63,16 @@ internal static class Preflight
 
     /// <summary>Loads the config, or says the config's own words and returns null — the caller's `return 2`.
     ///
-    /// `plainStderr` is the MCP server's case, and it is the only difference between the two config-error
-    /// paths: stdout belongs to JSON-RPC, so its config error is a plain line on stderr, while the human
-    /// verbs print the themed `ConsoleUi.ConfigError` line. Same message, same exit code, one place.
+    /// `plainHumanChannel` is the MCP server's case, and it is the only difference between the two
+    /// config-error paths: stdout belongs to JSON-RPC, so the server says it as one plain line on the human
+    /// channel (its host captures that stream as a log — escape codes there would be noise), while the human
+    /// verbs print the themed <see cref="ConsoleUi.ConfigError"/> line. Same message, same exit code, one place.
     ///
     /// Not every verb wraps its own work in <see cref="GuardedAsync"/>: `promote` and `reader` return the
     /// exit codes their flows produce, and `audit`/`status` report what they can see rather than throwing.
     /// That difference is kept on purpose — adding a tail they never had would turn an unhandled crash into
     /// a clean exit 1, which is a change this card does not make.</summary>
-    internal static (VaultConfig Cfg, ConfigPaths Paths)? LoadOrNull(bool plainStderr = false)
+    internal static (VaultConfig Cfg, ConfigPaths Paths)? LoadOrNull(bool plainHumanChannel = false)
     {
         try
         {
@@ -79,7 +80,7 @@ internal static class Preflight
         }
         catch (ConfigException ex)
         {
-            if (plainStderr) Console.Error.WriteLine(ex.Message);
+            if (plainHumanChannel) ConsoleUi.PlainHumanLine(ex.Message);
             else ConsoleUi.ConfigError(ex.Message);
             return null;
         }
@@ -105,7 +106,7 @@ internal static class Preflight
     /// and ends here, so the reporting is one place without widening what gets swallowed.</summary>
     internal static int Fail(VaultConfig cfg, Exception ex)
     {
-        ConsoleUi.ForStderr().Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
+        ConsoleUi.ForHuman().Line("Error: " + Redact.Apply(ex.Message, cfg.KnownSecrets), Tone.Error);
         return 1;
     }
 }

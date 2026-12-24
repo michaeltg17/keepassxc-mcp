@@ -45,7 +45,7 @@ public static class HumanWindow
     public static void WaitForGoAhead(ConsoleUi ui, string enterPrompt, string richHint)
     {
         ui.PromptBox(enterPrompt, richHint);
-        ApproverConsole.WaitEnter(ui.Rich ? "" : enterPrompt);
+        ApproverConsole.WaitEnter(ui, ui.Rich ? "" : enterPrompt);
     }
 
     /// <summary>Which vault this window is about to open, and how it will be unlocked. The staging file
@@ -91,7 +91,7 @@ public static class HumanWindow
         while (true)
         {
             ui.PromptBox(MainVaultPasswordPrompt, richHint);
-            var entered = ApproverConsole.ReadPassword(ui.Rich ? "" : MainVaultPasswordPrompt);
+            var entered = ApproverConsole.ReadPassword(ui, ui.Rich ? "" : MainVaultPasswordPrompt);
             if (entered is null)
                 return new MainVaultPromptResult.InputClosed();
 

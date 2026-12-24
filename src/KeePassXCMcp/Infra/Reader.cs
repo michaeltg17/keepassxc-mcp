@@ -261,7 +261,7 @@ public static class ReaderRunner
         // stderr carries the session's whole log — every ask, allow, copy, clear and refusal is written here on
         // purpose (INV-G: a human must be able to see what the agent did with the vault). The prompts themselves
         // go through ApproverConsole (one key, masked echo), and a piped stdin was refused before this point.
-        private readonly ConsoleUi ui = ConsoleUi.ForStderr();
+        private readonly ConsoleUi ui = ConsoleUi.ForHuman();
 
         // The session's records, for exactly as long as the session runs: what the human allowed (per entry for
         // the clipboard, per entry+command for a pipe), what was looked at, and what is on the clipboard now.
@@ -610,7 +610,7 @@ public static class ReaderRunner
                     // A copy started before this question can reach its deadline DURING the question, and
                     // nothing else runs while the window is parked here — so this is where that clear gets
                     // noticed. Same Reap() the poll loop uses, not a second version of it (#85).
-                    var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout,
+                    var answer = ApproverConsole.ReadConsent(ui, ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout,
                         onIdle: () => copies.Reap(ui));
                     // Only a real key changes anything. Silence is NOT a second answer: a human who was
                     // away from the window must not undo a decision they made in it, so an unanswered
@@ -731,7 +731,7 @@ public static class ReaderRunner
                     // (the agent copies a password, then asks to run a command with another), and the
                     // window is parked here for the whole question. The clear belongs in the log when it
                     // happens, whichever question was on screen (#85).
-                    var answer = ApproverConsole.ReadConsent(ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout,
+                    var answer = ApproverConsole.ReadConsent(ui, ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout,
                         onIdle: () => copies.Reap(ui));
                     // Same rule as the clipboard ask: silence is not a second answer, so a question the
                     // human never answered leaves their earlier decision standing, sticky as before.

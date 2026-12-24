@@ -22,7 +22,7 @@ internal static class StageCommand
         var file = Preflight.Flag(args, "--file");
         if (string.IsNullOrWhiteSpace(label))
         {
-            ConsoleUi.ForStderr().Line("usage: echo <value> | keepassxc-mcp stage --label <group/entry> [--notes text]   (value is read from stdin, one line) — or --file <path> to read the one-line value from a file", Tone.Error);
+            ConsoleUi.ForHuman().Line("usage: echo <value> | keepassxc-mcp stage --label <group/entry> [--notes text]   (value is read from stdin, one line) — or --file <path> to read the one-line value from a file", Tone.Error);
             return 2;
         }
 
@@ -35,7 +35,7 @@ internal static class StageCommand
             var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
             var receipt = await SecretOps.StageValueAsync(cfg, paths, cli, new StagingMaintenance(cli, cfg),
                 label, channel.Value!, channel.Origin!, Preflight.Flag(args, "--notes")).ConfigureAwait(false);
-            var ui = ConsoleUi.ForStdout();
+            var ui = ConsoleUi.ForScript();
             ui.Line(string.Equals(channel.Origin, Origin.Imported
 , StringComparison.Ordinal) ? $"Value read from '{file}' → staging (no agent saw it). Provenance: imported-from-file. The file was left untouched."
                 : "Value piped stdin → staging (no agent saw it). Provenance: piped.", Tone.Success);
@@ -63,13 +63,13 @@ internal static class StageCommand
 
         if (!Console.IsInputRedirected)
         {
-            ConsoleUi.ForStderr().Line("stdin is not a pipe — this verb takes the value on stdin (or --file <path>) so it never enters a conversation.", Tone.Error);
+            ConsoleUi.ForHuman().Line("stdin is not a pipe — this verb takes the value on stdin (or --file <path>) so it never enters a conversation.", Tone.Error);
             return (null, null, 2);
         }
         var line = Console.ReadLine();
         if (string.IsNullOrEmpty(line))
         {
-            ConsoleUi.ForStderr().Line("Empty stdin — nothing staged. Pipe exactly one line with the value.", Tone.Error);
+            ConsoleUi.ForHuman().Line("Empty stdin — nothing staged. Pipe exactly one line with the value.", Tone.Error);
             return (null, null, 1);
         }
         return (new Secret(line.Trim()), Origin.Piped, 0);

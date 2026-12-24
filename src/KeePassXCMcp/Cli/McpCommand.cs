@@ -19,7 +19,7 @@ internal static class McpCommand
 {
     internal static async Task<int> RunAsync()
     {
-        if (Preflight.LoadOrNull(plainStderr: true) is not (var cfg, var paths)) return 2; // stderr only: stdout belongs to JSON-RPC
+        if (Preflight.LoadOrNull(plainHumanChannel: true) is not (var cfg, var paths)) return 2; // the human channel only: stdout belongs to JSON-RPC
 
         VaultContext.Init(cfg, paths);
 
@@ -42,7 +42,10 @@ internal static class McpCommand
         }
         catch (Exception ex)
         {
-            await Console.Error.WriteLineAsync("MCP server error: " + Redact.Apply(ex.Message, cfg.KnownSecrets)).ConfigureAwait(false);
+            // Plain and on the human channel: this process' stdout belongs to the JSON-RPC transport, and its
+            // stderr is whatever started us (an agent host's log), so this line carries words and nothing else
+            // — no theme, no card. Redaction stays, because the message can quote a path that names a vault.
+            ConsoleUi.PlainHumanLine("MCP server error: " + Redact.Apply(ex.Message, cfg.KnownSecrets));
             return 1;
         }
     }

@@ -164,6 +164,9 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
       back at once with the reason in that file — not a blank screen holding a cursor for a question that
       went to the file (`#82`; the suite proves the exit code and the words, you are looking at your screen)
 - [ ] cards, colors and glyphs look right in Windows Terminal and conhost; no literal escape text
+- [ ] `keepassxc-mcp --version` in a real terminal draws like the program's other result lines (before `#84`
+      it bypassed the renderer): same colour, legible on your background — including whether the theme's light
+      default foreground is readable on a light one — and with `NO_COLOR=1` it is the plain line, no escape text
 - [ ] no vault paths, secrets, or machine-specific values were written to the repo
 
 ## Do not test these by hand — the suite asserts them

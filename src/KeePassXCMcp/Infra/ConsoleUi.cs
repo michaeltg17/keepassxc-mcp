@@ -4,11 +4,15 @@ using SpectreMarkup = Spectre.Console.Markup;
 
 namespace KeePassXCMcp.Infra;
 
-/// <summary>The single choke point for ALL human-facing console output (issue #24).
+/// <summary>The single choke point for ALL human-facing console output (issue #24), and for the
+/// script channel's result lines — the only file in this program that touches the console streams
+/// themselves (#84). Which one to use is named by WHO READS it: <see cref="ForHuman"/> is the window,
+/// the usage text and the reasons; <see cref="ForScript"/> is what a script may capture.
 /// On a real interactive terminal it renders richly with the active theme; piped,
 /// redirected, CI or NO_COLOR output is today's exact plain bytes — so every machine
-/// consumer (the e2e suite, shells, logs) sees no difference, and MCP stdio mode never
-/// touches this class at all (its stdout is JSON-RPC).
+/// consumer (the e2e suite, shells, logs) sees no difference. MCP stdio mode keeps its stdout to
+/// JSON-RPC frames: it never writes a result there, and the only thing it may say is one plain line
+/// on the human channel (see <see cref="PlainHumanLine"/> and <see cref="Cli.McpCommand"/>).
 ///
 /// Surfaces express content + a semantic <see cref="Tone"/>; the one theme (<see cref="Theme"/>)
 /// decides colors, and every section and decision step is drawn as a square-cornered
@@ -28,25 +32,56 @@ public sealed partial class ConsoleUi
         _ansi = ansi;
     }
 
-    // The live Console.Out/Error are fetched inside Create: if we decide to render richly
-    // we first switch the process to UTF-8 output (box glyphs need real bytes), and .NET
-    // hands out a NEW Console.Out after that switch — the plain path never takes it.
-    public static ConsoleUi ForStdout() => Create(static () => Console.Out, Console.IsOutputRedirected, StdOutputHandle);
-    public static ConsoleUi ForStderr() => Create(static () => Console.Error, Console.IsErrorRedirected, StdErrorHandle);
+    // The two channels are named for WHO READS them, not for which file descriptor carries them (#84).
+    // That is not decoration: the split is a rule the rest of the program depends on, and a name like
+    // Console.Error hides it — "why is console.error the first line here?" is the question this answers.
+    // The rule, and where it is asserted:
+    //   • server mode: stdout carries only JSON-RPC frames, so Cli/McpCommand.cs sends ALL logging to the
+    //     human channel (LogToStandardErrorThreshold = Trace) precisely so no call site can corrupt the transport;
+    //   • the verbs: what a script may capture goes to the script channel, the reason for a failure and every
+    //     word addressed to the human go to the human channel, and the exit code carries control flow —
+    //     asserted in SecretFlowsTests and StatusModeTests;
+    //   • an entry value belongs to neither (#83, INV-A), and a question never goes to the script channel,
+    //     because a question nobody can see is a run that hangs — asserted in
+    //     PromoteCliTests.ReviewAndQuestionsStayOnTheWindow_StdoutCarriesTheDiffAndNeverTheValue.
+    // Only this file touches Console.Out/Error. The guard that keeps it that way is
+    // tests/KeePassXCMcp.Tests/ChannelOwnershipTests.cs.
+    //
+    // The live streams are fetched inside Create: if we decide to render richly we first switch the process
+    // to UTF-8 output (box glyphs need real bytes), and .NET hands out a NEW Console.Out after that switch —
+    // the plain path never takes it.
+    public static ConsoleUi ForHuman() => Create(static () => Console.Error, Console.IsErrorRedirected, StdErrorHandle);
+    public static ConsoleUi ForScript() => Create(static () => Console.Out, Console.IsOutputRedirected, StdOutputHandle);
 
     /// <summary>A config error happens before any config can be trusted — red text on a
     /// terminal, the exact message line elsewhere (never on MCP stdout).</summary>
-    public static void ConfigError(string message) => ForStderr().Line(message, Tone.Error);
+    public static void ConfigError(string message) => ForHuman().Line(message, Tone.Error);
 
     private static ConsoleUi Create(Func<TextWriter> liveWriter, bool redirected, int stdHandle)
     {
         if (!TerminalWantsRich(redirected))
             return new ConsoleUi(liveWriter(), null);
 
-        // Rich output draws box glyphs and rules; they must leave the process as real UTF-8
-        // bytes (the default OEM/ANSI codepage writes '?' for them). This re-creates
-        // Console.Out/Error, so the live writer is fetched only after the switch. The plain
-        // path never gets here — its bytes stay exactly as they have always been.
+        var writer = RichWriterAfterSwitch(liveWriter, stdHandle);
+
+        // We have decided this is a terminal; tell Spectre not to re-detect a pipe away from us.
+        var settings = new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(writer),
+            Ansi = AnsiSupport.Yes,
+            ColorSystem = ColorSystemSupport.TrueColor,
+        };
+        IAnsiConsole ansi = AnsiConsole.Create(settings);
+        ansi.Profile.Width = TerminalWidth(redirected);
+        return new ConsoleUi(writer, ansi);
+    }
+
+    /// <summary>The writer for a terminal: the process is first switched to UTF-8 output (box glyphs need
+    /// real bytes), and .NET hands out a NEW Console.Out/Error after that switch, so the live writer is
+    /// fetched only afterwards. The plain path never comes here — its bytes stay exactly as they have
+    /// always been.</summary>
+    private static TextWriter RichWriterAfterSwitch(Func<TextWriter> liveWriter, int stdHandle)
+    {
         try { Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false); }
         catch { /* a console we may not own: glyphs degrade to '?', content is unaffected */ }
 
@@ -63,19 +98,25 @@ public sealed partial class ConsoleUi
         // rich path therefore writes through WriteConsoleW to the real handle: that IS the
         // parsed path, and it is glyph-correct with no codepage involvement at all.
         // Non-console handles (pipes, CI, forced-rich e2e) keep plain Console.Out bytes.
-        var writer = RichWriter(liveWriter, stdHandle);
-
-        // We have decided this is a terminal; tell Spectre not to re-detect a pipe away from us.
-        var settings = new AnsiConsoleSettings
-        {
-            Out = new AnsiConsoleOutput(writer),
-            Ansi = AnsiSupport.Yes,
-            ColorSystem = ColorSystemSupport.TrueColor,
-        };
-        IAnsiConsole ansi = AnsiConsole.Create(settings);
-        ansi.Profile.Width = TerminalWidth(redirected);
-        return new ConsoleUi(writer, ansi);
+        return RichWriter(liveWriter, stdHandle);
     }
+
+    // Resolved once on purpose: the caller below is a signal handler, and TerminalWantsRich is deterministic
+    // for a process, so this is the SAME writer the flow's own window is using — no second write path joins
+    // the middle of a render, and no renderer is built to say one line.
+    private static readonly Lazy<TextWriter> HumanPlainWriter = new(() =>
+        TerminalWantsRich(Console.IsErrorRedirected)
+            ? RichWriterAfterSwitch(static () => Console.Error, StdErrorHandle)
+            : Console.Error);
+
+    /// <summary>One plain line on the human channel: no theme, no card, no rendering surface (#84). Only
+    /// three places need that exact plainness, and nothing else should use it: the MCP server's own failure
+    /// line (its stderr is whatever started it — an agent host's log, where escape codes would be noise),
+    /// the config error the server prints instead of the themed one
+    /// (<see cref="Cli.Preflight.LoadOrNull"/>), and a Ctrl+C handler, which runs while the flow's own
+    /// thread may be mid-render. It shares the flow's writer, so the line still lands in the window's real
+    /// order.</summary>
+    public static void PlainHumanLine(string text = "") => HumanPlainWriter.Value.WriteLine(text);
 
     /// <summary>Which rendering this process produces. The precedence, in order:
     /// <c>NO_COLOR</c> always wins → an explicit <c>KEEPASSXC_MCP_RICH</c> → a real interactive terminal
@@ -196,6 +237,32 @@ public sealed partial class ConsoleUi
             SetConsoleMode(h, mode | EnableVtProcessing);
         }
         catch { /* decoration never breaks a contract */ }
+    }
+
+    // ---------- the raw character surface (the prompt path) ----------
+
+    private PromptWrites? _prompt;
+
+    /// <summary>The window's raw character surface — what a keystroke prompt writes to. Deliberately NOT a
+    /// logging API: no theme, no card, no newline added, nothing buffered, because a prompt, the <c>*</c> echo
+    /// of a masked password and its <c>\b \b</c> redraws must all land on ONE surface or the mask visibly
+    /// tears (issue #84). Same writer as everything else this window says, including on the rich path, so the
+    /// prompt and the narration around it cannot be reordered by two different write paths.
+    ///
+    /// The key loop itself stays in <see cref="ApproverConsole"/>: it owns the <c>ReadKey</c> interplay this
+    /// surface exists to serve, and its keystroke contract is what the pty tests drive.</summary>
+    public PromptWrites Prompt => _prompt ??= new PromptWrites(_plain);
+
+    /// <summary>Raw writes on one window's prompt surface. One instance per window, by design: the question,
+    /// the echo and the redraws are one interaction.</summary>
+    public sealed class PromptWrites(TextWriter surface)
+    {
+        /// <summary>The question, exactly as given, with no newline — a key answers it, not Enter. Also what
+        /// shows the <c>*</c> of a masked password and the <c>\b \b</c> that erases one.</summary>
+        public void Write(string text) => surface.Write(text);
+
+        /// <summary>Ends the line a key was typed on, or writes a bare line break.</summary>
+        public void WriteLine(string text = "") => surface.WriteLine(text);
     }
 
     // ---------- content lines ----------

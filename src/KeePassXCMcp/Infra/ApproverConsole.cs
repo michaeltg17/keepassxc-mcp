@@ -14,23 +14,31 @@ namespace KeePassXCMcp.Infra;
 /// (`tests/KeePassXCMcp.Tests/PtyTerminal.cs` drives the same keystrokes).
 ///
 /// The password is read with echo OFF in a masked ReadKey loop: masking is only meaningful,
-/// and only possible, in a real terminal.</summary>
+/// and only possible, in a real terminal.
+///
+/// Every word here is written on the window's own surface — `ConsoleUi.ForHuman()`'s
+/// <see cref="ConsoleUi.Prompt" />, passed in by the caller that owns the window (#84). This file opens no
+/// stream of its own: a question, the <c>*</c> echo of a masked password and the <c>\b \b</c> that
+/// erases one are ONE interaction, and they only hold together while they land on the same writer the
+/// banner and the diff are landing on. Reading the key stays here (this is the keystroke contract the pty
+/// tests drive); naming the channel is ConsoleUi's job.</summary>
 public static class ApproverConsole
 {
     /// <summary>The yes/no gate before a merge: ONE key. Only <c>y</c> says yes. <c>n</c>, Enter,
     /// Esc or any other key means no — nobody gets a yes they did not press.</summary>
-    public static bool Confirm(string prompt)
+    public static bool Confirm(ConsoleUi ui, string prompt)
     {
-        Console.Error.Write(prompt);
+        var window = ui.Prompt;
+        window.Write(prompt);
         try
         {
             var key = Console.ReadKey(intercept: true);
-            Console.Error.WriteLine();
+            window.WriteLine();
             return char.ToLowerInvariant(key.KeyChar) == 'y';
         }
         catch (InvalidOperationException)
         {
-            Console.Error.WriteLine();
+            window.WriteLine();
             return false; // the window is gone: nobody said yes
         }
     }
@@ -38,15 +46,16 @@ public static class ApproverConsole
     /// <summary>Interactive gate: nothing proceeds until the human presses Enter in this window.
     /// Every other key is ignored on purpose — the gate exists so that reading the banner comes
     /// before anything is read from the vault.</summary>
-    public static void WaitEnter(string prompt)
+    public static void WaitEnter(ConsoleUi ui, string prompt)
     {
-        Console.Error.Write(prompt);
+        var window = ui.Prompt;
+        window.Write(prompt);
         while (true)
         {
             var key = Console.ReadKey(intercept: true);
             if (key.Key == ConsoleKey.Enter)
             {
-                Console.Error.WriteLine();
+                window.WriteLine();
                 return;
             }
         }
@@ -86,11 +95,12 @@ public static class ApproverConsole
     /// The reader uses it for a clipboard copy whose deadline passes during the question — the window
     /// promises to say "cleared" when the clipboard went empty, and a clear reported after the answer is a
     /// record that misstates how long a password sat there.</summary>
-    public static Consent ReadConsent(string prompt, string repeatHint, TimeSpan timeout, Action? onIdle = null)
+    public static Consent ReadConsent(ConsoleUi ui, string prompt, string repeatHint, TimeSpan timeout, Action? onIdle = null)
     {
         var deadline = DateTime.UtcNow + timeout;
 
-        Console.Error.Write(prompt);
+        var window = ui.Prompt;
+        window.Write(prompt);
         while (DateTime.UtcNow < deadline)
         {
             try
@@ -98,7 +108,7 @@ public static class ApproverConsole
                 if (Console.KeyAvailable)
                 {
                     var key = Console.ReadKey(intercept: true);
-                    Console.Error.WriteLine();
+                    window.WriteLine();
                     switch (Decide(key.KeyChar))
                     {
                         case Consent.Once: return Consent.Once;
@@ -108,8 +118,8 @@ public static class ApproverConsole
                             // Named, not shown as a control character: an unnoticed Enter or Esc is
                             // exactly the accident this branch exists for.
                             var pressed = char.IsControl(key.KeyChar) ? key.Key.ToString() : $"'{key.KeyChar}'";
-                            Console.Error.WriteLine($"  {pressed} is not an answer — nothing was recorded, the question is still open.");
-                            Console.Error.Write(repeatHint);
+                            window.WriteLine($"  {pressed} is not an answer — nothing was recorded, the question is still open.");
+                            window.Write(repeatHint);
                             break;
                     }
                 }
@@ -127,16 +137,17 @@ public static class ApproverConsole
             }
             Thread.Sleep(100);
         }
-        Console.Error.WriteLine();
+        window.WriteLine();
         return Consent.NoAnswer;
     }
 
     /// <summary>Reads a password, masked, one key at a time: Enter submits, Backspace corrects, Esc
     /// gives an empty answer. Null only when the terminal goes away mid-typing — the window was
     /// closed, so nobody typed anything; the caller treats that as "no password", never as a guess.</summary>
-    public static string? ReadPassword(string prompt)
+    public static string? ReadPassword(ConsoleUi ui, string prompt)
     {
-        Console.Error.Write(prompt);
+        var window = ui.Prompt;
+        window.Write(prompt);
         var sb = new StringBuilder();
         while (true)
         {
@@ -146,30 +157,30 @@ public static class ApproverConsole
                 switch (key.Key)
                 {
                     case ConsoleKey.Enter:
-                        Console.Error.WriteLine();
+                        window.WriteLine();
                         return sb.ToString();
                     case ConsoleKey.Backspace:
                         if (sb.Length > 0)
                         {
                             sb.Length--;
-                            Console.Error.Write("\b \b");
+                            window.Write("\b \b"); // the mask's own erase, on the surface the mask was drawn on
                         }
                         break;
                     case ConsoleKey.Escape:
-                        Console.Error.WriteLine();
+                        window.WriteLine();
                         return "";
                     default:
                         if (!char.IsControl(key.KeyChar))
                         {
                             sb.Append(key.KeyChar);
-                            Console.Error.Write('*');
+                            window.Write("*"); // the echo is a fixed glyph: what a person sees says nothing about the value
                         }
                         break;
                 }
             }
             catch (InvalidOperationException)
             {
-                Console.Error.WriteLine();
+                window.WriteLine();
                 return null; // the window is gone
             }
         }

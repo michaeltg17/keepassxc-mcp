@@ -38,7 +38,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     // the window, not on a stream. Every prompt goes through ApproverConsole: one key, masked echo, and a
     // piped stdin was already refused before this point
     // (Cli/Preflight.HumanAtATerminal, from Cli/PromoteCommand.cs).
-    private readonly ConsoleUi ui = ConsoleUi.ForStderr();
+    private readonly ConsoleUi ui = ConsoleUi.ForHuman();
 
     // Constructed with the run, used once — in CommitPromotionAsync, after the verification has passed:
     // flushing staging is the last thing that may change anything.
@@ -181,7 +181,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
         ui.Line();
         var confirmPrompt = $"Merge these {request.Entries.Count} entries into {cfg.MainVaultPath}? [y/N] ";
         ui.PromptBox(confirmPrompt, "y merge · n keep staging · ctrl+c abort");
-        if (ApproverConsole.Confirm(ui.Rich ? "" : confirmPrompt)) return null;
+        if (ApproverConsole.Confirm(ui, ui.Rich ? "" : confirmPrompt)) return null;
 
         ui.Line("Denied. Staging and vault untouched; request kept.", Tone.Warning);
         return Promoter.Exit.Denied;
@@ -300,7 +300,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// <c>Enter password to unlock …</c> prompts arrive on stderr, not in the diff. The filter is kept as a
     /// guard for a build where they were not, and removing it would be a behaviour change with no evidence.</summary>
     private static void PrintDryRunDiff(CliResult dryRun) =>
-        ConsoleUi.ForStdout().Diff(dryRun.StdOut
+        ConsoleUi.ForScript().Diff(dryRun.StdOut
             .Replace("\r\n", "\n", StringComparison.Ordinal)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Where(line => !line.TrimStart().StartsWith("Enter password to unlock", StringComparison.Ordinal))

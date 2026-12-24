@@ -34,13 +34,13 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
     case "console-probe":
         return RunConsoleProbe();
     case "version" or "--version" or "-v":
-        Console.WriteLine($"keepassxc-mcp {AppInfo.Version}");
+        ConsoleUi.ForScript().Line($"keepassxc-mcp {AppInfo.Version}");
         return 0;
     case "help" or "-h" or "--help":
-        UsageText.Print(ConsoleUi.ForStderr());
+        UsageText.Print(ConsoleUi.ForHuman());
         return 0;
     default:
-        var unknown = ConsoleUi.ForStderr();
+        var unknown = ConsoleUi.ForHuman();
         unknown.Line($"Unknown mode: {args[0]}", Tone.Error);
         UsageText.Print(unknown);
         return 2;
@@ -63,7 +63,7 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
 // language element — the compiler says so, CS1587.)
 static int RunConsoleProbe()
 {
-    var ui = ConsoleUi.ForStdout();
+    var ui = ConsoleUi.ForScript();
     using (var outer = ui.Section("OuterCard"))
     {
         outer.Kv("before", "row-outside", 8);

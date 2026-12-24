@@ -28,7 +28,7 @@ internal static class ReaderVerb
         {
             if (!int.TryParse(s, out serverPid))
             {
-                ConsoleUi.ForStderr().Line("--server expects a numeric pid.", Tone.Error);
+                ConsoleUi.ForHuman().Line("--server expects a numeric pid.", Tone.Error);
                 return 2;
             }
         }
@@ -36,8 +36,10 @@ internal static class ReaderVerb
         Console.CancelKeyPress += (_, e) =>
         {
             e.Cancel = true;
-            Console.Error.WriteLine();
-            Console.Error.WriteLine("Closed (Ctrl+C). Nothing was ever read or written.");
+            // The same shape as `promote` (#84): one plain line on the human channel, through the writer the
+            // window is already using — this runs while that window may be mid-render, so no surface is built.
+            ConsoleUi.PlainHumanLine();
+            ConsoleUi.PlainHumanLine("Closed (Ctrl+C). Nothing was ever read or written.");
             Environment.Exit(0);
         };
 
@@ -52,12 +54,12 @@ internal static class ReaderVerb
         var result = ApproverLauncher.TryOpenReaderWindow(serverPid: 0); // CLI-launched: no orphan watch, idles out
         if (result.Launched)
         {
-            var ui = ConsoleUi.ForStdout();
+            var ui = ConsoleUi.ForScript();
             ui.Line($"Reader window opened: {result.Detail}", Tone.Success);
             ui.Line("Type the master password once in that window; reads are served until it closes.", Tone.Faint);
             return 0;
         }
-        ConsoleUi.ForStderr().Line("Could not open a reader window: " + result.Detail, Tone.Error);
+        ConsoleUi.ForHuman().Line("Could not open a reader window: " + result.Detail, Tone.Error);
         return 1;
     }
 }
