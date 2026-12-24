@@ -65,6 +65,13 @@ Read before making changes in this repo.
   contract: `Console.IsErrorRedirected` is refused beside the stdin check (#82), because that stream
   carries the narration and the prompts, so a redirected transcript leaves nothing to answer — and
   only the prompt stream decides this, since a redirect of stdout leaves the window on screen.
+ - A window's **Ctrl+C is answered inside the mode's own run**, where the state that decides the answer lives:
+   which closing sentence is true (a reader that served reads must not say nothing was ever read), and what
+   has to be finished first (that session's copy timer, its own session record). The exit stays immediate — a
+   window blocked at a password prompt cannot observe a cancellation token, the prompt loop keeps its own
+   contract — but an immediate `Environment.Exit` in a CLI verb is how this went wrong once (#86, found by the
+   pty tests): it works from every state and skips the shutdown every other exit path runs. Keep the handler
+   in the run.
 - After each release and after updating the installed binary, run the real-vault manual
   verification in `MANUAL_TEST.md` — the automated suite never touches a real vault or a
   real human at a password prompt; that drill does.

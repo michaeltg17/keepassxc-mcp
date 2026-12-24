@@ -120,16 +120,22 @@ Ctrl+C stays as a probe, in **a terminal you opened yourself** — not merely a 
 - at a `promote` **password** prompt, after typing it wrong as many times as you like: the window is
   still asking (it never numbers the tries and it never gives up by itself), and Ctrl+C there ends the
   run — exit 130, staging, the pending request and the vault exactly as they were;
-- in a `reader` window: the window closes. Afterwards `status` must say `reader session  : none`, and
-  the next read must answer plainly that no session is open — a reader that ends in any way must leave
-  nothing that could be mistaken for a live one.
+- in a `reader` window **still at its password prompt**: `Closed (Ctrl+C). Nothing was ever read or
+  written.`, exit 0, and afterwards `status` says `reader session  : none`;
+- in a `reader` window **that has served reads**: the sentence must match what the session did —
+  `Closed (Ctrl+C). The read session is over; nothing was ever written to your main vault.` — and
+  nothing may be left that looks like a session: not in `status`, not to the next read, not as a file.
+  (Before `#86` this state printed the first sentence, which was false, and left its session record on
+  disk);
+- in a `reader` window **with a copy still counting down on your clipboard**: it must say it is clearing
+  that copy now, and once it is gone the clipboard must not still hold that value and nothing that
+  session started may still be running to change your desktop afterwards.
 
-If Ctrl+C does nothing at all, that is the terminal, not the app: an embedded pane, an elevated console,
-or a Windows desktop ConPTY (measured) may not deliver the interrupt, and the suite says the same thing
-about its own hosts. So the reader's Ctrl+C exit is one of the few things only you can see: whether it
-still prints an honest session summary, and whether any line it prints ("Nothing was ever read or
-written") is actually true of the session you just had. If you served reads before pressing it, that
-sentence deserves a sceptical look.
+The suite drives all three (`ReaderTests.Reader_CtrlC…`) on any terminal that hands the interrupt to the
+child — a POSIX pty does, and so does the GitHub Windows runner's ConPTY. If Ctrl+C does nothing at all
+in *your* window, that is the terminal, not the app: an embedded pane, an elevated console, or a Windows
+desktop ConPTY (measured) may not deliver the interrupt. What stays yours to check is the delivery itself
+and the sentence in front of you: does it match the session you just had?
 
 ## 6. How it looks, in a real terminal
 
@@ -159,7 +165,8 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
       Recycle Bin group after a promote
 - [ ] every close route was answered honestly: a polite reader close prints a true summary, a killed
       window leaves nothing that looks like a session, a mid-flow approver close changes nothing; the
-      Ctrl+C probe was run in a terminal you opened
+      Ctrl+C probe was run in a terminal you opened, in all three reader states: at the password prompt,
+      after it served reads, and with a copy still counting down
 - [ ] a window whose transcript you redirected (`keepassxc-mcp reader 2>transcript.txt`) hands your prompt
       back at once with the reason in that file — not a blank screen holding a cursor for a question that
       went to the file (`#82`; the suite proves the exit code and the words, you are looking at your screen)
@@ -176,7 +183,7 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
 | stage/list/promote receipts, the manifest, the dry-run diff, merge + post-merge verification (including the merged entry's password arriving byte-for-byte, read back through a second keepassxc-cli child), the staging flush, the exit contract (a password typed wrong as often as the human likes, closed input at the password prompt, `n` at the confirm, no pending request, Ctrl+C as a no-op), external-edit warnings, entry UUIDs surviving a promote | `PromoteCliTests`, `McpE2ETests`, `MergeUuidStabilityTests` |
 | remove → re-stage: the entry really vanishes — the discard clears the staging Recycle Bin, so no copy is parked anywhere — and the same path comes back live, with no supersede claimed, both at a group path and at the **vault root with no group**; what the CLI does with a copy a raw `keepassxc-cli rm` leaves in the bin (a single-segment name at the root resolves to it — the create is refused, and `edit` writes the value into the parked copy — while a group-qualified name never reaches it), and the one answer that changed under `#63`: re-staging a **root-level** name that has such a parked copy now ends in an error naming the path, not a silent delete-and-recreate (`#64` and `#63`) | `StagedRemoveTests` |
 | the four ingest origins and their provenance tags, generate/rotate, exposure counts, `audit` and its dismiss, and receipts and `provenance.json` carrying no value, length or hash of one | `SecretFlowsTests`, `McpSecretToolsTests` |
-| the reader session: search returning paths only, no password line, protocol files value-free, the close summary naming every search and entry it answered, the password prompt asking again after every wrong answer (no cap, no counter) and closed input leaving no session, the identity banner, a window killed at the OS level leaving a stale session file, that a dead window never blocks a new one, the idle timeout and an out-of-range `readerIdleMinutes` | `ReaderTests`, `ReaderProtocolFilesTests`, `WindowVerbTests`, `ConsentKeystrokeTests` |
+| the reader session: search returning paths only, no password line, protocol files value-free, the close summary naming every search and entry it answered, the password prompt asking again after every wrong answer (no cap, no counter) and closed input leaving no session, the identity banner, a window killed at the OS level leaving a stale session file, that a dead window never blocks a new one, the idle timeout and an out-of-range `readerIdleMinutes`, and the Ctrl+C exit in all three states (at the password prompt, after real reads, and with a copy still counting down: exit 0, no session record left, and a running copy ended by the window itself) | `ReaderTests`, `ReaderProtocolFilesTests`, `WindowVerbTests`, `ConsentKeystrokeTests` |
 | the copy and pipe permission contract at the prompt: no ask no copy, `y`/`a`/`n`, keys that are not answers, a standing yes never re-asked, a re-ask naming what it replaces, silence deciding nothing | `CopyConsentTests`, `ConsentKeystrokeTests` |
 | the clipboard mechanics: the value on the real clipboard and nowhere the agent can read, the newest copy owning the clear timer, a close ending a running copy, and a clear whose deadline passes while a permission question is open being logged at that moment rather than after the answer (`#85`) | `ClipboardCopyTests` |
 | the pipe flow: permission for that exact command, the value masked in the child's output, a run spending a one-time permission, an unknown program answered honestly | `PipeFlowTests` |

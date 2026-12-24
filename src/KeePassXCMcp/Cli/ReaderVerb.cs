@@ -33,15 +33,9 @@ internal static class ReaderVerb
             }
         }
 
-        Console.CancelKeyPress += (_, e) =>
-        {
-            e.Cancel = true;
-            // The same shape as `promote` (#84): one plain line on the human channel, through the writer the
-            // window is already using — this runs while that window may be mid-render, so no surface is built.
-            ConsoleUi.PlainHumanLine();
-            ConsoleUi.PlainHumanLine("Closed (Ctrl+C). Nothing was ever read or written.");
-            Environment.Exit(0);
-        };
+        // Ctrl+C in this window is answered by the reader run itself (#86), not here: what the window must
+        // leave behind - its copy timer, its own session record, and which closing sentence is true - is state
+        // that only that run has. This verb only starts the window and reports its exit code.
 
         // The idle timeout comes from config: the window that advertises "idle timeout N min" is then the
         // window that closes after N minutes. The reader-window paths (vault_reader_open, reader-window)

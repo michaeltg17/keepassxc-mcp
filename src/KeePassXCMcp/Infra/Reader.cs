@@ -253,9 +253,11 @@ public static class ReaderRunner
     /// 1. the main-vault password's name. It arrives from the prompt below and is handed to exactly two things —
     ///    the command serving, and the session-end cleanup that stops a `clip` child with it. The summary, which
     ///    is what a human reads to learn what the session exposed, cannot see it at all.
-    /// 2. the <c>try</c>/<c>finally</c> around the session. Its <c>finally</c> runs on EVERY exit (close, idle,
-    ///    orphan guard, Ctrl+C), and that is the window's promise: every copy and every clear either happened
-    ///    while this window was open to say so, or is finished before the window closes.</summary>
+    /// 2. the <c>try</c>/<c>finally</c> around the session. Its <c>finally</c> runs on every exit that unwinds
+    ///    (close, idle, orphan guard), and Ctrl+C reaches the same shutdown from <see cref="ReaderSessionRun.OnInterrupted"/>
+    ///    before it exits the process. Either way the window's promise holds: every copy and every clear either
+    ///    happened while this window was open to say so, or is finished before the window closes, and no session
+    ///    record of this window's is left behind.</summary>
     private sealed class ReaderSessionRun(VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli, int serverPid, int idleMinutes)
     {
         // stderr carries the session's whole log — every ask, allow, copy, clear and refusal is written here on
@@ -273,8 +275,23 @@ public static class ReaderRunner
         private DateTimeOffset openedUtc;
         private int readsServed;
 
+        // Set the moment this window publishes itself as the live session, and read by the interrupt handler
+        // below: it is what tells that handler which of the two states the window is in, and therefore which
+        // sentence is true to print. It stays true after a normal close on purpose - "this window did have a
+        // session" is a fact about its whole life, and a sentence must not claim a window read nothing when it
+        // read plenty a moment ago. The password is the same value the session holds anyway: this process,
+        // never the config dir, never the protocol files.
+        private bool _sessionOpened;
+        private string? _sessionPassword;
+        private int _interrupted;
+
         public async Task<int> RunAsync(CancellationToken ct)
         {
+            // This window's Ctrl+C is answered here rather than by the CLI verb, because everything it has to
+            // leave behind is state only this run holds: whether a session was ever opened (the sentence the
+            // window prints says exactly that), this window's own copy timers, and its own session record.
+            Console.CancelKeyPress += OnInterrupted;
+
             await PrintWindowIntroAsync(ct).ConfigureAwait(false);
 
             // Both refusals come BEFORE a master key is asked for, so nobody types one into a window that was
@@ -287,6 +304,7 @@ public static class ReaderRunner
 
             try
             {
+                _sessionPassword = password;
                 OpenSessionFile();
                 PrintSessionOpenedBanner();
                 return await ServeSessionAsync(password, ct).ConfigureAwait(false);
@@ -298,7 +316,52 @@ public static class ReaderRunner
             finally
             {
                 await FinishSessionAsync(password).ConfigureAwait(false);
+                _sessionPassword = null; // no session of this window's is live from here on
             }
+        }
+
+        /// <summary>Ctrl+C in this window: the one place that answers it, and the reason the answer is here is
+        /// that both halves of it need state this run owns - see the field it reads.
+        ///
+        /// It ends the process itself instead of unwinding, and that is deliberate: a person who presses
+        /// Ctrl+C while the window is blocked at the password prompt gets an answer immediately, and the
+        /// prompt loop keeps its own contract (#66: it does not watch a cancellation token). So the shutdown
+        /// this window promises has to happen before the exit, here, which is exactly what was missing before
+        /// #86's tests: the interrupt was answered in the CLI verb by an immediate exit, so a session that had
+        /// served real reads left its record on disk and left its `clip` timer running after the window that
+        /// promised to own it had gone.
+        ///
+        /// The sentence matches the state. A window that never unlocked really has read nothing; a window that
+        /// has served reads must not claim otherwise, so it says the session is over - and in both states
+        /// nothing was ever written, which is what a read session can promise either way.</summary>
+        private void OnInterrupted(object? _, ConsoleCancelEventArgs e)
+        {
+            e.Cancel = true; // this handler ends the process, so the runtime must not do it first
+            if (Interlocked.Exchange(ref _interrupted, 1) != 0) return; // a second Ctrl+C while the first is finishing
+
+            var hadSession = _sessionOpened;
+            var password = _sessionPassword; // null when the normal shutdown has already run
+            if (password is not null)
+            {
+                // Bounded already: finishing a copy waits at most for its own 15 s deadline, and a clear that
+                // does not finish in time is reported by the window in its own words. The exit must still
+                // happen, so nothing here may throw on the way out.
+                try
+                {
+                    FinishSessionAsync(password).GetAwaiter().GetResult();
+                }
+                catch (Exception ex)
+                {
+                    ConsoleUi.PlainHumanLine("The session could not be closed cleanly: " + ex.GetType().Name);
+                }
+            }
+            RemoveOwnSessionRecord(); // idempotent and ownership-guarded, so an exit path cannot skip it
+
+            ConsoleUi.PlainHumanLine();
+            ConsoleUi.PlainHumanLine(hadSession
+                ? "Closed (Ctrl+C). The read session is over; nothing was ever written to your main vault."
+                : "Closed (Ctrl+C). Nothing was ever read or written.");
+            Environment.Exit(0);
         }
 
         /// <summary>Who is asking, and what this window can and cannot do — the capability list is stated up
@@ -377,6 +440,7 @@ public static class ReaderRunner
                 ServerPid = serverPid,
             });
             openedUtc = DateTimeOffset.UtcNow;
+            _sessionOpened = true; // from this line on, this window has a session to clean up
         }
 
         /// <summary>What a human needs before the first ask arrives: that the session is open, how long it stays
@@ -393,8 +457,9 @@ public static class ReaderRunner
         /// <summary>The session itself: poll the protocol files and answer what arrives, until the human or the
         /// agent closes it, the idle timeout passes, the server that started this window is gone (orphan guard),
         /// or Ctrl+C ends the window. The three closes that happen on purpose say so and print the summary first;
-        /// Ctrl+C is not one of them — it is the <c>OperationCanceledException</c> in <see cref="RunAsync"/>, and
-        /// that path prints no summary because the window is gone mid-sentence.</summary>
+        /// Ctrl+C is not one of them - it is answered in <see cref="OnInterrupted"/>, which prints no summary
+        /// because the window is going away mid-sentence, but still ends this window's copy and removes its own
+        /// session record before it exits.</summary>
         private async Task<int> ServeSessionAsync(string password, CancellationToken ct)
         {
             var lastActivity = DateTimeOffset.UtcNow;
@@ -508,20 +573,27 @@ public static class ReaderRunner
                 s.Line("each run had the password on its standard input only, and its output was masked", Tone.Muted);
         }
 
-        /// <summary>The last thing the session does, on EVERY exit (close, idle, orphan guard, Ctrl+C): no
-        /// `clip` child of this session may still be running when it goes. Stopping them here is what keeps the
-        /// window's promise true — every copy and every clear either happened while this window was open to say
-        /// so, or is finished here, before the window closes. Then this window removes its own session record —
-        /// and only its own, in case another reader opened after this one's last check (a session file that
-        /// names a different pid stays for that window to clean up).</summary>
+        /// <summary>The last thing the session does, on every exit that unwinds (close, idle, orphan guard) and
+        /// from the interrupt handler: no `clip` child of this session may still be running when it goes.
+        /// Stopping them here is what keeps the window's promise true - every copy and every clear either
+        /// happened while this window was open to say so, or is finished here, before the window closes. Then
+        /// this window removes its own session record - and only its own, in case another reader opened after
+        /// this one's last check (a session file that names a different pid stays for that window to clean
+        /// up).</summary>
         private async Task FinishSessionAsync(string password)
         {
             await copies.FinishAtSessionEndAsync(cli, cfg, password, ui).ConfigureAwait(false);
-            if (File.Exists(paths.ReaderSessionFile))
-            {
-                var owned = ReaderProtocol.TryReadAtomic<ReaderSession>(paths.ReaderSessionFile)?.Pid == Environment.ProcessId;
-                if (owned) File.Delete(paths.ReaderSessionFile);
-            }
+            RemoveOwnSessionRecord();
+        }
+
+        /// <summary>One rule, used by every way this window ends: the session record goes away only if it names
+        /// THIS process. A record belonging to a different reader stays for that window to remove, and deleting
+        /// it here would tell that window's agent client that its session is over when it is not.</summary>
+        private void RemoveOwnSessionRecord()
+        {
+            if (!File.Exists(paths.ReaderSessionFile)) return;
+            var owned = ReaderProtocol.TryReadAtomic<ReaderSession>(paths.ReaderSessionFile)?.Pid == Environment.ProcessId;
+            if (owned) File.Delete(paths.ReaderSessionFile);
         }
     }
 

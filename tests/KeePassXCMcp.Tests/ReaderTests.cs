@@ -199,6 +199,170 @@ public class ReaderTests
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
 
+    /// <summary>The other way a reader window is stopped by a person: Ctrl+C. Card #86 — this is the exit path
+    /// the release shipped with no automated coverage at all (its promote twin has had one since the pty suite
+    /// landed). What is being pinned is not a message but a safety claim: the reader holds the main-vault
+    /// password for its whole life, so "Ctrl+C ends it and leaves nothing that looks like a session" is today
+    /// checked only by a human at a keyboard (MANUAL_TEST.md).
+    ///
+    /// Both states are driven, because they are different states: a window still at its password prompt never
+    /// opened anything, and a window that has served real reads is holding a live session and a password. The
+    /// same platform honesty as the promote twin: this desktop host's ConPTY does not deliver the interrupt to
+    /// the child, so the test says which host could not perform the gesture, and the Linux leg (and the CI
+    /// Windows runner's ConPTY) drives it for real.</summary>
+    [RequiresPtyFact]
+    public async Task Reader_CtrlCAtThePasswordPrompt_ClosesInItsOwnWords_LeavesNoSession()
+    {
+        //Given a reader window at its master-password prompt, having honestly refused one wrong answer — the
+        // state a person is in when they decide to stop, and the same state the closed-input case above reaches
+        // by a different ending.
+        using var h = await VaultHarness.CreateAsync();
+        using var window = await PtyTerminal.StartReaderAsync(h);
+
+        await window.WaitUntilShownAsync(PtyTerminal.EnterGate, "the reader's Enter gate", 60);
+        await window.PressAsync("\r");
+        await window.WaitUntilShownAsync(PtyTerminal.PasswordPrompt, "the master-password prompt", 30);
+        await window.PressAsync("totally-wrong-reader-password\r");
+        await window.WaitUntilShownAsync("Attempt failed", "the honest answer to a wrong password", 30);
+
+        //When the human gives up: Ctrl+C in the window.
+        await window.PressCtrlCAsync();
+
+        if (!await window.WaitUntilShownOrEndAsync("Closed (Ctrl+C)", "the window taking the interrupt", 20))
+            // Same measured fact as PromoteCliTests.GivingUpAtThePasswordPrompt_CtrlCAbortsAsNoOp spells out:
+            // on this desktop host, writing 0x03 into the ConPTY reaches the child as neither a key nor a
+            // console signal, so there is no gesture for the app to answer — while a POSIX pty with ISIG
+            // delivers SIGINT, and so does the ConPTY of the CI Windows runner. The skip names the host, never
+            // "Windows", and MANUAL_TEST.md keeps the real terminal emulator's own probe.
+            Assert.Skip("this host's pty does not deliver Ctrl+C to the child: nothing arrived to be answered");
+
+        //Then: exit 0 — an interrupted read session did nothing wrong, so the mode reports success, which is
+        // also what `Reader`'s own success path returns.
+        window.WaitForExit(30_000).Should().BeTrue("a window whose human gave up ends");
+        window.ExitCode.Should().Be(0, "an interrupted read session is not an error, and nothing was written");
+
+        //Then: this mode's own words, in its own voice. "Aborted… Staging and vault untouched" is promote's
+        // sentence — a read session has no staging vault and no pending request, so it says the reader thing
+        // instead (#53 keeps the per-mode endings apart on purpose).
+        (await window.LogAtExitAsync()).Should()
+            .Contain("Closed (Ctrl+C). Nothing was ever read or written.");
+
+        //Then: and nothing is left that an agent could mistake for a session — no live session, no session file,
+        // so the next read answers plainly that none is open, and no orphan guard is holding one.
+        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("a reader that never unlocked has no session");
+        File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
+    }
+
+    /// <summary>The state the safety claim is really about: a window that has served reads, so it holds the
+    /// main-vault password and an open session the agent is using. Interrupting THAT window must end the
+    /// session, not just the process. This is the test that failed against the old code: the process exited,
+    /// the record did not.</summary>
+    [RequiresPtyFact]
+    public async Task Reader_CtrlCAfterARealRead_EndsTheSession_LeavesNothingLive()
+    {
+        //Given a reader session that has really served a read.
+        using var h = await VaultHarness.CreateAsync();
+        const string secret = "reader-interrupted-secret-11";
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
+        var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+            "Inbox/Interrupted", new Secret(secret), "reader notes", "svc-user", "https://example.test");
+        Assert.True(add.Success, add.FailureSummary);
+
+        using var window = await PtyTerminal.StartReaderAsync(h);
+        await window.OpenReaderSessionAsync(h);
+
+        var search = await ReaderClient.SendAsync(h.Paths, "search", "Interrupted", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        Assert.True(search.Ok, search.Error);
+        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeTrue("the window has a live session to interrupt");
+
+        //When the human interrupts that window with Ctrl+C.
+        await window.PressCtrlCAsync();
+
+        if (!await window.WaitUntilShownOrEndAsync("Closed (Ctrl+C)", "the window taking the interrupt", 20))
+            Assert.Skip("this host's pty does not deliver Ctrl+C to the child: nothing arrived to be answered");
+
+        //Then: the session ends — exit 0 (nothing wrong happened), and no live session and no session file
+        // afterwards, which is the whole point of the card: nothing keeps the vault unlocked or looks alive.
+        window.WaitForExit(30_000).Should().BeTrue("Ctrl+C ends the window that was serving reads");
+        window.ExitCode.Should().Be(0);
+        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("an interrupted session is not a live one");
+        File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
+
+        //Then: the window names the interrupt as what ended it, and says what is true in THIS state: a session
+        // was open, so it does not claim nothing happened. Before #86's test, this state printed the same
+        // sentence as the prompt state ("Nothing was ever read or written"), which is false here.
+        (await window.LogAtExitAsync()).Should()
+            .Contain("Closed (Ctrl+C). The read session is over; nothing was ever written to your main vault.");
+    }
+
+    /// <summary>The third thing a person's Ctrl+C must not leave behind: a copy this window started, still
+    /// counting down on the desktop after the window that promised to own it is gone. Same root cause as the
+    /// session record above - the interrupt used to exit the process before any of the session's shutdown ran -
+    /// and the claim is the one <c>ClipboardCopyTests.Close_WhileACopyIsStillCounting…</c> makes for the
+    /// requested close, now made for the interrupted one.</summary>
+    [RequiresPtyFact]
+    public async Task Reader_CtrlCWhileACopyIsStillCounting_EndsThatCopy_LeavesNothingRunning()
+    {
+        if (!ClipboardProbe.Available)
+            Assert.Skip("this host has no desktop clipboard to leave clean: " + ClipboardProbe.Why);
+
+        //Given a reader session that has been allowed to copy one entry, and a copy still counting down
+        // (30 s - far longer than anything here takes, so a clipboard that goes empty was cleared by the
+        // interrupt, not by its own deadline).
+        using var h = await VaultHarness.CreateAsync();
+        const string entry = "Inbox/CopyInterrupted";
+        var secret = "copy-interrupted-" + Guid.NewGuid().ToString("n");
+        await ClipboardHarness.AddMainEntryAsync(h, entry, secret);
+
+        using var window = await PtyTerminal.StartReaderAsync(h);
+        await window.OpenReaderSessionAsync(h);
+
+        var ask = ClipboardHarness.AskAsync(h, entry);
+        // The prompt's own key line is what proves the question is open; ConsentKeystrokeTests and
+        // ClipboardHarness wait on the same words, each holding its own copy of the marker.
+        await window.WaitUntilAsync(t => t.Contains("changes nothing", StringComparison.Ordinal),
+            "the copy-permission prompt and its key line", 30);
+        await window.PressAsync("a"); // for the session, so the copy itself asks nothing further
+        (await ask).Output.Should().Be(ReaderProtocol.GrantName(CopyGrant.Session));
+
+        var started = DateTime.UtcNow;
+        var copy = await ClipboardHarness.CopyAsync(h, entry, ttlSeconds: 30).ConfigureAwait(false);
+        Assert.True(copy.Ok, copy.Error);
+        copy.Output.Should().Be("30");
+        (await ClipboardHarness.WaitClipboardAsync(t => string.Equals(t, secret, StringComparison.Ordinal), 10)
+            .ConfigureAwait(false))
+            .Should().BeTrue("the copy the session started is on the clipboard and still counting down");
+
+        //When the human interrupts that window while its copy is still counting.
+        await window.PressCtrlCAsync().ConfigureAwait(false);
+        if (!await window.WaitUntilShownOrEndAsync("Closed (Ctrl+C)", "the window taking the interrupt", 20).ConfigureAwait(false))
+        {
+            // A skip must not leave a 30 s copy timer on somebody else's desktop - that is the defect this
+            // test is about, arriving as an unrelated later test's clipboard being wiped. The window is still
+            // there, so close it the polite way, which ends its copy too.
+            await ClipboardHarness.CloseAsync(h).ConfigureAwait(false);
+            Assert.Skip("this host's pty does not deliver Ctrl+C to the child: nothing arrived to be answered");
+        }
+
+        //Then: the window ends its own copy, in front of the human, instead of leaving the timer to change the
+        // desktop after it is gone. Two parts, like ClipboardCopyTests states the same claim for a polite close.
+        window.WaitForExit(30_000).Should().BeTrue("Ctrl+C ends the window and what it started");
+        window.ExitCode.Should().Be(0);
+        (await window.LogAtExitAsync().ConfigureAwait(false)).Should()
+            .Contain("this session is ending").And.Contain("clearing that copy now"); // two parts: the drawn sentence between them has an em dash
+
+        //Then: the value really is off the desktop, and nothing this session started is still alive to put it
+        // back or clear it later - what a human would otherwise notice as their clipboard changing by itself.
+        (await ClipboardHarness.WaitClipboardAsync(t => !string.Equals(t, secret, StringComparison.Ordinal), 10).ConfigureAwait(false))
+            .Should().BeTrue("an interrupted copy must not outlive the window that started it");
+        ClipboardHarness.CopyChildrenAlive(h, started).Should().BeEmpty(
+            "the reader left a copy timer running after the interrupt ended it");
+
+        //Then: and the session is gone from the protocol too.
+        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse();
+        File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
+    }
+
     [RequiresPtyFact]
     public async Task Reader_OrphanGuard_ExitsWhenServerPidGone()
     {
