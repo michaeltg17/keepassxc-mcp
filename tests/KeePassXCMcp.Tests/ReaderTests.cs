@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using KeePassXCMcp.Infra;
 
 namespace KeePassXCMcp.Tests;
@@ -383,6 +385,220 @@ public class ReaderTests
         window.ExitCode.Should().Be(0);
         (await window.LogAtExitAsync()).Should().Contain("orphan guard");
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
+    }
+
+    /// <summary>#88, the mechanism: a request names the pid of the server that wrote it, and the guard follows
+    /// that process instead of the one this window was launched for. The card's shape, with the request written
+    /// raw so the pid in it is exactly the one the test controls: a live agent-server process, and a launch
+    /// argument that is already dead.</summary>
+    [RequiresPtyFact]
+    public async Task Reader_OrphanGuard_ReHomesToTheLiveServerThatAsked_ThenEndsWithIt()
+    {
+        //Given an entry to be found, and an agent-server process that is alive but has asked for nothing yet.
+        using var h = await VaultHarness.CreateAsync();
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/RehomedProbe", "rehomed-value");
+        using var otherServer = StartQuietAgentServer(h);
+
+        //Given a request already in the queue carrying that live pid, and this window launched for a server
+        // that is already gone (the launch argument is a pid that does not exist). The request is written
+        // before the session opens on purpose: it has to be there before the guard's first tick can truthfully
+        // say nobody is talking to this window.
+        var probeId = ProtocolProbe.AskRaw(h.Paths, "search", "RehomedProbe", otherServer.Id);
+        using var window = await PtyTerminal.StartAsync(h, "reader", extraArgs: ["--server", "999999"]);
+
+        //When the human unlocks it.
+        await window.OpenReaderSessionAsync(h);
+
+        //Then: the request was served — a request whose sender is alive is not skipped because the launch
+        // argument names a dead process.
+        var answer = await ProtocolProbe.AnswerAsync(h.Paths, probeId);
+        answer.Should().NotBeNull("the window serves the request that named a live server");
+        answer!.Ok.Should().BeTrue(answer.Error);
+        answer.Output.Should().Contain("Inbox/RehomedProbe");
+
+        //Then: the guard follows that process, and the record on disk says so. A stale pid in that file is
+        // what made everything that reads it next - this window's own next tick, another agent - wrong.
+        ReaderProtocol.TryGetLiveSession(h.Paths, out var record).Should().BeTrue("the session is still live");
+        record.ServerPid.Should().Be(otherServer.Id, "the record names the live server that asked, not the launch argument");
+
+        //Then: and the window says what it decided, in its own transcript - that line is the human's only
+        // witness of who is keeping this window open now.
+        await window.WaitUntilAsync(t => t.Contains("now watches server pid", StringComparison.Ordinal),
+            "the window naming the server it re-homed its guard to", 30);
+
+        //When that last live server goes away.
+        otherServer.Kill(entireProcessTree: true);
+        otherServer.WaitForExit(10_000).Should().BeTrue("the test's own server process ended");
+
+        //Then: the guard keeps its teeth. A window no agent is talking to does not sit unlocked.
+        window.WaitForExit(60_000).Should().BeTrue("no agent session is left using this window");
+        window.ExitCode.Should().Be(0);
+        (await window.LogAtExitAsync()).Should().Contain("orphan guard");
+        File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
+    }
+
+    /// <summary>#88, the failure it is for: two agent sessions share one reader window (one reader per config),
+    /// and the session that OPENED it must not be the one whose exit ends it. Driven the way an agent really
+    /// works - a real second MCP server over stdio, and a real process killed at the OS level.</summary>
+    [RequiresPtyFact]
+    public async Task Reader_OrphanGuard_KeepsTheWindowForTheSessionStillUsing_WhenTheOneThatOpenedItGoes()
+    {
+        //Given a reader window opened for one agent server (its pid is the launch argument), and an entry.
+        using var h = await VaultHarness.CreateAsync();
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/SharedWindowProbe", "shared-window-value");
+        using var opener = StartQuietAgentServer(h);
+        using var window = await PtyTerminal.StartAsync(h, "reader",
+            extraArgs: ["--server", opener.Id.ToString(CultureInfo.InvariantCulture)]);
+        await window.OpenReaderSessionAsync(h);
+
+        //Given: at first this window belongs to the session that opened it - that is what the record says.
+        ReaderProtocol.TryGetLiveSession(h.Paths, out var record).Should().BeTrue("the session is live");
+        record.ServerPid.Should().Be(opener.Id, "the launch argument is the watch until something changes it");
+
+        //When a SECOND agent session - a real MCP server over the real stdio transport - asks for a read.
+        await using var second = await ClipboardHarness.ConnectAsync(h);
+        var firstSearch = ClipboardHarness.Text(await second.CallToolAsync("vault_search",
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["term"] = "SharedWindowProbe" }));
+
+        //Then: it is answered, and the record has moved off the opener. The exact pid is asserted as a live
+        // process rather than copied from the SDK's transport: what matters is that the watch no longer rests
+        // on a pid that is about to die.
+        firstSearch.Should().Contain("Inbox/SharedWindowProbe");
+        ReaderProtocol.TryGetLiveSession(h.Paths, out record).Should().BeTrue("the session is still live");
+        record.ServerPid.Should().NotBe(opener.Id, "another session's request re-homed the guard");
+        Process.GetProcessById(record.ServerPid).HasExited.Should().BeFalse("the pid in the record is a live session");
+
+        //When the session that OPENED the window ends. This is the defect: with the guard tied to the opener,
+        // every other session lost the window and a human pressed Enter and typed the master password again.
+        opener.Kill(entireProcessTree: true);
+        opener.WaitForExit(10_000).Should().BeTrue("the test's own server process ended");
+
+        //Then: the window is still open - and the session that is using it still gets its answers.
+        window.WaitForExit(5_000).Should()
+            .BeFalse("a window another agent session is using does not die with the one that opened it");
+        var secondSearch = ClipboardHarness.Text(await second.CallToolAsync("vault_search",
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["term"] = "SharedWindowProbe" }));
+        secondSearch.Should().Contain("Inbox/SharedWindowProbe");
+
+        //When that session goes too - nobody is talking to this window any more.
+        await second.DisposeAsync(); // its server process ends with its client
+
+        //Then: the property that was never relaxed. The window ends by itself, says why, and leaves nothing
+        // live behind: an unlocked master password with nobody able to ask it anything is still not allowed.
+        window.WaitForExit(60_000).Should().BeTrue("the last agent session going is what ends the window");
+        window.ExitCode.Should().Be(0);
+        (await window.LogAtExitAsync()).Should().Contain("orphan guard");
+        File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
+    }
+
+    /// <summary>#88, the other direction: a window a person opened themselves (`keepassxc-mcp reader`, no
+    /// `--server`) is not put under an orphan watch by the fact that an agent happens to use it. The card's
+    /// re-homing must follow the sessions of a window the agent opened, and must never create a watch nobody
+    /// asked for - otherwise closing a laptop's agent would close a window a human is sitting at.</summary>
+    [RequiresPtyFact]
+    public async Task Reader_OrphanGuard_AgentsNeverStartTheWatchOnAHumanOpenedWindow()
+    {
+        //Given an entry, a live agent-server process, and a request carrying its pid - and this window started
+        // with no --server at all, which is what `keepassxc-mcp reader` does.
+        using var h = await VaultHarness.CreateAsync();
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/HumanWindowProbe", "human-window-value");
+        using var agent = StartQuietAgentServer(h);
+        var probeId = ProtocolProbe.AskRaw(h.Paths, "search", "HumanWindowProbe", agent.Id);
+        using var window = await PtyTerminal.StartReaderAsync(h);
+
+        //When the human unlocks it and the request is served.
+        await window.OpenReaderSessionAsync(h);
+        var answer = await ProtocolProbe.AnswerAsync(h.Paths, probeId);
+        answer.Should().NotBeNull("a human's window does answer an agent's read");
+        answer!.Ok.Should().BeTrue(answer.Error);
+        answer.Output.Should().Contain("Inbox/HumanWindowProbe");
+
+        //Then: nothing was adopted. The record still names no server, which is the window saying "I belong to
+        // the person at this keyboard" - the same answer `status` and a second `vault_reader_open` read.
+        ReaderProtocol.TryGetLiveSession(h.Paths, out var record).Should().BeTrue("the session is live");
+        record.ServerPid.Should().Be(0, "an agent's request never puts a human's window under a watch");
+
+        //When that agent process goes away.
+        agent.Kill(entireProcessTree: true);
+        agent.WaitForExit(10_000).Should().BeTrue("the test's own server process ended");
+
+        //Then: the window stays. Only the idle timeout or the human ends this one - the guard that would close
+        // it does not exist here, and no request can build one.
+        window.WaitForExit(10_000).Should().BeFalse("a human-opened window outlives the agents that used it");
+        window.Text.Should().NotContain("now watches server pid",
+            "the window never took the watch, so it never says it took one");
+    }
+
+    /// <summary>#88, the third thing the card asked for: a session record naming a server that has already gone
+    /// is a report every later reader of it repeats - `status`, another agent - and the agent standing in front
+    /// of it is the live one. Fixing that report must not open a second window: one reader per config is the
+    /// rule, and a second window means the same human being asked for the same password again.</summary>
+    [RequiresPtyFact]
+    public async Task Reader_OrphanGuard_ASecondServerNamesItselfInADeadRecord_WithoutOpeningASecondWindow()
+    {
+        //Given a reader window launched for one agent server, and that server stays alive.
+        using var h = await VaultHarness.CreateAsync();
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/DeadRecordProbe", "dead-record-value");
+        using var opener = StartQuietAgentServer(h);
+        using var window = await PtyTerminal.StartAsync(h, "reader",
+            extraArgs: ["--server", opener.Id.ToString(CultureInfo.InvariantCulture)]);
+        await window.OpenReaderSessionAsync(h);
+
+        //Given: a second agent server asks for one read and then dies. The record followed that request, so it
+        // now names a pid that no longer exists while the window is still alive - that stale pid is the defect
+        // this half of the card is about, and it is reachable precisely because the guard kept the window up.
+        using var asker = StartQuietAgentServer(h);
+        var probeId = ProtocolProbe.AskRaw(h.Paths, "search", "DeadRecordProbe", asker.Id);
+        (await ProtocolProbe.AnswerAsync(h.Paths, probeId))!.Ok.Should().BeTrue();
+        ReaderProtocol.TryGetLiveSession(h.Paths, out var record).Should().BeTrue("the session is live");
+        record.ServerPid.Should().Be(asker.Id, "the record followed the server that asked");
+        var windowPid = record.Pid;
+        asker.Kill(entireProcessTree: true);
+        asker.WaitForExit(10_000).Should().BeTrue("the test's own server process ended");
+
+        //When a THIRD agent session asks to open a reader.
+        await using var third = await ClipboardHarness.ConnectAsync(h);
+        var reply = ClipboardHarness.Text(await third.CallToolAsync("vault_reader_open",
+            new Dictionary<string, object?>(StringComparer.Ordinal)));
+
+        //Then: it is pointed at the window that already exists, and the record still names that same window -
+        // taking over a record never starts a second window.
+        reply.Should().Contain("already open");
+        ReaderProtocol.TryGetLiveSession(h.Paths, out record).Should().BeTrue("the session is still live");
+        record.Pid.Should().Be(windowPid, "one reader per config: naming itself in the record opens nothing");
+
+        //Then: the record names a live session now, and says so to the agent that asked.
+        ReaderProtocol.IsProcessAlive(record.ServerPid).Should().BeTrue("the pid in the record is a live session");
+        record.ServerPid.Should().NotBe(opener.Id, "this server is the one talking to the window now");
+        reply.Should().Contain("names this one now", "the answer says what it changed rather than quietly lying");
+
+        //Then: and the window really does serve the session it now names - the record and the conversation agree.
+        ClipboardHarness.Text(await third.CallToolAsync("vault_search",
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["term"] = "DeadRecordProbe" }))
+            .Should().Contain("Inbox/DeadRecordProbe");
+    }
+
+    /// <summary>A real agent-server process that stays alive until the test ends it: the built exe in mcp mode
+    /// with its stdin left open, so it waits exactly as a session that opened a reader window and then went
+    /// quiet does. #88's guard is about processes, so a made-up number will not do - the test has to be able
+    /// to start a pid and then kill it, and the window has to follow the process rather than the number.</summary>
+    private static Process StartQuietAgentServer(VaultHarness h)
+    {
+        var start = new ProcessStartInfo(VaultHarness.ServerExePath, "mcp")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.Environment["KEEPASSXC_MCP_CONFIG"] = h.Paths.ConfigFile;
+        var server = Process.Start(start) ?? throw new InvalidOperationException("the agent-server process did not start");
+        server.BeginOutputReadLine(); // nobody reads what it says; the pipes only must not fill up
+        server.BeginErrorReadLine();
+        Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken)
+            .GetAwaiter().GetResult(); // a config refusal would show up here, not as a confusing kill
+        server.HasExited.Should().BeFalse("the test needs a pid that is really alive");
+        return server;
     }
 
     /// <summary>The reader's identity banner — the same contract the approver's is tested on

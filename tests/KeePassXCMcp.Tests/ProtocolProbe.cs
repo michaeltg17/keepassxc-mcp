@@ -36,6 +36,32 @@ internal static class ProtocolProbe
             """);
     }
 
+    /// <summary>Writes a request the way a client would and returns its id, so a test can put in the protocol
+    /// something no tool call can name: the pid of the server that is asking (#88's orphan guard), or an id
+    /// nobody else is polling. Written directly rather than through <c>ReaderClient</c> because the claim is
+    /// about what a window does with a request, not about what the client chooses to send.</summary>
+    public static string AskRaw(ConfigPaths paths, string op, string arg, int serverPid = 0)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        ReaderProtocol.WriteAtomic(paths.ReaderCommandFile(id),
+            new ReaderCommand { Id = id, Op = op, Arg = arg, ServerPid = serverPid });
+        return id;
+    }
+
+    /// <summary>Waits for the answer to one raw request, read from the file that request's own id names.</summary>
+    public static async Task<ReaderResult?> AnswerAsync(ConfigPaths paths, string id, double seconds = 60)
+    {
+        var file = paths.ReaderResultFile(id);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(seconds);
+        while (DateTime.UtcNow < deadline)
+        {
+            var answer = ReaderProtocol.TryReadAtomic<ReaderResult>(file);
+            if (answer is not null) return answer;
+            await Task.Delay(100, TestContext.Current.CancellationToken).ConfigureAwait(false);
+        }
+        return null;
+    }
+
     private static List<string> Files(ConfigPaths paths, string prefix) =>
         Directory.Exists(paths.Dir)
             ? Directory.GetFiles(paths.Dir)

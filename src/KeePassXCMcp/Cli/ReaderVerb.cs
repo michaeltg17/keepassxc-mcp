@@ -7,7 +7,9 @@ namespace KeePassXCMcp.Cli;
 /// MCP server can ask it for paths, metadata and one allowed clipboard copy. No write ever happens here.
 ///
 /// `--server &lt;pid&gt;`, passed by vault_reader_open, enables the orphan guard; a human-launched session has no
-/// such parent and idles out instead. The main vault password stays inside the reader process and its CLI
+/// such parent and idles out instead. That guard follows the agent sessions which use the window, not only the
+/// pid it was launched with (#88) — one reader serves every server in this config, so it ends when the last one
+/// stops talking to it. The main vault password stays inside the reader process and its CLI
 /// child — it never reaches the MCP server — and a session ends by `vault_reader_close`, by Ctrl+C in this
 /// window, or by the idle timeout. Like `promote`, this verb answers only at a real terminal (a piped stdin
 /// is refused up front), and a run's exit code is the one the reader flow reports — there is no failure tail

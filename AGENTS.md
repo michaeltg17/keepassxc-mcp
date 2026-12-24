@@ -82,6 +82,14 @@ Read before making changes in this repo.
   never treats a path its writer still holds as "absent": `TryReadAtomic` opens with the sharing an
   overwrite-move needs and waits the instant out, because "I could not open it" answered as *no session* is a
   claim that a live window closed.
+- A reader window's **orphan guard follows every agent session that talks to it** (#88), not the pid it was
+  launched with: each request names its sender's pid, the window stays alive while any of those processes
+  lives, and the pid written in `reader-session.json` moves to the newest live one. Do not simplify that back
+  to the launch argument - one reader per config is shared by every agent server, so a guard tied to the
+  opener ends a window another session is using, and a human types the master password again. The property
+  being protected is unchanged: no process holds the master password with nobody able to ask it anything. A
+  window a person opened themselves (`--server 0`) is never put under that watch by an agent's request, and a
+  pid that is already dead is never adopted - the guard watches processes, not numbers.
 - After each release and after updating the installed binary, run the real-vault manual
   verification in `MANUAL_TEST.md` — the automated suite never touches a real vault or a
   real human at a password prompt; that drill does.

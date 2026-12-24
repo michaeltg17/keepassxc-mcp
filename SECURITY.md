@@ -47,7 +47,8 @@ from that.
    as the approver. The password lives only in that process's memory, is never written to
    a pipe this server owns (reader commands/results travel as files), is redacted from
    every reader result as belt-and-braces. When the session ends — explicit close, idle
-   timeout, or the orphan guard when its server exits — the process that held the password
+   timeout, or the orphan guard when no agent session that was talking to it is alive any more (it follows every session
+    using the window, not only the one that opened it: one reader is shared by all of them) — the process that held the password
    ends with it. There is no "zeroed on close" claim: a .NET string cannot be erased and
    the value had already been copied into the CLI child's stdin, so the guarantee is
    process lifetime, not a memory wipe — which is what the idle timeout bounds. That idle timeout is the

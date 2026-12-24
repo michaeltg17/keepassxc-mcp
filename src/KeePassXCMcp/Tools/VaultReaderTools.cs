@@ -12,8 +12,10 @@ public static class VaultReaderTools
         "Open a MAIN-VAULT READ session: launches this executable in reader mode in a NEW " +
         "terminal window where the human types the master password ONCE (input hidden; the " +
         "server can never see it). The reader process services main-vault reads (vault_search, " +
-        "vault_get) until it is closed, hits its idle timeout, or this server exits (orphan " +
-        "guard) — the timeout it will use is named in the result (the user's readerIdleMinutes " +
+        "vault_get) until it is closed, hits its idle timeout, or no agent session is talking to " +
+        "it any more (the orphan guard follows the sessions that USE this window, not just the one " +
+        "that opened it, so one session closing does not end a window another is still using) " +
+        "— the timeout it will use is named in the result (the user's readerIdleMinutes " +
         "setting, so the human can be told how long the window waits). READS ONLY — it never " +
         "writes the main vault; writes still go through " +
         "staging + vault_promote. (vault_copy is the one outbound flow: it puts a value the human " +
@@ -22,8 +24,25 @@ public static class VaultReaderTools
     public static string Open()
     {
         if (ReaderProtocol.TryGetLiveSession(VaultContext.Paths, out var existing))
+        {
+            // One reader per config, so this server uses the window that is already there — it never launches
+            // a second one at a human who already typed a password. What it does fix up is the record (#88):
+            // if that record names a server that has already gone, the honest name is this one, because a live
+            // agent session is standing right here asking to use the window. This is making a report true, not
+            // moving the guard — the window decides whether it stays alive from the requests it serves, never
+            // from this file. A record naming 0 is left alone: that says a person opened this window, and an
+            // agent never takes that over.
+            var tookOver = existing.ServerPid > 0 && !ReaderProtocol.IsProcessAlive(existing.ServerPid);
+            if (tookOver)
+            {
+                existing.ServerPid = Environment.ProcessId;
+                ReaderProtocol.WriteAtomic(VaultContext.Paths.ReaderSessionFile, existing);
+            }
             return $"A reader session is already open (pid {existing.Pid}, since {existing.OpenedAtUtc:O}, idle {existing.IdleMinutes} min). " +
-                   "Use vault_search / vault_get, or vault_reader_close to end it.";
+                   "One reader per config: this server can use it as it is — reads are served one at a time, oldest request first, and the window " +
+                   "stays open while any agent session is talking to it. Use vault_search / vault_get, or vault_reader_close to end it." +
+                   (tookOver ? " The session record named a server that has already gone; it names this one now." : "");
+        }
 
         var result = ApproverLauncher.TryOpenReaderWindow(Environment.ProcessId);
         if (!result.Launched)

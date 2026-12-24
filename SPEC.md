@@ -347,8 +347,13 @@ not assumed away.
   unconditionally: no config gate (there are no existing users to protect from the new
   capability). The session ends on `vault_reader_close`, after its idle timeout — the user's
   `readerIdleMinutes` setting, default 10 min, refused outside 1–240 rather than clamped, because the
-  banner and `status` advertise exactly that number — or when the server that started it exits (orphan
-  guard). The human can always run `keepassxc-mcp reader` themselves instead.
+  banner and `status` advertise exactly that number — or when the last agent session that was talking to it exits (orphan
+  guard). That guard follows the sessions which use the window, not the one that opened it (#88): every request
+  names its sender's pid, the window stays alive while any of them is alive, and the pid in the session record
+  moves to the newest live one - one reader per config is the rule, so a window must not die because whichever
+  session happened to open it closed. The property being protected is unchanged: no process holds the master
+  password with nobody able to ask it anything. A window a human opened (`--server 0`) is never put under that
+  watch by an agent's requests. The human can always run `keepassxc-mcp reader` themselves instead.
   That window has one way to answer: keystrokes. `reader` and `promote` refuse a piped
   stdin (usage error, exit 2) instead of falling back to a line reader — the Enter gate, the
   master password and a copy permission belong to the human at that keyboard, and a script must

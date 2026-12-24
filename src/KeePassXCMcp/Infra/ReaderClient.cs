@@ -33,6 +33,10 @@ public static class ReaderClient
             {
                 Id = id, Op = op, Arg = arg, TtlSeconds = ttlSeconds, Reask = reask,
                 Command = command, Args = args ?? [], TimeoutSeconds = timeoutSeconds,
+                // The reader re-homes its orphan guard to whoever is actually talking to it (#88), and the
+                // process that matters there is the one writing this request — so it is stamped here, not
+                // passed in: no caller can name somebody else's liveness.
+                ServerPid = Environment.ProcessId,
             });
 
             while (DateTime.UtcNow < deadline)

@@ -28,8 +28,10 @@ public sealed class ReaderSession
     public int Pid { get; set; }
     public DateTimeOffset OpenedAtUtc { get; set; }
     public int IdleMinutes { get; set; }
-    /// <summary>Pid of the MCP server that opened this window (0 = human-launched, no
-    /// orphan-watch). Not a secret; passed as an argv argument, never as data.</summary>
+    /// <summary>The agent server this window is watching for the orphan guard — re-homed to the newest live
+    /// one by its requests (#88), so it is never a pid that has already gone. 0 = human-launched: no
+    /// orphan watch, and nothing a server asks ever starts one. Not a secret; passed as an argv argument or
+    /// in a command file, never as vault data.</summary>
     public int ServerPid { get; set; }
 }
 
@@ -55,6 +57,12 @@ public sealed class ReaderCommand
     public List<string> Args { get; set; } = [];
     /// <summary>F13 only: how long the child may run; 0 = the product default below.</summary>
     public int TimeoutSeconds { get; set; }
+    /// <summary>The pid of the agent server that sent this request (#88). It is what lets the orphan guard
+    /// re-home itself instead of closing a shared window when whichever session happened to open it goes away:
+    /// the property being protected is "no live agent is talking to this window", not "the opener lives".
+    /// A plain integer for the guard, never data, never a secret — same convention as the launch argument
+    /// (<see cref="ApproverLauncher"/>). 0 = the sender does not name itself, which re-homes nothing.</summary>
+    public int ServerPid { get; set; }
 }
 
 /// <summary>F13 wire form: what one value-injecting run produced, already masked (its values were
@@ -305,6 +313,24 @@ public static class ReaderProtocol
         }
     }
 
+    /// <summary>Does that process still exist? A pid that was never started, or has already been reaped, is
+    /// not a client - and that is the whole basis of the orphan guard (#88): it asks the operating system
+    /// rather than trusting a heartbeat file this program would have to keep fresh itself. Pid reuse is the
+    /// one thing this cannot see, and it is the same exposure the guard has always had; the idle timeout is
+    /// what ends a window nobody uses. 0 (never named) is never alive.</summary>
+    public static bool IsProcessAlive(int pid)
+    {
+        if (pid <= 0) return false;
+        try
+        {
+            return !Process.GetProcessById(pid).HasExited;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Session file present AND the recorded pid alive.</summary>
     public static bool TryGetLiveSession(ConfigPaths paths, out ReaderSession session)
     {
@@ -386,6 +412,16 @@ public static class ReaderRunner
         private readonly CopyConsent consent = new();
         private readonly PipeConsent pipes = new();
         private readonly ReadLedger reads = new();
+        // The agent sessions this window keeps itself alive for (#88). Seeded with the pid it was launched to
+        // serve and added to by every request that arrives, because one reader window is shared by every agent
+        // server in this config: it must end when the LAST of them goes, not when whichever one happened to
+        // open it does. `orphanWatch` is false for a human-launched window (--server 0) and no agent's request
+        // can change that — that window belongs to the person who typed the password.
+        // The pid written in the session record is the newest live one here, so nothing on disk names a server
+        // that has already gone.
+        private readonly List<int> watchedServers = [];
+        private bool orphanWatch;
+        private ReaderSession? sessionRecord; // this window's own record, rewritten when the watch moves
         private DateTimeOffset openedUtc;
         private int readsServed;
 
@@ -551,13 +587,19 @@ public static class ReaderRunner
         private void OpenSessionFile()
         {
             ReaderProtocol.ClearUndeliveredResults(paths);
-            ReaderProtocol.WriteAtomic(paths.ReaderSessionFile, new ReaderSession
+            sessionRecord = new ReaderSession
             {
                 Pid = Environment.ProcessId,
                 OpenedAtUtc = DateTimeOffset.UtcNow,
                 IdleMinutes = idleMinutes,
                 ServerPid = serverPid,
-            });
+            };
+            // The watch exists only when someone launched this window to serve an agent. A pid that is already
+            // gone is still a watch: the guard's first tick ends the window, which is what a launch into a dead
+            // server means.
+            orphanWatch = serverPid > 0;
+            if (orphanWatch) watchedServers.Add(serverPid);
+            ReaderProtocol.WriteAtomic(paths.ReaderSessionFile, sessionRecord);
             openedUtc = DateTimeOffset.UtcNow;
             _sessionOpened = true; // from this line on, this window has a session to clean up
         }
@@ -568,7 +610,7 @@ public static class ReaderRunner
         private void PrintSessionOpenedBanner()
         {
             ui.Line($"Reader session open (idle timeout {idleMinutes} min" +
-                (serverPid > 0 ? $", closes if server pid {serverPid} exits" : "") + "). Ctrl+C closes it.", Tone.Success);
+                (serverPid > 0 ? ", closes when no agent session is talking to it" : "") + "). Ctrl+C closes it.", Tone.Success);
             ui.Line("No entry can be copied to your clipboard, and no command can be given a password, until you allow it — the agent asks, you answer in this window.", Tone.Muted);
             ui.Line("Keys at that prompt: y = this one · a = for the whole session · n = no · any other key does nothing.", Tone.Muted);
         }
@@ -576,8 +618,10 @@ public static class ReaderRunner
         /// <summary>The session itself: poll the protocol files and answer what arrives, one request at a time
         /// and oldest first (every request is its own file, #87, so several agent servers may queue against this
         /// window and none of them can overwrite another's request), until the human or the agent closes it, the
-        /// idle timeout passes, the server that started this window is gone (orphan guard),
-        /// or Ctrl+C ends the window. The three closes that happen on purpose say so and print the summary first;
+        /// idle timeout passes, or no agent session is talking to it any more (the orphan guard, #88: it follows
+        /// the servers that use this window, not only the one that opened it, because the thing being protected
+        /// is an unlocked vault with nobody in front of it) or Ctrl+C ends the window. The three closes that
+        /// happen on purpose say so and print the summary first;
         /// Ctrl+C is not one of them - it is answered in <see cref="OnInterrupted"/>, which prints no summary
         /// because the window is going away mid-sentence, but still ends this window's copy and removes its own
         /// session record before it exits.</summary>
@@ -601,6 +645,11 @@ public static class ReaderRunner
                     // content disagrees with its name cannot be answered where anybody is looking, so it
                     // is dropped rather than written into a file no client will ever read.
                     if (!string.Equals(cmd.Id, requestId, StringComparison.Ordinal)) continue;
+
+                    // Whoever wrote this request is a live agent session, so it joins the ones this window
+                    // stays alive for (#88) - before it is served, because the request is the evidence and a
+                    // question the human has not answered yet must not leave the window watching a dead pid.
+                    AdoptServer(cmd.ServerPid);
 
                     if (string.Equals(cmd.Op, "close", StringComparison.Ordinal))
                     {
@@ -629,14 +678,49 @@ public static class ReaderRunner
                     PrintSessionSummary();
                     return 0;
                 }
-                if (serverPid > 0 && !ProcessAlive(serverPid))
+                if (orphanWatch && NoAgentLeft())
                 {
-                    ui.Line($"Server pid {serverPid} is gone — closing the reader session (orphan guard).", Tone.Warning);
+                    ui.Line("No agent session is talking to this window — closing the reader session (orphan guard).", Tone.Warning);
                     PrintSessionSummary();
                     return 0;
                 }
             }
             return 0;
+        }
+
+        /// <summary>Adds the server that just asked to the ones this window keeps itself alive for (#88), and
+        /// moves the pid in the session record to it. Nothing in the product reads that field today - the guard's
+        /// answer comes from this list, never from the file - so the record's only job is to be true: for the
+        /// human looking in the config dir, and for whatever asks next who a window is serving.
+        ///
+        /// Two things are deliberately not done. Nothing is adopted into a window a human launched: the
+        /// <c>--server 0</c> of that launch is the promise that this window belongs to the person at the
+        /// keyboard, and their agent's requests must not put it under a watch nobody asked for. And a pid that
+        /// is already gone is not adopted either - a request from a process that no longer exists is not a
+        /// client, and adopting it would be the guard watching a number instead of a process.</summary>
+        private void AdoptServer(int pid)
+        {
+            if (!orphanWatch || pid <= 0 || pid == Environment.ProcessId) return;
+            if (watchedServers.Contains(pid)) return; // already one of the sessions this window is kept for
+            if (!ReaderProtocol.IsProcessAlive(pid)) return;
+            watchedServers.Add(pid);
+            if (sessionRecord is not null)
+            {
+                sessionRecord.ServerPid = pid;
+                ReaderProtocol.WriteAtomic(paths.ReaderSessionFile, sessionRecord);
+            }
+            ui.Line($"Orphan guard now watches server pid {pid} too — {watchedServers.Count} agent session(s) use this window.", Tone.Muted);
+        }
+
+        /// <summary>Is every agent session this window was kept for gone? Dead pids are dropped as they are
+        /// noticed, which is what makes that answer true without a heartbeat file: the operating system knows
+        /// whether a pid lives, and a live server asks again. Pid reuse is the one thing this cannot see, and
+        /// it is the same exposure the single-pid guard always had - the idle timeout, not the pid, is what
+        /// ends a window nobody is using.</summary>
+        private bool NoAgentLeft()
+        {
+            watchedServers.RemoveAll(pid => !ReaderProtocol.IsProcessAlive(pid));
+            return watchedServers.Count == 0;
         }
 
         /// <summary>The honest close summary: what this session actually did, in the numbers the ledgers hold and
@@ -1453,16 +1537,4 @@ public static class ReaderRunner
         // no read path formats it into output in the first place (show masks Password).
         Output = Redact.Apply(output, [password]),
     };
-
-    private static bool ProcessAlive(int pid)
-    {
-        try
-        {
-            return !Process.GetProcessById(pid).HasExited;
-        }
-        catch (Exception e) when (e is ArgumentException or Win32Exception)
-        {
-            return false;
-        }
-    }
 }
