@@ -46,8 +46,22 @@ public sealed record ConfigPaths(string Dir, string ConfigFile)
     // Reader-session file protocol (SPEC.md E1). The reader is a separate terminal process;
     // commands/results are exchanged through these files, never pipes, never the password.
     public string ReaderSessionFile => Path.Combine(Dir, "reader-session.json");
-    public string ReaderCommandFile => Path.Combine(Dir, "reader-command.json");
-    public string ReaderResultFile => Path.Combine(Dir, "reader-result.json");
+
+    /// <summary>One command file PER REQUEST, named by the request's own id (#87). Several agent servers
+    /// share one reader window (one reader per config, always), and a single fixed name means the last
+    /// writer wins: a server's request is never served and it waits out its whole timeout. The names are
+    /// built here so the id in the path is the same rule on both sides of the protocol; reading and
+    /// deleting is always only ever one's own request.</summary>
+    public string ReaderCommandFile(string id) => Path.Combine(Dir, ReaderCommandPrefix + id + ".json");
+
+    /// <summary>The answer to one request, by that request's id — see <see cref="ReaderCommandFile"/>.</summary>
+    public string ReaderResultFile(string id) => Path.Combine(Dir, ReaderResultPrefix + id + ".json");
+
+    /// <summary>The name prefixes, for the two places that must look at a whole set of these files:
+    /// the reader listing the requests it owes an answer to, and a window clearing answers nobody is
+    /// waiting for any more when it opens.</summary>
+    public const string ReaderCommandPrefix = "reader-command.";
+    public const string ReaderResultPrefix = "reader-result.";
 
     public static ConfigPaths Resolve()
     {

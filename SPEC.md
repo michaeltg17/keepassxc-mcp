@@ -340,7 +340,10 @@ not assumed away.
   password (masked; the window asks again after every answer that does not unlock it — there is
   no attempt cap, and Ctrl+C in that window is the only give-up, #66). A separate **reader
   process** holds it in memory and services main-vault reads (F4 only) over a file protocol — never a
-  pipe this server owns, so the password has no channel to travel on. Agent-openable
+  pipe this server owns, so the password has no channel to travel on. That protocol is **one file per
+  request, both sides named by the request's id**: several agent servers share one reader window (one
+  reader per config), and a shared request/result slot loses a request to the last writer and lets one
+  server read away another's answer (#87). Agent-openable
   unconditionally: no config gate (there are no existing users to protect from the new
   capability). The session ends on `vault_reader_close`, after its idle timeout — the user's
   `readerIdleMinutes` setting, default 10 min, refused outside 1–240 rather than clamped, because the

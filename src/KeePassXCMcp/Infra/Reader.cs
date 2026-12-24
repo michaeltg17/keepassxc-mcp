@@ -179,15 +179,129 @@ public static class ReaderProtocol
         File.Move(tmp, path, overwrite: true);
     }
 
+    /// <summary>
+    /// Reads a document this protocol wrote, or null if it is not there (yet). Two transient states are part
+    /// of the contract and must not be read as "absent": a half-written document (<see cref="JsonException"/>),
+    /// and a path the writer still holds open for the instant its atomic move lands - on Windows that is an
+    /// <see cref="IOException"/>, and a poll that treats it as "no session file" answers a question about a
+    /// live window with a false "the reader closed". So the read is retried briefly before giving up; giving
+    /// up keeps today's behaviour, and no caller waits on this - the poll cadence is far slower.
+    /// </summary>
     public static T? TryReadAtomic<T>(string path) where T : class
     {
+        for (var attempt = 0; attempt < LockedPathRetries; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                // Opened with the sharing an atomic-replacement writer needs: FileShare.Delete lets the
+                // writer's overwrite move land while this read is in flight (without it, Windows refuses
+                // the MOVE - the reader fails the writer), ReadWrite lets a move that already happened be
+                // read as the complete older file it is. Then the worst case left is the instant between
+                // Exists and the open, which the retry below waits out.
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                return JsonSerializer.Deserialize<T>(stream, JsonOpts);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+            catch (IOException)
+            {
+                // The file is there and someone is finishing writing it. Wait the shortest honest time.
+                Thread.Sleep(LockedPathRetryMs);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>How long a poll waits out a path its writer still holds: ~0.1 s, no slower than one poll
+    /// interval, and only ever paid on the rare host that holds a destination mid-move.</summary>
+    private const int LockedPathRetries = 5;
+    private const int LockedPathRetryMs = 25;
+
+    /// <summary>The requests this window owes an answer to, oldest first (#87). One file per request,
+    /// each named by its own id, which is what lets several agent servers queue against one reader window:
+    /// no writer can overwrite another's request, so no request is lost and nobody waits out their timeout
+    /// for an answer that was never queued. The name is parsed back into the id here because the answer
+    /// has to go back through the matching result file.
+    ///
+    /// A <c>.tmp</c> half of an atomic write is never a request: only the renamed file is complete.
+    /// Oldest-first is the order a person expects from a queue; two requests in the same clock tick are
+    /// ordered arbitrarily on purpose, because the order only decides which agent reads its OWN answer
+    /// first — it cannot send an answer to the wrong server.</summary>
+    public static IReadOnlyList<(string File, string Id)> PendingCommands(ConfigPaths paths)
+    {
+        if (!Directory.Exists(paths.Dir)) return [];
+        var found = new List<(string File, string Id, DateTime Queued)>();
+        foreach (var file in Directory.GetFiles(paths.Dir))
+        {
+            var name = Path.GetFileName(file);
+            if (!name.StartsWith(ConfigPaths.ReaderCommandPrefix, StringComparison.Ordinal)
+                || !name.EndsWith(".json", StringComparison.Ordinal)
+                || name.Length <= ConfigPaths.ReaderCommandPrefix.Length + ".json".Length)
+                continue; // including the fixed "reader-command.json" of the pre-#87 protocol: no id to answer
+            var id = name[ConfigPaths.ReaderCommandPrefix.Length..^".json".Length];
+            try
+            {
+                found.Add((file, id, new FileInfo(file).CreationTimeUtc));
+            }
+            catch (IOException)
+            {
+                // Gone between the listing and the look: not a request this window can take.
+            }
+        }
+        return found
+            .OrderBy(x => x.Queued).ThenBy(x => x.Id, StringComparer.Ordinal)
+            .Select(x => (x.File, x.Id)).ToList();
+    }
+
+    /// <summary>Takes back a request whose answer is never coming, so it does not sit in the queue for a
+    /// later window to answer and a summary to report (#87). Only a request that still carries this
+    /// client's own id is removed — the same ownership discipline the session record uses, spelled out at
+    /// the point where a file is deleted. With one file per request the name is already the proof; the
+    /// content check is what keeps that rule true for the next person who adds a cleanup.</summary>
+    public static void RemoveOwnCommand(ConfigPaths paths, string id)
+    {
+        var file = paths.ReaderCommandFile(id);
         try
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path), JsonOpts) : null;
+            var queued = TryReadAtomic<ReaderCommand>(file);
+            if (queued is not null && !string.Equals(queued.Id, id, StringComparison.Ordinal)) return;
+            if (File.Exists(file)) File.Delete(file);
         }
-        catch (JsonException)
+        catch (IOException)
         {
-            return null;
+            // Somebody else finished with it first — which is the outcome this call wanted.
+        }
+    }
+
+    /// <summary>Removes the answers nobody is waiting for when a window opens (#87). A result file exists
+    /// only because a live session was going to answer a request; a window opening means no session was
+    /// live (a second reader is refused while one is open), so every result file on disk belongs to a
+    /// window that is already gone and a client that has already been told it was not answered.
+    ///
+    /// Requests are deliberately NOT dropped here: a request whose answer never arrived is still something
+    /// this window can honour, and answering it beats silently throwing away what the human's agent asked
+    /// for.</summary>
+    public static void ClearUndeliveredResults(ConfigPaths paths)
+    {
+        if (!Directory.Exists(paths.Dir)) return;
+        foreach (var file in Directory.GetFiles(paths.Dir))
+        {
+            var name = Path.GetFileName(file);
+            if (!name.StartsWith(ConfigPaths.ReaderResultPrefix, StringComparison.Ordinal)
+                || !name.EndsWith(".json", StringComparison.Ordinal))
+                continue;
+            try
+            {
+                File.Delete(file);
+            }
+            catch (IOException)
+            {
+                // Already gone.
+            }
         }
     }
 
@@ -429,9 +543,14 @@ public static class ReaderRunner
 
         /// <summary>Publishes this window as THE live reader session, so the agent side can find it (and a second
         /// reader window can refuse to open). Written before the "open" banner, so there is no moment where the
-        /// agent is told a session exists that is not yet discoverable.</summary>
+        /// agent is told a session exists that is not yet discoverable.
+        ///
+        /// The answers nobody is waiting for are cleared FIRST (#87): a result file belongs to a request an
+        /// earlier window was going to serve, and doing this before the session file exists means no client can
+        /// have queued a request that this cleanup would then swallow.</summary>
         private void OpenSessionFile()
         {
+            ReaderProtocol.ClearUndeliveredResults(paths);
             ReaderProtocol.WriteAtomic(paths.ReaderSessionFile, new ReaderSession
             {
                 Pid = Environment.ProcessId,
@@ -454,8 +573,10 @@ public static class ReaderRunner
             ui.Line("Keys at that prompt: y = this one · a = for the whole session · n = no · any other key does nothing.", Tone.Muted);
         }
 
-        /// <summary>The session itself: poll the protocol files and answer what arrives, until the human or the
-        /// agent closes it, the idle timeout passes, the server that started this window is gone (orphan guard),
+        /// <summary>The session itself: poll the protocol files and answer what arrives, one request at a time
+        /// and oldest first (every request is its own file, #87, so several agent servers may queue against this
+        /// window and none of them can overwrite another's request), until the human or the agent closes it, the
+        /// idle timeout passes, the server that started this window is gone (orphan guard),
         /// or Ctrl+C ends the window. The three closes that happen on purpose say so and print the summary first;
         /// Ctrl+C is not one of them - it is answered in <see cref="OnInterrupted"/>, which prints no summary
         /// because the window is going away mid-sentence, but still ends this window's copy and removes its own
@@ -468,16 +589,22 @@ public static class ReaderRunner
                 await Task.Delay(PollMs, ct).ConfigureAwait(false);
                 copies.Reap(ui); // notices the timers that fired and says so in the window
 
-                if (File.Exists(paths.ReaderCommandFile))
+                var queued = ReaderProtocol.PendingCommands(paths);
+                if (queued.Count > 0)
                 {
                     lastActivity = DateTimeOffset.UtcNow;
-                    var cmd = ReaderProtocol.TryReadAtomic<ReaderCommand>(paths.ReaderCommandFile);
-                    File.Delete(paths.ReaderCommandFile);
+                    var (commandFile, requestId) = queued[0]; // oldest first: a queue, not a lottery
+                    var cmd = ReaderProtocol.TryReadAtomic<ReaderCommand>(commandFile);
+                    File.Delete(commandFile); // taken before it is served: one request, one answer
                     if (cmd is null || string.IsNullOrEmpty(cmd.Id)) continue;
+                    // The name carries the id the answering server polls (#87). A request whose own
+                    // content disagrees with its name cannot be answered where anybody is looking, so it
+                    // is dropped rather than written into a file no client will ever read.
+                    if (!string.Equals(cmd.Id, requestId, StringComparison.Ordinal)) continue;
 
                     if (string.Equals(cmd.Op, "close", StringComparison.Ordinal))
                     {
-                        ReaderProtocol.WriteAtomic(paths.ReaderResultFile, new ReaderResult { Id = cmd.Id, Ok = true, Output = "closed" });
+                        ReaderProtocol.WriteAtomic(paths.ReaderResultFile(cmd.Id), new ReaderResult { Id = cmd.Id, Ok = true, Output = "closed" });
                         ui.Line("Closed by request.", Tone.Success);
                         PrintSessionSummary();
                         return 0;
@@ -492,7 +619,7 @@ public static class ReaderRunner
                     // the copy and pipe flows already carry their own per-entry record below, and a
                     // value never reaches this window at all, so nothing here can hold one.
                     reads.Note(cmd.Op, cmd.Arg, result);
-                    ReaderProtocol.WriteAtomic(paths.ReaderResultFile, result);
+                    ReaderProtocol.WriteAtomic(paths.ReaderResultFile(cmd.Id), result);
                     continue;
                 }
 

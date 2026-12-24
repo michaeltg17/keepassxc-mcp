@@ -72,6 +72,16 @@ Read before making changes in this repo.
    contract — but an immediate `Environment.Exit` in a CLI verb is how this went wrong once (#86, found by the
    pty tests): it works from every state and skips the shutdown every other exit path runs. Keep the handler
    in the run.
+- The reader's request queue is **one file per request, named by that request's id** (#87). Several agent
+  servers share one reader window by design (one reader per config), and the single shared command/result
+  pair lost the second server's request - last writer wins - and let one server delete an answer meant for
+  another. Do not add a claim/lock protocol, an in-flight directory, or a queue subdirectory: the file name
+  IS the ownership rule, the reader serves one request at a time because it is one human at a keyboard, and
+  the ordering it provides only decides which agent reads its own answer first. When a window opens it
+  clears the *answers* nobody can collect; requests it finds are still answered. Reading one of these files
+  never treats a path its writer still holds as "absent": `TryReadAtomic` opens with the sharing an
+  overwrite-move needs and waits the instant out, because "I could not open it" answered as *no session* is a
+  claim that a live window closed.
 - After each release and after updating the installed binary, run the real-vault manual
   verification in `MANUAL_TEST.md` — the automated suite never touches a real vault or a
   real human at a password prompt; that drill does.

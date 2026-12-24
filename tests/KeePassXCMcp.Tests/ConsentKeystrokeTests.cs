@@ -41,9 +41,10 @@ public class ConsentKeystrokeTests
             "the not-an-answer line naming Enter", 30);
         // the question is re-shown, so a human who stepped away still sees the keys
         Count(window.Text, PromptMarker).Should().BeGreaterThan(shownBefore);
-        // an accidental Enter answers nothing: the ask is still open and no result was written
+        // an accidental Enter answers nothing: the ask is still open and no result was written — not for
+        // this request, not for anybody else's (#87: every answer names the request it answers)
         ask.IsCompleted.Should().BeFalse();
-        File.Exists(h.Paths.ReaderResultFile).Should().BeFalse();
+        ProtocolProbe.UndeliveredResults(h.Paths).Should().BeEmpty("no key was pressed, so nothing was answered");
 
         //When the human answers with ONE key — no Enter, nothing else typed
         await window.PressAsync("y");
@@ -183,7 +184,12 @@ public class ConsentKeystrokeTests
         answer.Ok.Should().BeFalse();
         answer.Output.Should().BeEmpty("no grant name may be reported for a question nobody answered");
         answer.Error.Should().Contain("did not answer");
-        File.Exists(h.Paths.ReaderResultFile).Should().BeFalse();
+
+        //Then: the dead window wrote no answer, and this client took its own request back out of the
+        // queue (#87) — otherwise the next window would serve a question whose human is long gone and
+        // count it in a summary nobody is waiting for.
+        ProtocolProbe.UndeliveredResults(h.Paths).Should().BeEmpty("the window that was killed never answered");
+        ProtocolProbe.QueuedRequests(h.Paths).Should().BeEmpty("the client takes back a request nobody can answer any more");
 
         //Then: the config is not wedged by the dead window. A stale session must not hold the
         // one-reader rule forever, or every later window would be refused by a window nobody can see.

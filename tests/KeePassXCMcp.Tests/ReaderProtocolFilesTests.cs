@@ -9,7 +9,11 @@ namespace KeePassXCMcp.Tests;
 /// every file in the config dir is scanned for the exact UTF-8 (and UTF-16) bytes of the
 /// value — including a result file read straight off disk, mid-exchange. The control proves
 /// the test vault is real and whole: raw keepassxc-cli finds every entry by search and
-/// prints the value with `show -q`; the protocol files show neither.</summary>
+/// prints the value with `show -q`; the protocol files show neither.
+///
+/// The last case is a different claim about the same files, and it needs no window: these paths are
+/// read while another process may still be writing them, and a read failure must not be answered as
+/// "no session" (#87).</summary>
 public class ReaderProtocolFilesTests
 {
     private static bool ContainsSequence(byte[] haystack, byte[] needle)
@@ -101,20 +105,26 @@ public class ReaderProtocolFilesTests
         AssertNoSecretBytes(h.Paths, ProtocolSecret); // mid-session: session + command files on disk
 
         //When one exchange is performed RAW so the result file's own bytes can be
-        // inspected while it is still on disk (ReaderClient deletes it the moment it parses)
-        ReaderProtocol.WriteAtomic(h.Paths.ReaderCommandFile, new ReaderCommand { Id = "raw-bytes-probe", Op = "get", Arg = "Inbox/SecretBeta" });
+        // inspected while it is still on disk (ReaderClient deletes it the moment it parses).
+        // The names are the ones the protocol uses for one request id (#87) — both sides named by the
+        // same id, which is also what this probe is really checking: the answer came back to the id that
+        // asked, not to whoever happened to be polling.
+        const string probeId = "raw-bytes-probe";
+        ReaderProtocol.WriteAtomic(h.Paths.ReaderCommandFile(probeId), new ReaderCommand { Id = probeId, Op = "get", Arg = "Inbox/SecretBeta" });
+        var resultFile = h.Paths.ReaderResultFile(probeId);
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
-        while (!File.Exists(h.Paths.ReaderResultFile) && DateTime.UtcNow < deadline)
+        while (!File.Exists(resultFile) && DateTime.UtcNow < deadline)
             await Task.Delay(100, TestContext.Current.CancellationToken);
-        Assert.True(File.Exists(h.Paths.ReaderResultFile), "raw protocol exchange timed out");
-        var onDisk = await File.ReadAllBytesAsync(h.Paths.ReaderResultFile, TestContext.Current.CancellationToken);
-        var raw = ReaderProtocol.TryReadAtomic<ReaderResult>(h.Paths.ReaderResultFile);
+        Assert.True(File.Exists(resultFile), "raw protocol exchange timed out");
+        var onDisk = await File.ReadAllBytesAsync(resultFile, TestContext.Current.CancellationToken);
+        var raw = ReaderProtocol.TryReadAtomic<ReaderResult>(resultFile);
         Assert.NotNull(raw);
         Assert.True(raw.Ok, raw.Error);
+        raw.Id.Should().Be(probeId, "the answer names the request it answers");
         raw.Output.Should().Contain("Title: SecretBeta")      // the protocol really fetched the entry…
             .And.Contain("Password: PROTECTED");              // …masked — and the file bytes…
         Assert.False(ContainsSequence(onDisk, Encoding.UTF8.GetBytes(ProtocolSecret)), "the on-disk result file held the value"); // …never did.
-        File.Delete(h.Paths.ReaderResultFile);
+        File.Delete(resultFile);
 
         //When the session is closed
         var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
@@ -127,5 +137,61 @@ public class ReaderProtocolFilesTests
 
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
         AssertNoSecretBytes(h.Paths, ProtocolSecret);
+    }
+
+    /// <summary>A protocol path can be read while its writer still holds it: <see cref="ReaderProtocol.WriteAtomic"/>
+    /// lands its temp file with an overwrite move, and on Windows the destination is briefly unopenable by
+    /// anyone else. What a poll concludes from that is a claim about a live window, so "I could not open it"
+    /// must not become "no session is open". #87's verification run hit exactly this on a Windows desktop host:
+    /// a sharing violation on reader-session.json threw out of <see cref="ReaderProtocol.TryGetLiveSession"/>
+    /// and a test reported a live reader as dead. Per-request file names do not close this gap - the session
+    /// file is one path every client polls - so the read waits the lock out. (On POSIX this hold is not a lock
+    /// at all and the first read succeeds; the claim is that either way the answer is the same.)</summary>
+    [Fact]
+    public void ReaderProtocol_ASessionPathStillHeldByItsWriter_IsNotReadAsNoSession()
+    {
+        //Given a bare config dir holding a live reader session record - written with the product's own
+        // writer, naming a pid that is alive (this process), so "is that window alive?" has one honest
+        // answer: yes.
+        var dir = Path.Combine(Path.GetTempPath(), "kpxc-mcp-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var paths = new ConfigPaths(dir, Path.Combine(dir, "config.json"));
+            ReaderProtocol.WriteAtomic(paths.ReaderSessionFile, new ReaderSession
+            {
+                Pid = Environment.ProcessId,
+                OpenedAtUtc = DateTimeOffset.UtcNow,
+                IdleMinutes = ReaderProtocol.DefaultIdleMinutes,
+            });
+
+            //Given that path held exclusively by another opener, released a moment later - the shortest
+            // honest version of the instant an overwrite move spends holding its destination. The 20 ms hold
+            // is well inside the ~100 ms the read waits, so the test measures the waiting, not a tie.
+            var hold = new FileStream(paths.ReaderSessionFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            _ = Task.Run(() =>
+            {
+                Thread.Sleep(20);
+                hold.Dispose();
+            });
+
+            //When a poll asks whether that window is alive while the path is locked.
+            ReaderProtocol.TryGetLiveSession(paths, out var session).Should()
+                .BeTrue("a path its writer still holds is not a window that closed");
+
+            //Then: it read the record rather than falling back - the window it names is this pid. Without
+            // this, an empty default ReaderSession could pass the claim above by accident.
+            session.Pid.Should().Be(Environment.ProcessId, "the session that was read is the one on disk");
+
+            //Then: the witness is not simply always-true. With the record gone the same call says no window
+            // is open - which is what every client's "no reader session is open" answer depends on.
+            File.Delete(paths.ReaderSessionFile);
+            ReaderProtocol.TryGetLiveSession(paths, out _).Should().BeFalse("no session file means no session");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); }
+            catch (IOException) { } // an untouched temp dir is nobody's defect
+        }
     }
 }
