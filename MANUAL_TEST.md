@@ -168,6 +168,26 @@ over anything else that is set.
 The CONTENT of all of this — section titles, entry paths, redaction markers, hints, and that a pipe
 gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are looking for pixels only.
 
+## 7. Two agent sessions on one vault
+
+Open two agent chats on the same config: two `keepassxc-mcp` server processes, one staging file. That is the
+normal state of a machine with more than one project open, and nothing here asks them to take turns.
+
+- Start a promotion review from one of them (`vault_open_approver`, or run `keepassxc-mcp promote` yourself),
+  press Enter, and leave the window sitting at its `Merge these changes?` question.
+- In the other chat, ask it to stage a value. It must answer that staging is in use by another session — the one
+  running `promote` — and that nothing was changed; `vault_list_staged` in that same chat must not show the
+  entry. It must not half-stage it, and it must not quietly succeed.
+- `keepassxc-mcp status` in a terminal names the same holder: the `staging in use` row says which pid, what it is
+  running, and since when. That row is who you check when a chat says it was blocked.
+- Answer the review (`n` is enough). Staging from the second chat now works.
+- If you staged from both chats at about the same moment, check `keepassxc-mcp audit`: both records are there. A
+  provenance record disappearing because two sessions wrote the file is the failure this is guarding, and it is
+  the one that used to carry no error at all.
+- Kill one of the agent sessions (or let it crash) and try a stage in the other: it must simply work. A claim
+  left by a process that no longer exists never holds staging open — that judgement is about your process table,
+  which is the part of this drill a machine cannot lend you.
+
 ## Checklist
 
 - [ ] both windows' banner path/version/sha256 = the installed release binary, sha verified with an
@@ -184,6 +204,9 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
 - [ ] a window whose transcript you redirected (`keepassxc-mcp reader 2>transcript.txt`) hands your prompt
       back at once with the reason in that file — not a blank screen holding a cursor for a question that
       went to the file (`#82`; the suite proves the exit code and the words, you are looking at your screen)
+- [ ] two sessions, one vault: the second was told staging is in use and changed nothing, `status` named the
+      holder, staging worked again when the review ended, and a killed session's leftover claim did not hold it
+      open (#89)
 - [ ] cards, colors and glyphs look right in Windows Terminal and conhost; no literal escape text
 - [ ] `keepassxc-mcp --version` in a real terminal draws like the program's other result lines (before `#84`
       it bypassed the renderer): same colour, legible on your background — including whether the theme's light
@@ -197,6 +220,7 @@ gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are lookin
 | stage/list/promote receipts, the manifest, the dry-run diff, merge + post-merge verification (including the merged entry's password arriving byte-for-byte, read back through a second keepassxc-cli child), the staging flush, the exit contract (a password typed wrong as often as the human likes, closed input at the password prompt, `n` at the confirm, no pending request, Ctrl+C as a no-op), external-edit warnings, entry UUIDs surviving a promote | `PromoteCliTests`, `McpE2ETests`, `MergeUuidStabilityTests` |
 | remove → re-stage: the entry really vanishes — the discard clears the staging Recycle Bin, so no copy is parked anywhere — and the same path comes back live, with no supersede claimed, both at a group path and at the **vault root with no group**; what the CLI does with a copy a raw `keepassxc-cli rm` leaves in the bin (a single-segment name at the root resolves to it — the create is refused, and `edit` writes the value into the parked copy — while a group-qualified name never reaches it), and the one answer that changed under `#63`: re-staging a **root-level** name that has such a parked copy now ends in an error naming the path, not a silent delete-and-recreate (`#64` and `#63`) | `StagedRemoveTests` |
 | the four ingest origins and their provenance tags, generate/rotate, exposure counts, `audit` and its dismiss, and receipts and `provenance.json` carrying no value, length or hash of one | `SecretFlowsTests`, `McpSecretToolsTests` |
+| two sessions on one config dir: staging is claimed before the work, so a second one is refused and changes nothing (a live holder refused, a claim left by a dead pid dropped, the claim gone when its owner ends, `status` naming who holds it), a `promote` review holds staging from the human's Enter to the window's end, and a sidecar write is re-applied to the newer file instead of over it — or refused, with the reason, when it keeps colliding | `ConcurrencyTests` |
 | the reader session: search returning paths only, no password line, protocol files value-free, the close summary naming every search and entry it answered, the password prompt asking again after every wrong answer (no cap, no counter) and closed input leaving no session, the identity banner, a window killed at the OS level leaving a stale session file, that a dead window never blocks a new one, the idle timeout and an out-of-range `readerIdleMinutes`, the Ctrl+C exit in all three states (at the password prompt, after real reads, and with a copy still counting down: exit 0, no session record left, and a running copy ended by the window itself), and two agent servers on one window — both requests served and each answer read only by the server that asked, a client that gives up taking back only its own request, and a new window clearing answers nobody collected while still serving the requests it finds, and the orphan guard that follows every agent session using the window (a window ends with the last of them, never with the one that happened to open it, and a window a person opened themselves is never put under that watch) | `ReaderTests`, `ReaderQueueTests`, `ReaderProtocolFilesTests`, `WindowVerbTests`, `ConsentKeystrokeTests` |
 | the copy and pipe permission contract at the prompt: no ask no copy, `y`/`a`/`n`, keys that are not answers, a standing yes never re-asked, a re-ask naming what it replaces, silence deciding nothing | `CopyConsentTests`, `ConsentKeystrokeTests` |
 | the clipboard mechanics: the value on the real clipboard and nowhere the agent can read, the newest copy owning the clear timer, a close ending a running copy, and a clear whose deadline passes while a permission question is open being logged at that moment rather than after the answer (`#85`) | `ClipboardCopyTests` |

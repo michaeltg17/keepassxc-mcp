@@ -50,6 +50,9 @@ public static class SecretOps
         CancellationToken ct = default)
     {
         var (group, title) = SplitLabel(label);
+        // One session changes staging at a time (#89): the claim is taken before anything is looked at or
+        // written, so two sessions generating here cannot both exit clean and leave one entry missing.
+        using var claim = StagingClaim.TryTake(cfg, "vault_generate") ?? throw StagingClaim.Refusal(cfg);
         await PrepareStagingAsync(cfg, cli, staging, group, ct).ConfigureAwait(false);
         var entryPath = StagingOps.BuildEntryPath(group, title);
 
@@ -113,6 +116,9 @@ public static class SecretOps
             throw new ArgumentException($"origin must be '{Origin.Piped}', '{Origin.Imported}' or '{Origin.SeenByModel}'.", nameof(origin));
 
         var (group, title) = SplitLabel(label);
+        // Claimed before the value is put anywhere: if another session is changing staging, this one changes
+        // nothing at all and says so (#89) — the value it was given stays where it was.
+        using var claim = StagingClaim.TryTake(cfg, "vault_stage_value") ?? throw StagingClaim.Refusal(cfg);
         await PrepareStagingAsync(cfg, cli, staging, group, ct).ConfigureAwait(false);
         var entryPath = StagingOps.BuildEntryPath(group, title);
 
@@ -151,6 +157,9 @@ public static class SecretOps
     {
         var (group, title) = SplitLabel(label);
         var entryPath = StagingOps.BuildEntryPath(group, title);
+        // Same rule as every other staging write: claim, then look, then change (#89). The probe below is what
+        // answers "this entry is not in staging", so it must not read a file someone else is mid-write on.
+        using var claim = StagingClaim.TryTake(cfg, "vault_rotate") ?? throw StagingClaim.Refusal(cfg);
         await staging.EnsureStagingAsync(ct).ConfigureAwait(false);
 
         var probe = await cli.ShowRawAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct).ConfigureAwait(false);
@@ -191,11 +200,22 @@ public static class SecretOps
         return show.Uuid;
     }
 
+    /// <summary>Records where a value came from, in the audit sidecar, and means it across sessions (#89):
+    /// several agent servers write this one file, and a plain read-modify-write would lose another session's
+    /// record with no error anywhere. A refused write is said out loud, because this record is the only trace a
+    /// <c>seen-by-model</c> value leaves — losing it silently is a security gap, not a bookkeeping one.</summary>
     private static void RecordProvenance(ConfigPaths paths, string entryPath, string uuid, string origin)
     {
-        var store = ProvenanceStore.Load(paths);
-        store.Upsert(entryPath, string.IsNullOrEmpty(uuid) ? null : uuid, origin);
-        store.Save(paths);
+        var written = ProvenanceStore.TryApply(paths, store =>
+        {
+            store.Upsert(entryPath, string.IsNullOrEmpty(uuid) ? null : uuid, origin);
+            return true;
+        });
+        if (!written)
+            throw new InvalidOperationException(
+                $"'{entryPath}' is staged, but its provenance record was NOT written: another session was updating " +
+                "provenance.json at that moment. The entry itself is in staging and nothing else was lost; until a " +
+                "record exists vault_audit cannot list this entry, and no later prompt will ask for it to be rotated.");
     }
 
     public static string ToJson(object value) => JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true });

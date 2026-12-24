@@ -61,6 +61,21 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
             "nothing happens before you press Enter here");
         HumanWindow.ShowVaultIdentity(ui, cfg, includeStaging: true);
 
+        // The claim is taken once the human has begun the review, and held for the whole run (#89). Two reasons,
+        // both about the thing this flow promises: the diff the human reads is produced from a COPY of staging
+        // taken below, so an entry staged during the review would be absent from the promotion they just agreed
+        // to with no warning; and the flush at the end replaces that file wholesale, which is exactly the write
+        // two sessions must not both make. A window opened and left is therefore the one cost, and the refusal
+        // names the pid and how long it has been waiting, so the reason is never a mystery.
+        var taken = StagingClaim.TryTake(cfg, "promote");
+        if (taken is null)
+        {
+            ui.Line();
+            ui.Line(StagingClaim.RefusalText(cfg), Tone.Error);
+            ui.Line("Nothing was merged and nothing was changed — run promote again once that session is done.", Tone.Error);
+            return Promoter.Exit.Error;
+        }
+        using var claim = taken;
         var request = RefuseIfNothingToMerge();
         if (request is null) return Promoter.Exit.Error;
 
@@ -97,7 +112,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
                 if (await VerifyPromotionAsync(unlocked.Password, request, ct).ConfigureAwait(false) is { } verifyFailed) return verifyFailed;
             } // ─── end main-vault password scope: `password` cannot be named below this line ───
 
-            return await CommitPromotionAsync(state, request, ct).ConfigureAwait(false);
+            return await CommitPromotionAsync(request, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -360,16 +375,25 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// <summary>The only path that changes anything: flush staging (delete + re-create), record this run in
     /// the state file, clear the pending request — in that order, so a failure before the flush leaves a
     /// human something to re-run — and then say what happened.</summary>
-    private async Task<Promoter.Exit> CommitPromotionAsync(PromoterState state, PendingRequest request, CancellationToken ct)
+    private async Task<Promoter.Exit> CommitPromotionAsync(PendingRequest request, CancellationToken ct)
     {
         await new StagingMaintenance(cli, cfg).FlushAsync(ct).ConfigureAwait(false);
-        state.LastPromotedUtc = DateTimeOffset.UtcNow;
-        state.LastMainMtimeUtc = new DateTimeOffset(File.GetLastWriteTimeUtc(cfg.MainVaultPath), TimeSpan.Zero);
-        state.LastPromotedEntryCount = request.Entries.Count;
-        state.Save(paths);
+        // Written as an operation on the file as it is now, not as the document loaded at the start of the run:
+        // two promotions on one config dir are two read-modify-writes of this file, and the older one would
+        // otherwise overwrite the newer row with no error anywhere (#89).
+        var recorded = PromoterState.TryApply(paths, state =>
+        {
+            state.LastPromotedUtc = DateTimeOffset.UtcNow;
+            state.LastMainMtimeUtc = new DateTimeOffset(File.GetLastWriteTimeUtc(cfg.MainVaultPath), TimeSpan.Zero);
+            state.LastPromotedEntryCount = request.Entries.Count;
+        });
         PendingRequest.Clear(paths);
 
         ui.Line($"OK: {request.Entries.Count} entries promoted to the main vault; staging flushed; pending request cleared.", Tone.Success);
+        if (!recorded)
+            ui.Line("WARNING: this promotion was NOT written to state.json — another promotion updated that file at " +
+                    "the same moment. The vault is correct; only the 'changed outside this flow' check in status " +
+                    "is missing this run.", Tone.Warning);
         return Promoter.Exit.Ok;
     }
 

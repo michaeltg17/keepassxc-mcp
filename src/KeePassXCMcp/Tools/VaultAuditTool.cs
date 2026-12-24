@@ -59,10 +59,25 @@ public static class VaultAuditTool
                 ? "Tracking file discarded (it never contained secret values). Future exposure tracking starts fresh."
                 : "No tracking file existed — nothing to discard.";
         }
-        var store = ProvenanceStore.Load(VaultContext.Paths);
-        if (!store.Remove(entryPath.Trim()))
-            return $"No record for '{entryPath}'. Nothing removed.";
-        store.Save(VaultContext.Paths);
-        return $"Dismissed exposure record for '{entryPath}'. Remaining tracked: {store.Records.Count}.";
+        // The record's absence and its removal are decided from the file, in one attempt, not from a copy loaded
+        // beforehand: several agent sessions write this file (#89), so "is there a record?" asked before the
+        // change may be answered by a base that is no longer there. The outputs are reset at the start of every
+        // attempt so they can only ever describe the one that landed.
+        var removed = false;
+        var remaining = 0;
+        var path = entryPath.Trim();
+        if (!ProvenanceStore.TryApply(VaultContext.Paths, store =>
+            {
+                removed = false;
+                remaining = 0;
+                if (!store.Remove(path)) return false;
+                removed = true;
+                remaining = store.Records.Count;
+                return true;
+            }))
+            return "Error: the record was NOT removed: another session was updating provenance.json at that moment. " +
+                   "Run this again.";
+        if (!removed) return $"No record for '{path}'. Nothing removed.";
+        return $"Dismissed exposure record for '{path}'. Remaining tracked: {remaining}.";
     }
 }

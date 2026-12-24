@@ -3,7 +3,8 @@ using KeePassXCMcp.Infra;
 namespace KeePassXCMcp.Cli;
 
 /// <summary>`keepassxc-mcp status` — the one screen a person reads before deciding what to do: config (with
-/// the staging password redacted by design), staging contents, the pending request, whether a reader session
+/// the staging password redacted by design), staging contents and who is writing them right now, the pending
+/// request, whether a reader session
 /// is open, the exposure summary, and the last promotion.
 ///
 /// Two things here are promises, not layout: the staging password is printed as `[REDACTED…` and never as a
@@ -48,6 +49,14 @@ internal static class StatusCommand
 
         using (ui.Section("Staging"))
         {
+            // Which session is writing here, right now (#89): the same claim a refused write names, so a human
+            // who sees "staging is in use" in a chat can find out who holds it without asking the agent.
+            var claim = StagingClaim.HeldBy(cfg);
+            ui.Kv("staging in use", claim is null
+                    ? "no — free for the next write (reads never take it)"
+                    : $"yes — pid {claim.Pid} running {claim.HeldFor}, since {claim.TakenAtUtc:O}", 14,
+                claim is null ? Tone.Muted : Tone.Warning);
+
             if (File.Exists(cfg.StagingVaultPath))
             {
                 var entries = staging.ListEntryPathsAsync().GetAwaiter().GetResult();

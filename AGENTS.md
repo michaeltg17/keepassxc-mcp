@@ -90,6 +90,19 @@ Read before making changes in this repo.
   being protected is unchanged: no process holds the master password with nobody able to ask it anything. A
   window a person opened themselves (`--server 0`) is never put under that watch by an agent's request, and a
   pid that is already dead is never adopted - the guard watches processes, not numbers.
+- **Staging has one writer at a time, and a sidecar write is re-applied, never overwritten** (#89). Several
+  agent sessions are separate server processes on one config dir, and keepassxc-cli takes no lock on the kdbx, so
+  a staging operation claims it first: `StagingClaim.TryTake` writes `<staging-vault>.claim` (pid + operation +
+  instant) and takes it with `File.Move` without overwrite - the test and the set in one call - while a second
+  caller changes nothing and says who holds it. Do not replace the liveness question with a timeout or an mtime:
+  the claim asks whether a *process* lives, the same question the orphan guard above asks, and a clock calls a
+  thinking session dead. Do not put a claim around reads (`vault_list_staged`, `vault_audit`, `status`): a
+  question must never wait for a writer. JSON sidecars go through `SidecarFiles.TryApplyText` (hash the bytes,
+  apply the change to them, re-apply to a fresher base, refuse after `MergeAttempts`); do not add a
+  `Load`-then-`Save` back to any path two sessions can write - the merge logic is already correct and the *base*
+  is what was wrong, which is why the loss carried no error. `promote` holds the claim from the human's Enter
+  to the window's end, so staging is frozen during a review on purpose: the review reads a copy of that file and
+  the commit replaces it.
 - After each release and after updating the installed binary, run the real-vault manual
   verification in `MANUAL_TEST.md` — the automated suite never touches a real vault or a
   real human at a password prompt; that drill does.

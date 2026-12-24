@@ -58,6 +58,9 @@ public static class StagingOps
         var safeGroup = group is null ? null : string.Join('/', group.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(g => ValidateSegment(g, "group")));
         notes ??= "";
 
+        // The claim is taken before ANY work, including db-create: a session that changes staging while another
+        // one is mid-write would have its entry lost with a clean exit code from both writers (#89).
+        using var claim = StagingClaim.TryTake(cfg, "vault_stage_entry") ?? throw StagingClaim.Refusal(cfg);
         await staging.EnsureStagingAsync(ct).ConfigureAwait(false);
         if (!string.IsNullOrEmpty(safeGroup))
             await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, safeGroup, ct).ConfigureAwait(false);
@@ -239,6 +242,10 @@ public static class StagingOps
         if (string.IsNullOrWhiteSpace(entryPath))
             throw new ArgumentException("entryPath must not be empty.", nameof(entryPath));
 
+        // Claimed before the first look: the listing below is the basis for "this entry is in staging", and a
+        // listing taken while another session is writing answers a question that has already moved (#89).
+        using var claim = StagingClaim.TryTake(cfg, "vault_staged_remove") ?? throw StagingClaim.Refusal(cfg);
+
         var staged = await staging.ListEntryPathsAsync(ct).ConfigureAwait(false);
         if (!staged.Contains(entryPath, StringComparer.Ordinal))
             throw new InvalidOperationException(
@@ -272,25 +279,34 @@ public static class StagingOps
         if (parked is not null)
             throw new KeePassXCCliException($"Removal verification failed: the staging Recycle Bin still holds '{parked}' after the bin was cleared.");
 
-        DropManifestRecord(paths, entryPath);
-        var provenance = ProvenanceStore.Load(paths);
-        if (provenance.Remove(entryPath)) provenance.Save(paths);
+        if (!DropManifestRecord(paths, entryPath))
+            throw new InvalidOperationException(
+                $"'{entryPath}' was deleted from staging, but the pending promotion request could not be updated: " +
+                "another session was writing it at that moment, so it may still name this entry. Run vault_promote " +
+                "to re-snapshot the request from what staging really holds.");
+
+        var provenanceRemoved = ProvenanceStore.TryApply(paths, store => store.Remove(entryPath));
+        if (!provenanceRemoved)
+            throw new InvalidOperationException(
+                $"'{entryPath}' was deleted from staging, but its provenance record could not be removed: another " +
+                "session was updating provenance.json at that moment. The entry is gone; clear the leftover record " +
+                "with vault_audit_dismiss ('" + entryPath + "').");
 
         return new StagedRemovalReceipt(entryPath, "deleted",
             "not recoverable from the staging file — stage or generate the entry again",
             DateTimeOffset.UtcNow.ToString("O"));
     }
 
-    /// <summary>Drop an entry (and its attachments) from the pending promotion request, if
-    /// one exists — the same manifest the approver reviews must not advertise a removed entry.</summary>
-    private static void DropManifestRecord(ConfigPaths paths, string entryPath)
-    {
-        var pending = PendingRequest.TryLoad(paths);
-        if (pending is null) return;
-        var dropped = pending.Entries.RemoveAll(e => string.Equals(e.Path, entryPath, StringComparison.Ordinal))
-                    + pending.Attachments.RemoveAll(a => string.Equals(a.EntryPath, entryPath, StringComparison.Ordinal));
-        if (dropped > 0) PendingRequest.Save(paths, pending);
-    }
+    /// <summary>Drop an entry (and its attachments) from the pending promotion request, if one exists — the same
+    /// manifest the approver reviews must not advertise a removed entry. Applied to the file as it is on disk, and
+    /// re-applied if another session writes it mid-change (#89): this manifest is what a human is asked to
+    /// approve, so naming an entry that was just discarded is a wrong request, not a stale detail. Returns false
+    /// only when the write was refused after <see cref="SidecarFiles.MergeAttempts"/> attempts; the manifest is
+    /// rebuilt from staging by vault_promote, so that is recoverable and it is said out loud.</summary>
+    private static bool DropManifestRecord(ConfigPaths paths, string entryPath) =>
+        PendingRequest.TryApply(paths, pending =>
+            pending.Entries.RemoveAll(e => string.Equals(e.Path, entryPath, StringComparison.Ordinal))
+          + pending.Attachments.RemoveAll(a => string.Equals(a.EntryPath, entryPath, StringComparison.Ordinal)) > 0);
 
     public static string ToJson(object value) => JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true });
 }

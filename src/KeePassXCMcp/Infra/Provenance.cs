@@ -50,15 +50,59 @@ public sealed class ProvenanceStore
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    public static ProvenanceStore Load(ConfigPaths paths) =>
-        File.Exists(paths.ProvenanceFile)
-            ? JsonSerializer.Deserialize<ProvenanceStore>(File.ReadAllText(paths.ProvenanceFile), JsonOpts) ?? new ProvenanceStore()
-            : new ProvenanceStore();
+    public static ProvenanceStore Load(ConfigPaths paths) => DeserializeSidecar(ReadSidecar(paths)) ?? new ProvenanceStore();
+
+    /// <summary>Reads the sidecar exactly as it is on disk right now, or null when there is no file.</summary>
+    private static string? ReadSidecar(ConfigPaths paths) => SidecarFiles.ReadText(paths.ProvenanceFile);
+
+    /// <summary>Unreadable content is said out loud rather than read as an empty store: this file is the audit
+    /// list, and treating a damaged one as empty and then writing it back would quietly replace the user's
+    /// history with nothing. A torn read is not a realistic cause any more — every writer here goes through an
+    /// atomic move — so this means real damage.</summary>
+    private static ProvenanceStore? DeserializeSidecar(string? text)
+    {
+        if (text is null) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<ProvenanceStore>(text, JsonOpts);
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidOperationException($"provenance.json could not be read as JSON ({e.Message}) — nothing was written to it.");
+        }
+    }
 
     public void Save(ConfigPaths paths)
     {
         Directory.CreateDirectory(paths.Dir);
-        File.WriteAllText(paths.ProvenanceFile, JsonSerializer.Serialize(this, JsonOpts));
+        SidecarFiles.WriteAtomic(paths.ProvenanceFile, JsonSerializer.Serialize(this, JsonOpts));
+    }
+
+    /// <summary>Applies one change (an upsert, a removal) to the file, and means it across processes (#89).
+    ///
+    /// <see cref="Load"/> and <see cref="Save"/> are a read-modify-write, and several agent sessions are
+    /// separate processes writing this one file: the record another session just added is not in the copy we
+    /// loaded, so writing our copy back loses it — with no error anywhere, because our merge is correct and our
+    /// base is not. So the change is applied to the bytes that are actually on disk, and if the file moved
+    /// under the write, the change is re-applied to THAT base and tried again (<see
+    /// cref="SidecarFiles.TryApplyText"/>).
+    ///
+    /// This is why the caller passes a change and not a finished document: "upsert this path" is a thing that
+    /// can be done again to a fresher file, and <see cref="Upsert"/>'s upsert-by-path is exactly the merge the
+    /// re-apply needs. The change returns false to write nothing — a removal that matched no record must not
+    /// create a file.
+    ///
+    /// False means the write was refused: several sessions were changing this file at the same instant, and this
+    /// change is NOT in it. Callers must say that, with the remedy for their own operation — silently skipping
+    /// it is the bug this method exists to fix.</summary>
+    public static bool TryApply(ConfigPaths paths, Func<ProvenanceStore, bool> change)
+    {
+        Directory.CreateDirectory(paths.Dir);
+        return SidecarFiles.TryApplyText(paths.ProvenanceFile, onDisk =>
+        {
+            var store = DeserializeSidecar(onDisk) ?? new ProvenanceStore();
+            return change(store) ? JsonSerializer.Serialize(store, JsonOpts) : null;
+        });
     }
 
     public static void Clear(ConfigPaths paths)

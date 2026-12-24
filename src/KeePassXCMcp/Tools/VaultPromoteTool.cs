@@ -19,6 +19,11 @@ public static class VaultPromoteTool
     {
         try
         {
+            // The snapshot must describe staging as it is, so it is taken while this session holds staging:
+            // an entry another session stages mid-snapshot would be missing from the request a human is then
+            // asked to approve (#89). Reads that change nothing (vault_staged_list, vault_audit, status) never
+            // take the claim, so this never blocks a question.
+            using var claim = StagingClaim.TryTake(VaultContext.Config, "vault_promote") ?? throw StagingClaim.Refusal(VaultContext.Config);
             var snapshot = await StagingOps.SnapshotStagingAsync(VaultContext.Config, VaultContext.Cli, VaultContext.Staging).ConfigureAwait(false);
             if (snapshot.Entries.Count == 0)
                 return "Nothing staged — staging database is empty. No promotion request recorded.";

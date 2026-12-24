@@ -179,13 +179,13 @@ public static class ReaderProtocol
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    /// <summary>Atomic write: temp file + move, so a poll never sees a half-written document.</summary>
-    public static void WriteAtomic(string path, object value)
-    {
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(value, JsonOpts));
-        File.Move(tmp, path, overwrite: true);
-    }
+    /// <summary>Atomic write: temp file + move, so a poll never sees a half-written document. The shared
+    /// implementation is <see cref="SidecarFiles.WriteAtomic"/>, and the part that matters here is its temp
+    /// name: this file is written by the window (its own start, and the orphan guard re-homing it) AND by an
+    /// agent server taking over a record that named a dead window (#88) - two processes on one target. With a
+    /// shared temp name, one writer's write is a sharing violation inside the other's.</summary>
+    public static void WriteAtomic(string path, object value) =>
+        SidecarFiles.WriteAtomic(path, JsonSerializer.Serialize(value, JsonOpts));
 
     /// <summary>
     /// Reads a document this protocol wrote, or null if it is not there (yet). Two transient states are part

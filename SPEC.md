@@ -106,6 +106,29 @@ human-promote gate for all vault writes.
   The child's output comes back masked (INV-E), and no shell is involved, so nothing the agent wrote
   can be re-read as a second command.
 
+- **INV-I** Several agent sessions are several `keepassxc-mcp` server processes sharing one config dir and one
+  staging database, and an operation that cannot be applied safely is **refused and said out loud**, never
+  applied to a base nobody saw. Two mechanisms, one per kind of silent loss:
+  - **Staging is claimed for the duration of one operation.** A `<staging-vault>.claim` file next to the staging
+    database names the holder's pid and what it is running; taking it is an atomic move, releasing it is its
+    owner's alone. A second session hears "staging is in use by session N — nothing was changed here, try again"
+    instead of watching an entry vanish with a clean exit code from both writers. The lock would have to live in
+    keepassxc-cli, and kdbx work is never bundled here, so the claim is taken *before* the work: after the fact
+    there is nothing to detect.
+  - **The JSON sidecars (`provenance.json`, `state.json`, the pending request) are written as an operation, not a
+    document.** The change is applied to the bytes actually on disk, the file's content hash is the base, and if
+    those bytes moved while the change was being composed, the change is re-applied to that newer base and tried
+    again — and refused, and said, if it keeps colliding. The merge logic was already correct; the base was not,
+    which is exactly why the loss was invisible.
+  Claiming belongs to writes: no read (`vault_search`, `vault_get`, `vault_list_staged`, `vault_audit`,
+  `status`) takes the claim or waits for one. A claim names a **process**, and a holder that has exited is
+  replaced by the next caller — the same liveness question the reader's orphan guard asks (E1), deliberately not
+  a timeout, because a clock cannot tell a crashed session from a thinking one. The claim file holds a pid, an
+  operation name and an instant: never an entry value (INV-D's rule extended to a new file). The cost, chosen
+  with its eyes open: a `promote` review holds staging from the moment a human presses Enter until that window
+  ends, so an agent staging during someone's review is asked to wait — and `status` names who holds it, so the
+  reason is never a mystery.
+
 ## A. Flows INTO the vault
 
 - **F1 Generate new secret** — `vault_generate(label, profile)`. Value produced by
@@ -365,6 +388,13 @@ not assumed away.
   Nothing value-derived is in it (INV-D): a rotation is the origin flip plus a new `changed`.
   `vault_audit` answers: *which of my vault secrets have ever been visible to a model?*
 
+  Several agent sessions write this one file, so a write is an **operation applied to the bytes that are
+  actually on disk** — upsert this path, drop that one — and never a document composed in memory and saved
+  over somebody else's (INV-I, #89). That is not a robustness detail: an upsert-by-path applied to a stale
+  base is a correct merge with the wrong input, so the lost record carried no error, and what it costs is the
+  rotation prompt below — a value a model has seen only comes back into this conversation because a row here
+  says it did.
+
   **Task-bound lifecycle (P1 in practice):** exposure tracking is scoped to one agent
   task. The tool descriptions make the end-of-task duty part of the contract — an agent
   that used vault tools finishes by calling `vault_audit` and, if the list is non-empty,
@@ -418,6 +448,15 @@ arguments, plus one tunable: how long the command may run (`timeoutSeconds`, def
 constant with a ceiling). There is deliberately **no allow-list of commands** in config: the gate is a
 human reading the exact command line in the reader window, and a list an agent could widen from its
 side would be a weaker version of the thing the gate is for.
+
+Config changes for INV-I: **none**, and one tempting key deliberately not added — a lease length for the
+staging claim. A lease would answer "is this session still working?" with a clock, and the question has a
+better answer already available in this program: the holder's process either exists or it does not
+(the same question the reader's orphan guard asks, E1). A timeout would also be a number a human is
+expected to size — how long should a promotion review be allowed to take? — where the truthful answer is
+"as long as the person at the window needs". So the claim has no TTL, nothing to tune, and no failure mode
+where a slow human is timed out mid-review. `SidecarFiles.MergeAttempts` (3) stays a code constant for the
+same reason as the clipboard TTL: it is not a preference, it is the point where retrying stops being honest.
 
 ## Verified CLI capabilities (2026-12-14, real keepassxc-cli; earlier: 2026-11-22)
 

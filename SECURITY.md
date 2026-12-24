@@ -138,6 +138,21 @@ from that.
     from clipboard copies. What you are granting, plainly: that command runs as you, on this machine,
     with your normal permissions.
 
+15. **No update is lost in silence (SPEC.md INV-I).** Several agent sessions on one config are separate
+    processes, and the two ways that could quietly lose something are each refused out loud. Staging is claimed
+    for one operation at a time: a `.claim` file beside the staging database names the holder's pid and what it
+    is running, is taken by an atomic move before any work starts, and is dropped by the next caller when that
+    pid has exited (a clock cannot tell a crashed session from a thinking one, so there is no timeout). The
+    second session is told staging is in use and that nothing was changed - instead of an entry disappearing
+    while both writers exited cleanly, which is what happens when nothing coordinates them, because
+    keepassxc-cli takes no file lock and this program never re-implements kdbx work. The sidecars
+    (`provenance.json`, `state.json`, the pending request) are written as a change re-applied to the bytes on
+    disk, guarded by their content hash, and refused if they moved mid-write. This is a security invariant and
+    not only a data one: a `seen-by-model` value whose provenance record vanished silently is a secret no prompt
+    will ever ask you to rotate (invariant 11), and an entry the agent was told is staged and is not in the
+    file is a vault that disagrees with its own audit. Reads never take the claim and never wait for one; the
+    claim holds a pid, an operation name and an instant, never an entry value.
+
 ## The approver window: who launches vs who types
 
 By default (`"allowAgentApproverWindow": true`, omitting the key = true) the agent may
@@ -215,7 +230,11 @@ the only value that stays invisible is the one in the password field.**
   value itself in the answer (invariant 14, SPEC.md F13/E2). The permission is for that entry with that
   exact command line; every run is bounded and logged in the same window.
 - Read/write `provenance.json` (and `pending-request.json`, `state.json`) — non-secret
-  metadata files, agent-visible by design.
+  metadata files, agent-visible by design. Each write is applied to the file as it is now, so one session cannot
+  overwrite another's change (invariant 15).
+- Hold staging while it is writing there: a `<staging-vault>.claim` file naming its own process, the operation
+  and the instant (never an entry value), so a second session is told to wait instead of losing an entry
+  (invariant 15). Reads never take that claim.
 
 ## What agents CANNOT do
 
@@ -260,6 +279,13 @@ the only value that stays invisible is the one in the password field.**
   aid, not a proof; rotation of anything uncertain is the safe default. The ledger holds no hash
   of any value — there is nothing there for an offline guess to be checked against — so what it
   can say is which entries were exposed and when their values last changed.
+- **The staging claim coordinates this program, nothing else** (invariant 15). It says another
+  `keepassxc-mcp` session is writing; it cannot stop the KeePassXC GUI, a sync tool or your own
+  `keepassxc-cli` command from writing `staging.kdbx` in the same moment, because that write never asks for
+  the claim. The sidecar guard is the same kind of promise: it notices a file that changed under it and says
+  so, it does not hold a lock across the change. Both turn a silent loss into a loud one; neither makes
+  concurrent editing by other programs safe. For the main vault, that outside-edit case is answered the same
+  way it always was — the stale-mtime warning (invariant 8).
 - **The reader window weakens timing, like the approver window:** a steered agent can ask
   to pop a password prompt (`vault_reader_open`); the human still types, should verify the
   identity banner, and should close the session when done (`vault_reader_close`) instead
