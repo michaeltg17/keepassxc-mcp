@@ -353,9 +353,23 @@ not assumed away.
   involved; the rotated copy goes through the human promote). Provenance updated: the origin
   flips to `generated` and `LastChangedUtc` moves - that pair is the whole rotation record.
   Drives the E3 audit list to zero.
-- **F12 Promote** — existing staging → main gate, unchanged. One hardening added in
-  0.4.0 (field anomaly: merge had carried the staging Recycle Bin — group + its removed
-  copies — into the main vault): promote copies the staging file to a throwaway
+- **F12 Promote** — existing staging → main gate, unchanged. Three names drive this gate, and INV-K
+  says this document has to carry them ("a tool belongs in it only if a flow in this document justifies
+  it"): **`vault_promote`** records the promotion *request* — it snapshots staging's
+  entries and attachment hashes into the pending-request file and performs **no merge**, because this
+  server neither has nor can obtain the main vault password (INV-B); **`vault_open_approver`** launches
+  this same executable in promote mode as an independent window on the user's machine, belongs to that
+  flow only after staging is complete, a request is recorded and the human has agreed in chat, and
+  refuses — launching nothing — when no pending request exists or when `"allowAgentApproverWindow": false`
+  in config, the setting that keeps the window human-launched only;
+  **`keepassxc-mcp promote`** is the verb that shows the live diff, takes the confirmation and the master
+  password and merges — typed by the human at their own terminal, or run inside the window
+  `vault_open_approver` opened (that tool starts a process running this same verb from scratch and hands
+  it nothing). Either way the merge happens in that process, never in this server: what crosses from here
+  to that window is only the request file, and the window is an independent process — it keeps running,
+  and a human can still finish the review in it, whether or not this server is still alive.
+  One hardening added in 0.4.0 (field anomaly: merge had carried the staging Recycle Bin — group +
+  its removed copies — into the main vault): promote copies the staging file to a throwaway
   `staging.kdbx.merge-source` and sanitizes it in **two steps, in this order**: every group with
   no entry anywhere under it is pruned (`rmdir`, topmost group of each chain only, since `rmdir`
   is recursive — the 0.5.0-beta.7 field anomaly: promoting one entry also created
@@ -438,7 +452,13 @@ not assumed away.
 - **E3 Provenance sidecar** - `provenance.json` beside `state.json`:
   `{path, uuid, origin: generated|piped|imported-from-file|seen-by-model, created, changed}`.
   Nothing value-derived is in it (INV-D): a rotation is the origin flip plus a new `changed`.
-  `vault_audit` answers: *which of my vault secrets have ever been visible to a model?*
+  `vault_audit` answers: *which of my vault secrets have ever been visible to a model?* The other half of
+  the flow is a write: `vault_audit_dismiss(entryPath?)` drops one record, or with no path the whole
+  tracking file — the verb for the choices E3's lifecycle lists below ("dismiss specific entries, or
+  discard the whole file"), and the only one justified for a *dismissal*, because a dismissal decides
+  nothing about the value: rotating is `vault_rotate`, and deleting an entry stays a GUI action.
+  The `keepassxc-mcp audit` verb reads the same ledger and never writes it — the dismiss half has no
+  argv surface, so an agent that was told to dismiss acts through the tool, never through a window.
 
   Several agent sessions write this one file, so a write is an **operation applied to the bytes that are
   actually on disk** — upsert this path, drop that one — and never a document composed in memory and saved
@@ -467,7 +487,8 @@ not assumed away.
 | F6 | `vault_copy_allow(entryPath, purpose)`, `vault_copy(entryPath)` | — (needs the same reader session; `keepassxc-cli clip` does the work; per-entry permission required, INV-G; the ask states the agent's reason, INV-J) |
 | F13 | `vault_pipe_allow(entryPath, command, purpose, args)`, `vault_pipe(entryPath, command, args)` | — (needs the same reader session; the value goes on the command's stdin; permission required per entry AND per exact command, INV-H; the ask states the agent's reason, INV-J) |
 | F10 | `vault_rotate` | — (staged change → promote) |
-| E3 | `vault_audit` (+ dismiss verbs) | `keepassxc-mcp audit` |
+| F12 (0.2.0) | `vault_promote`, `vault_open_approver` | `keepassxc-mcp promote` — the only one of the three that merges |
+| E3 | `vault_audit`, `vault_audit_dismiss(entryPath?)` | `keepassxc-mcp audit` (reads the ledger; dismissing is the tool's) |
 | E1 | `vault_reader_open` / `vault_reader_close` | `keepassxc-mcp reader` |
 
 Config changes in 0.3.0: **none.** No new keys, no compat flags — there are no existing

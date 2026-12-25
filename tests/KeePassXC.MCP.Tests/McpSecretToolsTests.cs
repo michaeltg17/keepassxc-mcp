@@ -1,10 +1,12 @@
+using System.Text.RegularExpressions;
 using KeePassXC.MCP.Infra;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
 namespace KeePassXC.MCP.Tests;
 
-/// <summary>MCP-protocol e2e for the new 0.3.0 tools: tool list, value-free receipts,
+/// <summary>MCP-protocol e2e for the new 0.3.0 tools: tool list — and that every tool on it is a name
+/// SPEC.md justifies — value-free receipts,
 /// seen-by-model tagging, rotation clearing the audit, and reader-session guidance when
 /// no read session exists.</summary>
 public class McpSecretToolsTests
@@ -27,7 +29,13 @@ public class McpSecretToolsTests
     [RequiresCliFact]
     public async Task ToolList_IncludesNewFlowTools()
     {
-        //Given the built server speaking real MCP over stdio, with a throwaway vault pair
+        //Given the built server speaking real MCP over stdio, with a throwaway vault pair — and this
+        // repository's SPEC.md, the document that has to justify every entry in that list (INV-K). A copy
+        // of the test binaries with no source beside them is a packaging choice, not a finding, so it says
+        // so and stops rather than passing quietly.
+        var spec = FindSpecText();
+        if (spec is null)
+            Assert.Skip("no SPEC.md beside these test binaries — the tool list cannot be read against its flows");
         using var harness = await VaultHarness.CreateAsync();
         await using var client = await ConnectAsync(harness);
 
@@ -51,6 +59,18 @@ public class McpSecretToolsTests
             // pre-existing tools stay:
             "vault_stage_entry", "vault_list_staged", "vault_staged_remove", "vault_promote", "vault_open_approver",
         });
+
+        //Then: every name in that list appears in SPEC.md **as itself** — delimited on both sides by
+        // something that cannot continue an identifier, so a row that writes `vault_audit_dismiss(entryPath?)`
+        // counts, while the substring inside it does not let one flow stand in for two tools. INV-K admits a
+        // tool only "if a flow in this document justifies it", and three of these names shipped for a year
+        // without ever being named in that document: vault_promote and vault_open_approver (0.2.0) and
+        // vault_audit_dismiss (0.3.0) — found only when the 0.5.0 docs were written against the code (#92).
+        var unnamed = names
+            .Where(n => !Regex.IsMatch(spec, "(?<![A-Za-z0-9_])" + Regex.Escape(n) + "(?![A-Za-z0-9_])"))
+            .ToList();
+        unnamed.Should().BeEmpty(
+            "SPEC.md is where a tool is justified; a tool this document does not name is a tool it does not allow (INV-K)");
     }
 
     [RequiresCliFact]
@@ -305,5 +325,22 @@ public class McpSecretToolsTests
         //Then: guidance to open a reader session —
         // not a stack trace or an empty result pretending success
         reply.Should().Contain("No reader session").And.Contain("keepassxc-mcp reader");
+    }
+
+    /// <summary>The specification these binaries were built against, found by walking up from the test
+    /// assembly to the directory that holds both SPEC.md and the project that produced this assembly —
+    /// the same tree the build used, so the check cannot drift from what was compiled. Null when the
+    /// binaries have no source beside them.</summary>
+    private static string? FindSpecText()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var spec = Path.Combine(dir.FullName, "SPEC.md");
+            var project = Path.Combine(dir.FullName, "src", "KeePassXC.MCP", "KeePassXC.MCP.csproj");
+            if (File.Exists(spec) && File.Exists(project)) return File.ReadAllText(spec);
+            dir = dir.Parent;
+        }
+        return null;
     }
 }
