@@ -49,3 +49,24 @@ dotnet_diagnostic.CA2007.severity = none
 # table named one, so #54/#55 and #58 must re-split from this list rather than from the table.
 MA0051.maximum_lines_per_method = 60
 MA0051.maximum_statements_per_method = 40
+
+# ------------------------------------------------------------------
+# CA1707 - "remove the underscores from member name". #60: one decision, applied everywhere.
+#
+# Measured on this commit: 148 findings, every one of them a test method, 0 in src/. So this is a
+# question about the test dialect, not about the application's API, and the answer is to keep the names
+# and silence the rule only where the tests are. src/ keeps it: nothing is exempted by rule id
+# globally, and an underscore-named type in the application is still a finding (verified with a
+# throwaway public class in src/, then removed - the rule reported it).
+#
+# Why keep the names: in this suite the method name IS the assertion. A case reads as one sentence
+# about behaviour - MergeFailsAfterTheDryRun_NamesTheFailure_AndTheMainVaultReallyWasNotWritten,
+# ForceColor_TheStandardFlagDrawsOnAPipe_NoColorStillOutvotesIt - and that sentence is what a failing
+# run prints, what the coverage table in MANUAL_TEST.md points at, and what the //Given //When //Then
+# dialect is built around. Renaming 148 methods to satisfy a rule written for library APIs would remove
+# the only index a reader has, change no behaviour, and make every future test diff noisier than the
+# rule is worth. It is the same reasoning by which the suite names its skips instead of failing them:
+# what a human reads is part of the product.
+# ------------------------------------------------------------------
+[tests/**.cs]
+dotnet_diagnostic.CA1707.severity = none
