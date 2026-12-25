@@ -117,8 +117,17 @@ public static class HumanWindow
 
 /// <summary>How the main-vault password prompt ended: a password the calling mode's own credential check
 /// accepted, or the window's input ending first. Two cases, not three (#66) — the prompt does not run out
-/// of attempts, and Ctrl+C is handled outside it.</summary>
-public abstract record MainVaultPromptResult
+/// of attempts, and Ctrl+C is handled outside it.
+///
+/// <c>closed</c> is what makes that sentence checkable rather than a review note. Measured on the pinned
+/// SDK (11.0.101, no preview flag): with this base open, a consumer that handles exactly these two cases
+/// and writes no default arm is warned (CS8509, not exhaustive); with it closed, that same consumer
+/// compiles clean - and adding a third kind anywhere in the program makes it warn again, naming the
+/// newcomer. A switch statement is not believed to be closed by its arms alone (CS0161), which is why the
+/// two consumers of this result keep their guard clauses rather than pretending to enumerate the set.
+/// Such a hierarchy is implicitly abstract: <c>closed abstract</c> and <c>closed sealed</c> are both
+/// errors (CS9384, CS9381).</summary>
+public closed record MainVaultPromptResult
 {
     /// <summary>A typed password passed the check. <paramref name="LastProbe"/> is that passing result —
     /// for <c>promote</c> it is the dry-run diff the human reviews next, so the probe is never run twice.</summary>
