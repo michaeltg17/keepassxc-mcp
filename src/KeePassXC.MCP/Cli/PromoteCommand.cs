@@ -3,7 +3,7 @@ using KeePassXC.MCP.Infra;
 namespace KeePassXC.MCP.Cli;
 
 /// <summary>`keepassxc-mcp promote` and `promote-window` — the human half of staging: review the staged
-/// request and the live merge dry-run, confirm with a keystroke, type the master password.
+/// request, type the master password, read the live merge dry-run, confirm with a keystroke.
 ///
 /// The exit codes are the flow's own (<see cref="Promoter.Exit"/>), not this file's, and there is no
 /// failure tail here on purpose: the approver reports every outcome itself, including the ones that end a
@@ -38,7 +38,7 @@ internal static class PromoteCommand
         {
             var ui = ConsoleUi.ForScript();
             ui.Line($"Approver window opened: {result.Detail}", Tone.Success);
-            ui.Line("Review the manifest, confirm y, and type the master password in that window.", Tone.Faint);
+            ui.Line("Type the master password, read the live diff, then confirm y in that window.", Tone.Faint);
             return 0;
         }
         ConsoleUi.ForHuman().Line("Could not open an approver window: " + result.Detail, Tone.Error);

@@ -207,8 +207,10 @@ public class ConcurrencyTests
         using var window = await PtyTerminal.StartAsync(harness, "promote").ConfigureAwait(false);
         await window.WaitUntilAsync(t => t.Contains(PtyTerminal.EnterGate, StringComparison.Ordinal), "the review gate", 60).ConfigureAwait(false);
         await window.PressAsync("\r").ConfigureAwait(false);
-        (await window.WaitUntilOrEndAsync(t => t.Contains(PtyTerminal.MergeQuestion, StringComparison.Ordinal), 60).ConfigureAwait(false))
-            .Should().BeTrue("the window is sitting at the merge question: mid-review, nothing merged");
+        (await window.WaitUntilOrEndAsync(t => t.Contains(PtyTerminal.PasswordPrompt, StringComparison.Ordinal), 60).ConfigureAwait(false))
+            .Should().BeTrue("the window is sitting at the master-password prompt: mid-review, nothing merged. It " +
+                "asks for the password first because the question that can start a merge stands below the live " +
+                "dry-run diff (#67), so this is the point a human is left at while a review is open.");
 
         //When another agent session tries to stage while that review is open
         await using var client = await ConnectAsync(harness);
@@ -230,7 +232,9 @@ public class ConcurrencyTests
         holder!.Pid.Should().NotBe(Environment.ProcessId, "the promote window is its own process");
         holder.HeldFor.Should().Be("promote");
 
-        //When the human answers no and the window closes
+        //When the human types the master password, is shown the live diff, and answers no below it
+        await window.PressAsync(VaultHarness.MainPassword + "\r").ConfigureAwait(false);
+        await window.WaitUntilShownAsync(PtyTerminal.MergeQuestion, "the merge question, below the diff", 60).ConfigureAwait(false);
         await window.PressAsync("n").ConfigureAwait(false);
         var transcript = await window.LogAtExitAsync().ConfigureAwait(false);
 

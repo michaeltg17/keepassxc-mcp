@@ -353,7 +353,10 @@ not assumed away.
   involved; the rotated copy goes through the human promote). Provenance updated: the origin
   flips to `generated` and `LastChangedUtc` moves - that pair is the whole rotation record.
   Drives the E3 audit list to zero.
-- **F12 Promote** — existing staging → main gate, unchanged. Three names drive this gate, and INV-K
+- **F12 Promote** — existing staging → main gate. One thing about its shape is fixed here rather than
+  inherited (#67): the confirmation stands **after** the live diff, as the paragraph below now says —
+  the card that records it is #67, and `MANUAL_TEST.md` Part A had always narrated that order.
+  Three names drive this gate, and INV-K
   says this document has to carry them ("a tool belongs in it only if a flow in this document justifies
   it"): **`vault_promote`** records the promotion *request* — it snapshots staging's
   entries and attachment hashes into the pending-request file and performs **no merge**, because this
@@ -362,8 +365,16 @@ not assumed away.
   flow only after staging is complete, a request is recorded and the human has agreed in chat, and
   refuses — launching nothing — when no pending request exists or when `"allowAgentApproverWindow": false`
   in config, the setting that keeps the window human-launched only;
-  **`keepassxc-mcp promote`** is the verb that shows the live diff, takes the confirmation and the master
-  password and merges — typed by the human at their own terminal, or run inside the window
+  **`keepassxc-mcp promote`** is the verb that asks the human for the master password, shows the live
+  `merge --dry-run` of exactly this merge, and takes **ONE** confirmation below that diff before it merges:
+  `y` merges; `n` (or Enter, Esc, any other key) keeps staging, the vault and the request exactly as they
+  were and exits 2; Ctrl+C aborts with the same nothing-changed result and exits 130. Nothing is asked
+  before the password prompt, and there is no second prompt (#67, decided 2026-12-25): the password prompt
+  already doubles as the read-only credential probe — every attempt there is a `merge --dry-run` — so a
+  confirmation standing above it asked the human to commit to a merge before anything that describes it was
+  on the screen. The prompt order is therefore: identity banner, manifest, master password (re-asked after
+  a wrong answer, never counted), live diff, the one confirmation, merge, verification, staging flush.
+  Typed by the human at their own terminal, or run inside the window
   `vault_open_approver` opened (that tool starts a process running this same verb from scratch and hands
   it nothing). Either way the merge happens in that process, never in this server: what crosses from here
   to that window is only the request file, and the window is an independent process — it keeps running,
@@ -445,8 +456,8 @@ not assumed away.
   watch by an agent's requests. The human can always run `keepassxc-mcp reader` themselves instead.
   That window has one way to answer: keystrokes. `reader` and `promote` refuse a piped
   stdin (usage error, exit 2) instead of falling back to a line reader — the Enter gate, the
-  master password and a copy permission belong to the human at that keyboard, and a script must
-  not be able to supply them.
+  master password, the merge confirmation and a copy permission belong to the human at that
+  keyboard, and a script must not be able to supply them.
 - **E2 Masking pipeline** — INV-E machinery: the reader/exec hosts remember injected values
   and rewrite them in captured output as `<secret redacted>`.
 - **E3 Provenance sidecar** - `provenance.json` beside `state.json`:

@@ -330,19 +330,20 @@ internal static class PtyTerminal
             await WaitUntilShownAsync(SessionOpen, "the open read session", 60).ConfigureAwait(false);
         }
 
-        /// <summary>Drives <c>promote</c> the way the human flow does: Enter at the review gate, then y
-        /// or n at the merge question, then the master password when it was a yes. Answers false when
-        /// the window never asked that question at all (no pending request), rather than waiting for a
+        /// <summary>Drives <c>promote</c> the way the human flow does: Enter at the review gate, the master
+        /// password at the prompt, then y or n at the merge question. That order is the flow (#67) — the
+        /// window asks the question only after the live dry-run is on screen, so waiting for the question
+        /// here is also what proves the diff came before it. Answers false when the window never asked that
+        /// question at all (no pending request, a vault file that is not there), rather than waiting for a
         /// question that cannot come.</summary>
         public async Task<bool> OpenPromoteSessionAsync(VaultHarness h, bool approve = true, string? password = null)
         {
             await WaitUntilShownAsync(EnterGate, "the review gate", 60).ConfigureAwait(false);
             await PressAsync("\r").ConfigureAwait(false);
-            if (!await WaitUntilShownOrEndAsync(MergeQuestion, "the merge question", 60).ConfigureAwait(false)) return false;
-            await PressAsync(approve ? "y" : "n").ConfigureAwait(false);
-            if (!approve) return true;
-            await WaitUntilShownAsync(PasswordPrompt, "the master-password prompt", 60).ConfigureAwait(false);
+            if (!await WaitUntilShownOrEndAsync(PasswordPrompt, "the master-password prompt", 60).ConfigureAwait(false)) return false;
             await PressAsync((password ?? VaultHarness.MainPassword) + "\r").ConfigureAwait(false);
+            if (!await WaitUntilShownOrEndAsync(MergeQuestion, "the merge question, after the dry-run diff", 60).ConfigureAwait(false)) return false;
+            await PressAsync(approve ? "y" : "n").ConfigureAwait(false);
             return true;
         }
 

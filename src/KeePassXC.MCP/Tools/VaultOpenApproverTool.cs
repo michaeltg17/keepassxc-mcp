@@ -11,8 +11,8 @@ public static class VaultOpenApproverTool
     [Description(
         "Open the human approver in a NEW terminal window on the user's machine: launches this " +
         "same executable in promote mode as an independent process. It receives nothing from " +
-        "this server — the human reviews the live merge diff, confirms y, and types the main " +
-        "vault master password INTO THAT WINDOW, where this process can never see it. " +
+        "this server — the human types the main vault master password, reads the live merge " +
+        "diff, and confirms y IN THAT WINDOW, where this process can never see it. " +
         "ONLY call this after ALL of: (1) staging is complete, (2) vault_promote recorded a " +
         "pending request, and (3) the user explicitly agreed in chat that you may open the " +
         "approval prompt now. Refuses when there is no pending request, or when " +
@@ -43,8 +43,8 @@ public static class VaultOpenApproverTool
             $"Approver window opened via {result.Method}: {result.Detail}\n" +
             "For review in that window: " + string.Join(", ", request.Entries.Select(e => e.Path)) +
             $" ({request.Attachments.Count} attachments).\n" +
-            "The human must press Enter, read the manifest and live dry-run diff, confirm y, and type " +
-            "the master password IN THAT WINDOW. This server cannot see any of it and gets no result — " +
+            "The human must press Enter, type the master password, read the live dry-run diff, and confirm y " +
+            "IN THAT WINDOW. This server cannot see any of it and gets no result — " +
             "ask the user afterwards, or have them run `keepassxc-mcp status`. " +
             "If the window did not appear, have them run `keepassxc-mcp promote` manually.";
     }

@@ -33,10 +33,11 @@ internal static partial class UsageText
                                            vault_audit_dismiss (see SPEC.md for the flows). NEVER
                                            touches the main vault password; the clipboard is
                                            WRITE-ONLY — no tool reads it back.
-              keepassxc-mcp promote        HUMAN approver: review the staged request + live merge dry-run,
-                                           confirm, type the master password. Run this in a real terminal.
+              keepassxc-mcp promote        HUMAN approver: review the staged request, type the master
+                                           password, read the live merge dry-run, confirm. Run this in a
+                                           real terminal.
               keepassxc-mcp promote-window opens `promote` in a new visible terminal window (the launcher
-                                           passes no data; a human still types y + the password there).
+                                           passes no data; a human still types the password + y there).
               keepassxc-mcp reader         HUMAN read session: type the master password ONCE; serves
                                            main-vault reads (paths + metadata, never values) until
                                            close/idle. Writes never happen here. Also places one

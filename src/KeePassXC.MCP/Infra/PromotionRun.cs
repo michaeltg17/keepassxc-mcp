@@ -4,8 +4,9 @@ namespace KeePassXC.MCP.Infra;
 
 /// <summary>One run of `keepassxc-mcp promote`, in the order the human experiences it. This is
 /// <see cref="Promoter.RunAsync"/> with its phases given the names they already had: a guard that says
-/// why it refuses, a warning, the manifest, the one-key consent, the throwaway merge source, the shared
-/// password prompt (#53) whose dry-run is also the credential probe, the diff on stdout, the merge, the
+/// why it refuses, a warning, the manifest, the throwaway merge source, the shared password prompt (#53)
+/// whose dry-run is also the credential probe, the diff on stdout, the one-key consent (#67: asked after the
+/// diff is on screen, because that is the first point a human can answer it), the merge, the
 /// verification, and only then the commit.
 ///
 /// The method body is short on purpose: it reads like the exit-code contract documented on
@@ -82,7 +83,6 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
         var state = PromoterState.Load(paths);
         WarnIfMainVaultDrifted(state);
         PrintRequestManifest(request);
-        if (AskForMergeConsent(request) is { } denied) return denied;
 
         var mergeSource = MergeSourcePath;
         try
@@ -108,6 +108,13 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
 
                 PrintDryRunDiff(unlocked.LastProbe);
 
+                // The run's ONE question, standing after the diff rather than before the password (#67). A
+                // human answers it from what is on the screen: the manifest, and the live dry-run of exactly
+                // this merge. Nothing has been written to the main vault at this point — every attempt of the
+                // prompt above was a read-only `merge --dry-run` — so a "no" here is the same clean no-op it
+                // always was, and it is reached without any work having been done.
+                if (AskForMergeAfterDiff(request) is { } denied) return denied;
+
                 if (await RunMergeAsync(unlocked.Password, mergeSource, ct).ConfigureAwait(false) is { } mergeFailed) return mergeFailed;
                 if (await VerifyPromotionAsync(unlocked.Password, request, ct).ConfigureAwait(false) is { } verifyFailed) return verifyFailed;
             } // ─── end main-vault password scope: `password` cannot be named below this line ───
@@ -123,8 +130,9 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// <summary>Refuses, in the human's words, before anything is asked of them: no request, or a vault
     /// file that is not there. Returns null to mean "stop", and every such stop exits
     /// <see cref="Promoter.Exit.Error"/> — the three cases differ in their sentence, not in their exit, and
-    /// the sentences are what a person acts on. Checked before the consent prompt so nobody presses `y`
-    /// to a run that could not have worked.</summary>
+    /// the sentences are what a person acts on. Checked before anything is asked of the human — before the
+    /// password prompt, which is now the first question in the run — so nobody types a master password into a
+    /// run that could not have worked.</summary>
     private PendingRequest? RefuseIfNothingToMerge()
     {
         var request = PendingRequest.TryLoad(paths);
@@ -190,8 +198,20 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
 
     /// <summary>The one question that can start a merge: ONE key, no Enter, only `y` says yes — Enter, Esc
     /// or any other key means no, so nobody gets a merge they did not press. A "no" is a clean no-op:
-    /// staging, vault and request all stay as they are.</summary>
-    private Promoter.Exit? AskForMergeConsent(PendingRequest request)
+    /// staging, vault and request all stay as they are.
+    ///
+    /// Where it stands is the decision (#67, recorded by the owner on 2026-12-25): ONE interruption per
+    /// promote, asked after <see cref="PrintDryRunDiff"/> has put the live diff on the screen. This prompt
+    /// used to stand before the master-password prompt, so the human committed to a merge before ever being
+    /// shown what it would do to their live vault — and the password prompt already doubles as the read-only
+    /// credential probe, so the earlier question could not be answered from anything the window had shown.
+    /// <c>MANUAL_TEST.md</c> narrated the post-diff order all along (Part A: "the live <c>merge --dry-run</c>
+    /// diff … → <c>y</c> → merge"), so the doc became the spec and the code followed it.
+    ///
+    /// The wording and the key hint are the ones this window has always used, deliberately: the prompt is the
+    /// same question, only answerable, and <c>n</c> keeps meaning the same thing (exit
+    /// <see cref="Promoter.Exit.Denied"/>, nothing written, request kept).</summary>
+    private Promoter.Exit? AskForMergeAfterDiff(PendingRequest request)
     {
         ui.Line();
         var confirmPrompt = $"Merge these {request.Entries.Count} entries into {cfg.MainVaultPath}? [y/N] ";

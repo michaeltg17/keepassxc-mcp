@@ -52,11 +52,14 @@ password.
 ## 2. The human path, walked once
 
 For feel, not for measurement. In the approver window: Enter → the manifest matches what was staged →
-`y` → the master-password prompt draws a star per key, never the characters, and asks again after a
+the master-password prompt draws a star per key, never the characters, and asks again after a
 wrong one — it never counts the tries and it does not stop on its own → the live `merge
---dry-run` diff reads as `+`/`-` lines you can follow → `y` → merge, `Verifying promoted entries…`,
-then `OK: 1 entries promoted …`. Ask yourself only: would a person know what to press, and would they
-trust the diff?
+--dry-run` diff reads as `+`/`-` lines you can follow → only now the window asks `Merge these N
+entries into …? [y/N]`, ONE key, and you press `y` → merge, `Verifying promoted entries…`,
+then `OK: 1 entries promoted …`. One question per promote, asked where it can be answered: nothing is
+asked of you before the password, and typing the password only ever opens the vault for a read-only
+dry-run — so `n` at that question, or Ctrl+C instead of answering it, changes nothing anywhere. Ask
+yourself only: would a person know what to press, and would they trust the diff?
 
 The mechanics of that flow — the password prompt re-asking until a password matches, exit codes,
 denial, the post-merge verification, the staging flush, the merge-source exclusion (the Recycle-Bin
@@ -108,7 +111,8 @@ Close a reader both ways, and close an approver window mid-flow: each route owes
   agent-launched window always is): no summary is expected, but nothing may be left that looks like a
   live session — `status` afterwards says `reader session  : none`, and the next read answers plainly
   instead of waiting out its caller's deadline.
-- **The approver window, closed mid-flow** (before you answered `y` or typed a password): it must answer
+- **The approver window, closed mid-flow** (at the password prompt, or at the `Merge these …` question
+  below the diff — both are before anything has been written): it must answer
   nothing — staging and the pending request stay exactly as they were, and `keepassxc-mcp status` still
   shows both.
 
@@ -182,13 +186,15 @@ Open two agent chats on the same config: two `keepassxc-mcp` server processes, o
 normal state of a machine with more than one project open, and nothing here asks them to take turns.
 
 - Start a promotion review from one of them (`vault_open_approver`, or run `keepassxc-mcp promote` yourself),
-  press Enter, and leave the window sitting at its `Merge these changes?` question.
+  press Enter, and leave the window sitting at its master-password prompt — that is where a review is open
+  now: the question that can start a merge stands lower down, below the live diff.
 - In the other chat, ask it to stage a value. It must answer that staging is in use by another session — the one
   running `promote` — and that nothing was changed; `vault_list_staged` in that same chat must not show the
   entry. It must not half-stage it, and it must not quietly succeed.
 - `keepassxc-mcp status` in a terminal names the same holder: the `staging in use` row says which pid, what it is
   running, and since when. That row is who you check when a chat says it was blocked.
-- Answer the review (`n` is enough). Staging from the second chat now works.
+- Answer the review: type the master password, read the diff, then `n` at the question below it. Staging from
+  the second chat now works.
 - If you staged from both chats at about the same moment, check `keepassxc-mcp audit`: both records are there. A
   provenance record disappearing because two sessions wrote the file is the failure this is guarding, and it is
   the one that used to carry no error at all.
@@ -200,7 +206,8 @@ normal state of a machine with more than one project open, and nothing here asks
 
 - [ ] both windows' banner path/version/sha256 = the installed release binary, sha verified with an
       independent `Get-FileHash`
-- [ ] the flow reads to a person: manifest, `y`, masked password, a diff that reads as `+`/`-`
+- [ ] the flow reads to a person: manifest, masked password, a diff that reads as `+`/`-`, then the ONE
+      `y`, asked below that diff
 - [ ] a copied value reached your desktop, appeared nowhere else, and cleared itself; closing mid
       countdown ended the copy
 - [ ] the marker entry is in the real vault with a password that never appeared in the conversation; no
@@ -228,7 +235,7 @@ normal state of a machine with more than one project open, and nothing here asks
 
 | you might re-check | already proven by |
 |---|---|
-| stage/list/promote receipts, the manifest, the dry-run diff, merge + post-merge verification (including the merged entry's password arriving byte-for-byte, read back through a second keepassxc-cli child), the staging flush, the exit contract (a password typed wrong as often as the human likes, closed input at the password prompt, `n` at the confirm, no pending request, Ctrl+C as a no-op), external-edit warnings, entry UUIDs surviving a promote | `PromoteCliTests`, `McpE2ETests`, `MergeUuidStabilityTests` |
+| stage/list/promote receipts, the manifest, the dry-run diff, merge + post-merge verification (including the merged entry's password arriving byte-for-byte, read back through a second keepassxc-cli child), the staging flush, the exit contract (a password typed wrong as often as the human likes, closed input at the password prompt, `n` at the confirm — and that the confirm is asked once, below the live diff, never before the password — no pending request, Ctrl+C as a no-op both at the password prompt and at that question), external-edit warnings, entry UUIDs surviving a promote | `PromoteCliTests`, `McpE2ETests`, `MergeUuidStabilityTests` |
 | remove → re-stage: the entry really vanishes — the discard clears the staging Recycle Bin, so no copy is parked anywhere — and the same path comes back live, with no supersede claimed, both at a group path and at the **vault root with no group**; what the CLI does with a copy a raw `keepassxc-cli rm` leaves in the bin (a single-segment name at the root resolves to it — the create is refused, and `edit` writes the value into the parked copy — while a group-qualified name never reaches it), and the one answer that changed under `#63`: re-staging a **root-level** name that has such a parked copy now ends in an error naming the path, not a silent delete-and-recreate (`#64` and `#63`) | `StagedRemoveTests` |
 | the four ingest origins and their provenance tags, generate/rotate, exposure counts, `audit` and its dismiss, and receipts and `provenance.json` carrying no value, length or hash of one | `SecretFlowsTests`, `McpSecretToolsTests` |
 | two sessions on one config dir: staging is claimed before the work, so a second one is refused and changes nothing (a live holder refused, a claim left by a dead pid dropped, the claim gone when its owner ends, `status` naming who holds it), a `promote` review holds staging from the human's Enter to the window's end, and a sidecar write is re-applied to the newer file instead of over it — or refused, with the reason, when it keeps colliding | `ConcurrencyTests` |

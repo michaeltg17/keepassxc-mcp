@@ -28,9 +28,11 @@ public class WindowVerbTests
             if (exit == 0)
             {
                 //Then: it says a window is open, in words the human can act on — the typing happens
-                // THERE, and this process never sees the password.
+                // THERE, and this process never sees the password. The order named in that sentence is the
+                // flow's (#67): the master password first, and the `y` only after the live diff.
                 stdout.Should().Contain("Approver window opened")
-                    .And.Contain("type the master password in that window");
+                    .And.Contain("Type the master password")
+                    .And.Contain("in that window");
             }
             else
             {
