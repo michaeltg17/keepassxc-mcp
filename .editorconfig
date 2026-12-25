@@ -38,6 +38,62 @@ dotnet_analyzer_diagnostic.severity = warning
 # ------------------------------------------------------------------
 dotnet_diagnostic.CA2007.severity = none
 
+# ------------------------------------------------------------------
+# The API-shape rules (#60). Nine rules, 31 sites, all in src/. Read together they say one thing: this
+# assembly should be a library's public surface, and it is not one.
+#
+# What this program's API actually is (SPEC.md INV-K, AGENTS.md): its argv verbs, the MCP tool names an
+# agent enumerates over stdio, and the JSON files it leaves beside its config. The only other process
+# that reads those files is another copy of this same binary, and the only other caller is a human at a
+# window. Every rule below protects a *caller compiling against this assembly*, and there is no such
+# caller — `dotnet pack` produces an executable, and nothing in the repo references these types as an
+# API. This is the "application assembly, not a library" exemption the card allows; it is written per rule
+# id because that is what the first rule of this file requires.
+#
+#   CA1032 (2)  wants a parameterless and an (message, inner) constructor on ConfigException and
+#               KeePassXCCliException. Nothing outside this process constructs either one; both exist so a
+#               verb can print a reason. Adding the parameterless form adds a way to build an exception
+#               that names no reason — the opposite of what these carry.
+#   CA1002 (6), CA2227 (4)  want Collection<T>/ReadOnlyCollection<T> and get-only properties on
+#               PendingRequest.Entries/Attachments, ProvenanceStore.Records, ReaderCommand.Args,
+#               GenProfile.ArgFlags(), ReaderClient.SendAsync. These are the SHAPE OF THE FILES: STJ fills
+#               them by property assignment, and the code that builds a promotion request assigns them the
+#               same way — measured: making PendingRequest.Entries get-only stops the build at
+#               Tools/VaultPromoteTool.cs:35-36. The wrapper types are what a library hands a caller;
+#               what crosses the boundary here is a JSON array in a file.
+#   CA1034 (7)  do not nest types: PromptWrites, SectionScope, Accepted, InputClosed, Claim, ClaimRecord,
+#               LaunchResult. The rule exists so a consumer does not stumble over Owner.Inner; there is no
+#               consumer, and keeping a window's outcome next to the window that produces it is what makes
+#               its three answers readable at the point of use.
+#   CA1054 (5), CA1056 (1)  want System.Uri where the entry's URL field crosses this program. That field
+#               holds whatever the person typed into it — the value is handed to keepassxc-cli as argv and
+#               this program never parses or resolves it. A Uri would reject vault values and add a parse
+#               this repo does not own (the same reason it owns no kdbx code).
+#   CA1716 (1)  Promoter.Exit conflicts with the VB keyword `Exit`. The name is what a C# reader sees at
+#               the decision point (Exit.Ok, Exit.MergeFailed); there is no VB consumer to make it harder.
+#   CA1819 (2)  a property returns an array: VaultConfig.KnownSecrets => [StagingPassword], and a probe
+#               in the tests. The rule guards against a caller mutating an array the object keeps; these
+#               build a new array per call and nothing holds the reference.
+#   CA1859 (3)  return Reader.Shown() as List<string> rather than IReadOnlyList<string>, and two harness
+#               helpers likewise. It is a devirtualization micro-optimisation; the interface is the
+#               promise — nobody who is shown the session summary may add to it.
+#
+# Two rules from the same list were worth fixing instead of writing down, so they are NOT exempt here:
+# CA2213 (DirectConsoleWriter._fallback — answered at the site: the fallback stream belongs to the
+# process, this writer may not close it), CA2241 and CA1861 (both in test code: a FluentAssertions
+# `because` argument that was not one, and a constant array now held once as a field). CA1850 and CA1307,
+# also on the card's list, report 0 sites on this commit — recorded so nobody re-measures them.
+# ------------------------------------------------------------------
+dotnet_diagnostic.CA1032.severity = none
+dotnet_diagnostic.CA1002.severity = none
+dotnet_diagnostic.CA2227.severity = none
+dotnet_diagnostic.CA1034.severity = none
+dotnet_diagnostic.CA1054.severity = none
+dotnet_diagnostic.CA1056.severity = none
+dotnet_diagnostic.CA1716.severity = none
+dotnet_diagnostic.CA1819.severity = none
+dotnet_diagnostic.CA1859.severity = none
+
 # MA0051 (method too long). Written out even though these are the analyzer's own defaults: the budget
 # is a decision this repo made, and a default nobody named is a default that silently changes when the
 # analyzer is upgraded. This rule is never exempted.

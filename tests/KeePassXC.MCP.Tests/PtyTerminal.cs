@@ -404,7 +404,6 @@ internal static class PtyTerminal
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "ending a pty process that the case has usually already ended")]
-
         public void Kill()
         {
             try { _pty.Kill(); } catch { /* already gone */ }
@@ -419,7 +418,6 @@ internal static class PtyTerminal
         private string Describe() => "\n--- the window said ---\n" + Screen + "\n--- end of window ---";
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "draining the pipes of a process that is exiting; the output is a witness, never a claim")]
-
         private async Task DrainAsync()
         {
             var bytes = new byte[8192];

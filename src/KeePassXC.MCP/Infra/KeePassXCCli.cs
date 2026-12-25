@@ -90,7 +90,6 @@ public sealed class CliChild
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "an exit path: a failed dispose of the clear-timer child has no remedy and must not replace the real exit")]
-
     public void DisposeQuietly()
     {
         try { _proc.Dispose(); } catch (Exception) { }

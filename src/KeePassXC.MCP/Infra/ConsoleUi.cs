@@ -148,7 +148,6 @@ public sealed partial class ConsoleUi
     private static bool ForcesRich(string? value) => value is "1" or "true" or "yes";
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "the width probe on a handle that is not a console; the fallback width is the contract")]
-
     private static int TerminalWidth(bool redirected)
     {
         var configured = Environment.GetEnvironmentVariable("KEEPASSXC_MCP_WIDTH");
@@ -187,6 +186,9 @@ public sealed partial class ConsoleUi
         return new DirectConsoleWriter(h, fallback());
     }
 
+    // CA2213 asks whether the IDisposable field is disposed. It is deliberately not: _fallback is this
+    // process' own Console.Out/Error, borrowed, not owned - ending it would end the window's output.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "the fallback stream belongs to the process; this writer may not close what it did not open")]
     private sealed partial class DirectConsoleWriter : TextWriter
     {
         private readonly nint _handle;
@@ -207,7 +209,6 @@ public sealed partial class ConsoleUi
         public override void Flush() { /* every write lands immediately */ }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "the WriteConsoleW path degrades to the ordinary stream so content is never lost")]
-
         private void WriteString(string? s)
         {
             if (string.IsNullOrEmpty(s)) return;
@@ -237,7 +238,6 @@ public sealed partial class ConsoleUi
     private static partial bool SetConsoleMode(nint hConsoleHandle, uint dwMode);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "decoration never breaks a contract")]
-
     private static void TryVt(int stdHandle)
     {
         try

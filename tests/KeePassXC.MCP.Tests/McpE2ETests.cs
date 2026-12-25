@@ -33,8 +33,10 @@ public class McpE2ETests
 
         //Then: the four staging-flow tools are live (the exact full surface is asserted in
         // McpSecretToolsTests)
+        // one array, not four arguments: the params overload reads its second argument as a `because`
+        // string, which is what CA2241 was pointing at
         tools.Select(t => t.Name).Should()
-            .Contain("vault_stage_entry", "vault_list_staged", "vault_promote", "vault_open_approver");
+            .Contain(["vault_stage_entry", "vault_list_staged", "vault_promote", "vault_open_approver"]);
 
         //When an entry with an attachment is staged over MCP
         var stage = await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>(StringComparer.Ordinal)

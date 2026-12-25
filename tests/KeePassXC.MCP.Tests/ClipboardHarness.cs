@@ -152,7 +152,6 @@ internal static class ClipboardHarness
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "teardown must not throw over the failure the test just found")]
-
         public void Dispose()
         {
             try

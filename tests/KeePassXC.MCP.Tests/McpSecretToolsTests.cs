@@ -11,6 +11,23 @@ namespace KeePassXC.MCP.Tests;
 /// no read session exists.</summary>
 public class McpSecretToolsTests
 {
+    /// <summary>The tool surface this program contracts, as one list. Order is transport-defined, so set
+    /// equality is the strongest true statement about it. This is also the guard for SECURITY.md invariant
+    /// 12: no clipboard-READ tool may ever appear here — vault_copy writes the desktop clipboard and
+    /// nothing in this server reads it back. The F13 pair (vault_pipe_allow / vault_pipe) is a pair on
+    /// purpose: the ask and the run, with no third form (invariant 14). The list is kept as a field
+    /// because the same names are checked against SPEC.md below.</summary>
+    private static readonly string[] ContractedToolSurface =
+    [
+        "vault_generate", "vault_stage_value", "vault_rotate",
+        "vault_audit", "vault_audit_dismiss",
+        "vault_reader_open", "vault_reader_close", "vault_search", "vault_get",
+        "vault_copy_allow", "vault_copy",
+        "vault_pipe_allow", "vault_pipe",
+        // pre-existing tools stay:
+        "vault_stage_entry", "vault_list_staged", "vault_staged_remove", "vault_promote", "vault_open_approver",
+    ];
+
     private static string Text(CallToolResult result) =>
         string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
 
@@ -47,18 +64,7 @@ public class McpSecretToolsTests
         // statement about the list. It is also the guard for SECURITY.md invariant 12: no
         // clipboard-READ tool may ever appear here — vault_copy writes the desktop
         // clipboard and nothing in this server reads it back.)
-        names.Should().BeEquivalentTo(new[]
-        {
-            "vault_generate", "vault_stage_value", "vault_rotate",
-            "vault_audit", "vault_audit_dismiss",
-            "vault_reader_open", "vault_reader_close", "vault_search", "vault_get",
-            "vault_copy_allow", "vault_copy",
-            // F13: the two pipe tools are a pair — the ask and the run. There is no third form
-            // (no "run any command", no value-returning variant): SECURITY.md invariant 14.
-            "vault_pipe_allow", "vault_pipe",
-            // pre-existing tools stay:
-            "vault_stage_entry", "vault_list_staged", "vault_staged_remove", "vault_promote", "vault_open_approver",
-        });
+        names.Should().BeEquivalentTo(ContractedToolSurface);
 
         //Then: every name in that list appears in SPEC.md **as itself** — delimited on both sides by
         // something that cannot continue an identifier, so a row that writes `vault_audit_dismiss(entryPath?)`
