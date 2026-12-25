@@ -10,7 +10,16 @@ namespace KeePassXC.MCP.Tests;
 /// A silent success is the failure this pins, because it is indistinguishable from a window that opened
 /// somewhere nobody is looking. Driven with <c>RequiresCliFact</c>: the verbs never call keepassxc-cli
 /// themselves, but the harness gives them a real vault and a real request to open a window about, and
-/// building that is CLI work.</summary>
+/// building that is CLI work.
+///
+/// One limit, measured while changing how that start is asked for (#31): on this Windows desktop host, a
+/// verb started the way this suite starts every verb — with no console of its own — prints the success line
+/// while no window process exists anywhere (searched by parent pid and by command line). Started where it
+/// does have a console, the same binary really does open one: the cmd child and the <c>promote</c> it
+/// hosted were found, and closed, by the closer below. So these cases pin the answer the human and the
+/// agent are given; they cannot prove a window appeared. That the launcher never checks its own claim is a
+/// finding for a card of its own, and the window steps in MANUAL_TEST.md remain the only check of the
+/// visible window itself.</summary>
 public class WindowVerbTests
 {
     [RequiresCliFact]

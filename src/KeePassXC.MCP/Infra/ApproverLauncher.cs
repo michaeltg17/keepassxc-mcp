@@ -7,6 +7,8 @@ namespace KeePassXC.MCP.Infra;
 /// user. This is a launcher and nothing more: it pipes no data, feeds no keystrokes, and
 /// starts a process that runs promote mode from scratch. The master password is typed by
 /// the human into that OS console — neither this process nor any pipe it owns can see it.
+/// It also keeps nothing afterwards: no stdio, no process handle, no wait — the window is ended
+/// by the human or by the reader's own idle/orphan rules, never by this process.
 /// When the OS has no visible-terminal mechanism (headless/CI), it says so and hands back
 /// the manual command instead of pretending a window appeared.
 /// </summary>
@@ -49,7 +51,16 @@ public static class ApproverLauncher
         {
             UseShellExecute = true, // console subsystem app → gets its own visible console window
         };
-        Process.Start(psi);
+        // This is the one branch that cannot use Process.StartAndForget: measured on the pinned SDK
+        // (11.0.101), it throws "UseShellExecute is not supported by Process.StartAndForget", and
+        // shell execution is exactly what gives the child its own visible console — the window a human
+        // types the master password into. So the start is ordinary here, and the handle this process
+        // has no use for is closed at once: the window is not supervised by us (its own shutdown, or a
+        // human clicking its X, ends it), and `InheritedHandles` is not an option on this runtime —
+        // measured, the property returns null with UseShellExecute true and false alike. What this start
+        // also cannot do is prove itself: from a process with no console of its own it returns without
+        // starting anything, which is measured and discussed in `WindowVerbTests` rather than asserted here.
+        Process.Start(psi)?.Dispose();
         return new LaunchResult(true, "windows-console",
             $@"opened a new console window running: ""{exe}"" {args} (window stays open afterwards)");
     }
@@ -62,7 +73,10 @@ public static class ApproverLauncher
         psi.ArgumentList.Add($"tell application \"Terminal\" to do script \"\\\"{exe}\\\" {args}\"");
         psi.ArgumentList.Add("-e");
         psi.ArgumentList.Add("tell application \"Terminal\" to activate");
-        Process.Start(psi);
+        // Terminal.app takes over from here: this process never waits on osascript and has no use for
+        // its handle, so the start is asked for by name (StartAndForget) instead of returning a
+        // Process object that used to be dropped undisposed.
+        _ = Process.StartAndForget(psi);
         return new LaunchResult(true, "macos-Terminal",
             $"asked Terminal.app to run: \"{exe}\" {args} (its window stays open afterwards)");
     }
@@ -95,7 +109,10 @@ public static class ApproverLauncher
             psi.ArgumentList.Add(shCmd);
             try
             {
-                Process.Start(psi);
+                // Same as the macOS branch: the terminal emulator owns the window from here, and this
+                // process keeps no handle to it. A candidate that exists but refuses to start still
+                // falls through to the next one.
+                _ = Process.StartAndForget(psi);
                 return new LaunchResult(true, $"linux-{bin}", $"opened a terminal window running: {exe} {args}");
             }
             catch (Exception)
