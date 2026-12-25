@@ -10,12 +10,15 @@ namespace KeePassXC.MCP.Tests;
 /// surfaces (entry paths, redaction markers, section titles, hints). No pixel asserts:
 /// what matters is that the real terminal path carries the same truth as the plain one
 /// (and never leaks secret values), and that without the flag the plain bytes win — and that NO_COLOR
-/// wins over the flag, which is the one case a suite that forces rich can never notice by itself.</summary>
+/// wins over the flag, which is the one case a suite that forces rich can never notice by itself.
+/// The standard spelling of the force flag (FORCE_COLOR) is covered here too, because the order of
+/// those three switches — NO_COLOR, then a force flag, then the terminal — is a claim about the
+/// program's own decision, not about this suite's environment.</summary>
 public class ConsoleUiTests
 {
     private static async Task<(int Exit, string StdOut, string StdErr)> RunAsync(
         VaultHarness harness, bool rich, string mode, string? stdin = null, VaultConfig? configOverride = null,
-        string? noColor = null)
+        string? noColor = null, Dictionary<string, string>? env = null)
     {
         if (configOverride is not null)
             harness.WriteConfigFile(configOverride);
@@ -43,6 +46,10 @@ public class ConsoleUiTests
             psi.Environment["NO_COLOR"] = "";
         }
         if (noColor is not null) psi.Environment["NO_COLOR"] = noColor;
+        // A case that is about one of the other switches states it here rather than inheriting a
+        // developer's shell: the file's rule is that every case says what its child's environment is.
+        if (env is not null)
+            foreach (var (name, value) in env) psi.Environment[name] = value;
 
         using var proc = Process.Start(psi)!;
         if (stdin is not null)
@@ -220,6 +227,45 @@ public class ConsoleUiTests
             listed.Should().Contain("Inbox/NoColorEntry");
         }
     }
+
+    [RequiresCliFact]
+    public async Task ForceColor_TheStandardFlagDrawsOnAPipe_NoColorStillOutvotesIt()
+    {
+        //Given a run whose stdout is a pipe and nothing forcing the themed path — the shape of
+        // `keepassxc-mcp status | tee vault.txt`, where the terminal probe alone would answer "plain".
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Inbox", "ForcedEntry", "force-color probe");
+
+        //When that run carries the flag every other CLI understands. NO_COLOR is set to "" on purpose, not
+        // left out: the case is about FORCE_COLOR, and a developer's own NO_COLOR would answer first.
+        var (exit, stdout, _) = await RunAsync(h, rich: false, "status", env: Env(("FORCE_COLOR", "1"), ("NO_COLOR", "")));
+
+        //Then: the themed path really runs — escapes present, and the same content as the rich case above:
+        // a person who pipes the output is not left with a plainer screen than they asked for.
+        exit.Should().Be(0);
+        stdout.Should().Contain("\u001b[");
+        Content(stdout).Should().Contain("┌").And.Contain("Inbox/ForcedEntry");
+
+        //When NO_COLOR stands beside it — the human at the terminal, in the one spelling every tool reads.
+        var (plainExit, plainOut, _) = await RunAsync(h, rich: false, "status", env: Env(("FORCE_COLOR", "1"), ("NO_COLOR", "1")));
+
+        //Then: plain bytes, with the same truths and none of the drawing. The order of that decision is the
+        // whole claim here, and it is only visible when both flags are set at once.
+        plainExit.Should().Be(0);
+        plainOut.Should().Contain("Inbox/ForcedEntry")
+            .And.NotContain("\u001b[").And.NotContain("┌");
+
+        //When FORCE_COLOR carries a value that does not say yes — asking for plain is what NO_COLOR is for,
+        // so this flag only ever turns the themed path on, and an odd value decides nothing.
+        var (offExit, offOut, _) = await RunAsync(h, rich: false, "status", env: Env(("FORCE_COLOR", "0"), ("NO_COLOR", "")));
+
+        //Then: the pipe stays plain — and nothing about the plain path's bytes changed.
+        offExit.Should().Be(0);
+        offOut.Should().Contain("Inbox/ForcedEntry").And.NotContain("\u001b[").And.NotContain("┌");
+    }
+
+    private static Dictionary<string, string> Env(params (string Name, string Value)[] values) =>
+        values.ToDictionary(v => v.Name, v => v.Value, StringComparer.Ordinal);
 
     [RequiresCliFact]
     public async Task RichAudit_ExposedRowsAndRemedy_NoSecretValues()

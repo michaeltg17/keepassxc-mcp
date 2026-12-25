@@ -119,28 +119,32 @@ public sealed partial class ConsoleUi
     public static void PlainHumanLine(string text = "") => HumanPlainWriter.Value.WriteLine(text);
 
     /// <summary>Which rendering this process produces. The precedence, in order:
-    /// <c>NO_COLOR</c> always wins → an explicit <c>KEEPASSXC_MCP_RICH</c> → a real interactive terminal
-    /// that is not <c>CI</c>.
+    /// <c>NO_COLOR</c> always wins → a force flag, either the standard <c>FORCE_COLOR</c> or this program's
+    /// own <c>KEEPASSXC_MCP_RICH</c> → a real interactive terminal that is not <c>CI</c>.
     ///
-    /// <c>NO_COLOR</c> is checked first and beats the force flag: it is a person saying "no colour" in
+    /// <c>NO_COLOR</c> is checked first and beats both force flags: it is a person saying "no colour" in
     /// the one spelling every tool understands, and the themed path is a presentation the harness asked
     /// for, not a reason to overrule the human standing at that terminal.
     ///
-    /// <c>KEEPASSXC_MCP_RICH=1</c> forces rich rendering on a pipe — the e2e hook for asserting the
-    /// CONTENT of rich surfaces — and it deliberately beats <c>CI</c>: CI=1 is set on the very runners
-    /// whose suite asserts that content, so honouring CI over the flag would switch that coverage off.
-    /// It never changes a plain-path byte.</summary>
+    /// <c>FORCE_COLOR</c> is the standard spelling of "draw it anyway, I am piping" — <c>keepassxc-mcp
+    /// status | tee vault.txt</c> keeps the decoration the person sees on their screen, which is what every
+    /// other CLI they use does. Like the own flag it deliberately beats <c>CI</c>, because CI=1 is set on
+    /// the very runners whose suite asserts that content. Neither flag turns anything the other way: asking
+    /// for plain is what <c>NO_COLOR</c> is for, so a value like <c>FORCE_COLOR=0</c> decides nothing here
+    /// and the terminal probe answers. It never changes a plain-path byte.</summary>
     private static bool TerminalWantsRich(bool redirected)
     {
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR")))
             return false;
 
-        var force = Environment.GetEnvironmentVariable("KEEPASSXC_MCP_RICH");
-        if (!string.IsNullOrEmpty(force))
-            return force is "1" or "true" or "yes";
+        if (ForcesRich(Environment.GetEnvironmentVariable("FORCE_COLOR"))
+            || ForcesRich(Environment.GetEnvironmentVariable("KEEPASSXC_MCP_RICH")))
+            return true;
 
         return !redirected && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"));
     }
+
+    private static bool ForcesRich(string? value) => value is "1" or "true" or "yes";
 
     private static int TerminalWidth(bool redirected)
     {

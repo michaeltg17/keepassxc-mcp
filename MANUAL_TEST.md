@@ -175,7 +175,7 @@ must put each prompt in a visible box with its key hints and the emphasized `ver
 password` — and the boxes must not change how input is read: the password is still masked, closing the
 window still ends it cleanly. `NO_COLOR=1` at your own terminal gives plain aligned text with no
 escape sequences at all; that is the one spelling a person can use to ask for no colour, and it wins
-over anything else that is set.
+over any flag that asks for the opposite (`FORCE_COLOR=1`, this program's own `KEEPASSXC_MCP_RICH=1`).
 
 The CONTENT of all of this — section titles, entry paths, redaction markers, hints, and that a pipe
 gets byte-identical plain text — is `ConsoleUiTests`' job. Here you are looking for pixels only.
@@ -244,7 +244,7 @@ normal state of a machine with more than one project open, and nothing here asks
 | the clipboard mechanics: the value on the real clipboard and nowhere the agent can read, the newest copy owning the clear timer, a close ending a running copy, and a clear whose deadline passes while a permission question is open being logged at that moment rather than after the answer (`#85`) | `ClipboardCopyTests` |
 | the pipe flow: permission for that exact command, the value masked in the child's output, a run spending a one-time permission, an unknown program answered honestly | `PipeFlowTests` |
 | `status` and `audit` text, including `status` after a successful promote, and the staging password never being printed | `StatusModeTests`, `ConsoleUiTests` |
-| the CONTENT of the rendered surfaces — cards, titles, redaction markers, hints — plain bytes on a pipe, `NO_COLOR` beating every force flag | `ConsoleUiTests` |
+| the CONTENT of the rendered surfaces — cards, titles, redaction markers, hints — plain bytes on a pipe, the standard `FORCE_COLOR` drawing that same content into a pipe while `NO_COLOR` beats it and a value that is not a yes forces nothing | `ConsoleUiTests` |
 | the window-launching verbs: a window or the reason it could not open, never a silent success; a window opening consuming no request and faking no session | `WindowVerbTests`, `ApproverWindowTests` |
 | `reader`/`promote` refusing a piped stdin instead of answering themselves, and the same refusal for a window whose transcript is redirected (`2>log.txt`) instead of hanging on a question nobody can see — while a redirect of the *other* stream still asks normally (`#82`) | `TerminalRequirementTests` |
 
