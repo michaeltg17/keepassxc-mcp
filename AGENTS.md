@@ -57,6 +57,20 @@ Read before making changes in this repo.
   way is not denied on the Linux leg — measured, it reported `Exit.Ok` there while the Windows leg
   reported the refusal. Such a case asks the host whether its own setup holds
   (`PromoteCliTests.WritesAllowedDespiteReadOnly`) and skips with that fact; it does not name a platform.
+- The API is the **process boundary**, and C# visibility follows that line rather than leading it (SPEC.md
+  INV-K): the argv verbs, the MCP tool list, and a human's keystrokes at a window. Only the tool classes in
+  `Tools/` need to be public, because that is the one surface reached from outside the process —
+  `WithToolsFromAssembly` registers public types, and `McpSecretToolsTests.ToolList_IncludesNewFlowTools` pins
+  the list by set equality, so never satisfy CA1515 by making a tool class internal. Everything else stays
+  `internal`, and a public type outside those three surfaces is a hole in the invariant, not a style choice:
+  the `Cli/` verbs are already internal, since the verb table in `Program.cs` calls them in-assembly.
+  **`InternalsVisibleTo` is forbidden** — a test that needs it is testing an internal, and an internal carries
+  no behaviour this program promises. So when a test reaches a production type today (building a queue file,
+  parsing `keepassxc-cli --show`, reading a sidecar through `ProvenanceStore`), the test is rewritten to the
+  boundary — tool call over stdio, verb as argv, real file read as JSON, the number a human sees rather than a
+  code constant — and visibility is never widened to keep the test as it was. Note one consequence: the
+  reader's queue and sidecar wire types stay internal even though a real second process reads those files,
+  because both sides of that file are this same binary.
 - `reader` and `promote` have ONE way to answer: a keystroke in a real terminal
   (`ApproverConsole`), and they refuse a piped stdin up front. Do not add a line-reading fallback
   back: it would be a second flow no human uses, and it would let a script type a master password

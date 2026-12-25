@@ -148,6 +148,27 @@ human-promote gate for all vault writes.
   shown, because the window's record is one event per line. It is never written to a permission file, and its
   only homes are that request's file while it is queued and that window's log.
 
+- **INV-K** Nothing is outside this program except a **process boundary**, and the code's visibility follows
+  that line rather than leading it. The boundary has three surfaces: the **argv verbs** (`mcp`, `reader`,
+  `reader-window`, `promote`, `promote-window`, `stage`, `generate`, `audit`, `status`, `console-probe`,
+  `version`, `help`), the **MCP tools** — what `tools/list` answers: that set is pinned by set equality in
+  `McpSecretToolsTests.ToolList_IncludesNewFlowTools`, and a tool belongs in it only if a flow in this document
+  justifies it — and the **keys a human types at a window**. A type that is not on one of those three
+  is an implementation detail and is `internal`; a public type that is not on them is a hole in this
+  invariant, not a style preference. Note what the boundary is *not*: the reader's queue and sidecar files do
+  cross a process boundary, but both sides of them are this same binary, so the wire types are implementation
+  detail too — a window is reached with a tool call, not with a wire type.
+  Testing is the same rule applied by the other direction: behaviour is asserted **only** through those three
+  surfaces — a real `keepassxc-cli`, real child processes, real stdio JSON-RPC, real keystrokes through a
+  pseudo-terminal. No mocks, no unit tests of internal methods, and **`InternalsVisibleTo` is forbidden**: if a
+  test cannot reach an assertion through a boundary, that assertion is not something this program promises, and
+  the test is what changes. What this costs, accepted with its eyes open: the test project keeps its own small
+  `keepassxc-cli` invoker and reads those files as JSON itself, so renaming a wire field fails a test at runtime
+  instead of failing the build, and a test that checks a limit checks the number a human sees, not a code
+  constant. What it buys: the public surface of this assembly *is* the documented API, so "what can an agent do
+  here?" has exactly one answer — the tool list — and that same pin is the guard which keeps a tool class from
+  being made `internal` by an analyzer that cannot see the contract.
+
 ## A. Flows INTO the vault
 
 - **F1 Generate new secret** — `vault_generate(label, profile)`. Value produced by
