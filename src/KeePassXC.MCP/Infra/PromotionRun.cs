@@ -292,8 +292,11 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
             "ctrl+c gives up · nothing is written until a password passes",
             async entered =>
             {
-                ui.Line();
-                ui.Line("merge --dry-run (computed now against the current main vault):", Tone.Muted);
+                // Nothing is said here. This call is the credential probe, and it fails as often as it
+                // succeeds: printing the dry-run's heading before the attempt ran left a heading with no
+                // diff under it on every wrong password, with the refusal line below it (the 0.4.0 manual
+                // drill, #68). The heading belongs to the diff, so it is printed by PrintDryRunDiff, and
+                // a human who is refused hears one thing only: that this answer was refused, and why.
                 return await cli.MergeAsync(cfg.MainVaultPath, entered, cfg.MainKeyfilePath, mergeSource, cfg.StagingPassword, dryRun: true, ct: ct).ConfigureAwait(false);
             });
 
@@ -302,6 +305,12 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// run it is the only thing written to stdout, because it is the one output there that follows the verbs'
     /// result rule instead of the review's — result on stdout, reason and prose on stderr (see the field
     /// comment on <see cref="ui"/>).
+    ///
+    /// The heading is printed here, immediately above those lines, and nowhere else in the run. It used to be
+    /// printed before the attempt that computes this result — the same call that doubles as the password probe —
+    /// so a wrong password put a heading on the window with no diff under it and the refusal below it, and a
+    /// human reading that saw a promise the next line contradicted (the 0.4.0 manual drill, #68). A heading is
+    /// part of what it introduces, so the two are one unit and this is the only place either of them appears.
     ///
     /// What that rule does NOT buy is a contract to capture. Nothing reads this text, no flow saves it, and
     /// <c>promote 1&gt;diff.txt</c> is not a supported step (#83, decided): measured against keepassxc-cli
@@ -314,12 +323,16 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// The prompt line filtered below is not what this build of keepassxc-cli does: its
     /// <c>Enter password to unlock …</c> prompts arrive on stderr, not in the diff. The filter is kept as a
     /// guard for a build where they were not, and removing it would be a behaviour change with no evidence.</summary>
-    private static void PrintDryRunDiff(CliResult dryRun) =>
+    private void PrintDryRunDiff(CliResult dryRun)
+    {
+        ui.Line();
+        ui.Line("merge --dry-run (computed now against the current main vault):", Tone.Muted);
         ConsoleUi.ForScript().Diff(dryRun.StdOut
             .Replace("\r\n", "\n", StringComparison.Ordinal)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Where(line => !line.TrimStart().StartsWith("Enter password to unlock", StringComparison.Ordinal))
             .Select(line => line.TrimEnd()));
+    }
 
     /// <summary>The real merge, with the password that passed the probe. A failed merge is said twice on
     /// purpose: what the CLI reported, and the fact the main vault was not written.</summary>

@@ -496,6 +496,18 @@ public class PromoteCliTests
         // `attempt N/M` line anywhere would mean the cap came back with it.
         window.Should().NotMatchRegex(@"attempt \d+/\d+");
 
+        //Then: the dry-run heading appears once, and only above the diff it introduces. Four wrong answers
+        // (and one empty Enter) came before the right one here, and every wrong one used to print
+        // "merge --dry-run (computed now …)" before its attempt had even run — a heading with no diff under
+        // it and the refusal below it, which is what the human at the 0.4.0 drill saw. Measured: the old
+        // order prints that heading 5 times in this window (four refusals plus the diff), the fix prints it
+        // once — so the count is the assertion, and the position is the part that says *which* one.
+        System.Text.RegularExpressions.Regex.Matches(window, "merge --dry-run").Count.Should().Be(1,
+            "one diff was computed for the human, so the window shows one heading, not one per refused answer");
+        window.IndexOf("merge --dry-run", StringComparison.Ordinal)
+            .Should().BeGreaterThan(window.LastIndexOf("Attempt failed", StringComparison.Ordinal),
+                "the heading follows every refusal and introduces the diff, it does not dangle over a failed attempt");
+
         //Then: the merge itself happened normally — the asking loop changed nothing after a match
         window.Should().MatchRegex("Added:|Creating missing");
         (await h.MainHasEntryAsync("Inbox/Retryable")).Should().BeTrue();
