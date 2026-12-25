@@ -36,12 +36,12 @@ Read before making changes in this repo.
   `sdk:11.0` tag: an untracked `11.0-preview` once left the Linux leg compiling with a compiler no other
   leg used, and no test could see it. `rollForward: disable` is deliberate: a dev machine missing that
   SDK should fail loudly, and the fix is installing the pinned SDK or bumping the pin.
-- Merging a PR that bumps `<Version>` in `src/KeePassXCMcp/KeePassXCMcp.csproj`
+- Merging a PR that bumps `<Version>` in `src/KeePassXC.MCP/KeePassXC.MCP.csproj`
   publishes the GitHub Release automatically. **Only bump the version when a real
   release is intended** — it changes shipped binaries, not workflow files.
 - Every user-visible behavior is tested e2e (real keepassxc-cli, child processes,
   or stdio JSON-RPC). Do not add mock-based unit tests. What a window asks a human to *type* is
-  driven through a real pseudo-terminal (`tests/KeePassXCMcp.Tests/PtyTerminal.cs`): a child's
+  driven through a real pseudo-terminal (`tests/KeePassXC.MCP.Tests/PtyTerminal.cs`): a child's
   `Console.IsInputRedirected` follows its real stdin handle, so no in-process fake reaches the
   `Console.ReadKey` branch — a pty is the only way to test the keystroke contract (`y`/`a`/`n`
   with no Enter, masked password entry, the password typed at a prompt). One platform-bound

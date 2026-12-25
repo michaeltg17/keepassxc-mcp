@@ -22,9 +22,9 @@ runs:
       run: |
         # || true: a no-match grep would otherwise end the step on its own exit status
         # (composite run steps get bash -e) and the useful line below would never print.
-        V=$(grep -oPm1 '(?<=<Version>)[^<]+' src/KeePassXCMcp/KeePassXCMcp.csproj || true)
+        V=$(grep -oPm1 '(?<=<Version>)[^<]+' src/KeePassXC.MCP/KeePassXC.MCP.csproj || true)
         if [ -z "$V" ]; then
-          echo "::error::no <Version> in src/KeePassXCMcp/KeePassXCMcp.csproj — refusing to tag or build a version with no name"
+          echo "::error::no <Version> in src/KeePassXC.MCP/KeePassXC.MCP.csproj — refusing to tag or build a version with no name"
           exit 1
         fi
         echo "version=$V" >> "$GITHUB_OUTPUT"

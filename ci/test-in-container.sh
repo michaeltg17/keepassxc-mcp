@@ -17,7 +17,7 @@ set -eu
 SRC=${SRC:-/src}
 WORK=${WORK:-/work}
 
-if [ ! -f "$SRC/KeePassXCMcp.slnx" ]; then
+if [ ! -f "$SRC/KeePassXC.MCP.slnx" ]; then
     echo "no repository at $SRC — mount the working tree read-only:" >&2
     echo "  docker run --init -v \"\$PWD:/src:ro\" <image>" >&2
     exit 2
