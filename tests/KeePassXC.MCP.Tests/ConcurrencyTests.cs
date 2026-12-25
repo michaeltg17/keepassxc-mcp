@@ -88,7 +88,7 @@ public class ConcurrencyTests
         // cannot answer (a timeout would call a thinking session a dead one)
         using var harness = await VaultHarness.CreateAsync();
         await using var client = await ConnectAsync(harness);
-        var gone = await ExitedChildPidAsync().ConfigureAwait(false);
+        var gone = await VaultHarness.ExitedChildPidAsync().ConfigureAwait(false);
         ReaderProtocol.IsProcessAlive(gone).Should().BeFalse($"pid {gone} is the dead holder this case is about");
         WriteClaim(harness, gone, "vault_generate");
 
@@ -253,25 +253,5 @@ public class ConcurrencyTests
         //Then: it is served — the review blocked that one write, it did not break staging
         served.Should().NotContain("Staging is in use");
         (await harness.StagedEntryPathsAsync()).Should().Contain("Svcs/late");
-    }
-
-    /// <summary>Starts a real child process and waits for it to exit, to get a pid the operating system says is
-    /// gone. A made-up number would pass too, but it would be testing this program's guess about a pid rather
-    /// than the fact the claim guard acts on.</summary>
-    private static async Task<int> ExitedChildPidAsync()
-    {
-        var psi = new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = VaultHarness.ServerExePath,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("--no-such-verb");
-        using var child = System.Diagnostics.Process.Start(psi)!;
-        await child.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
-        await child.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
-        return child.Id;
     }
 }

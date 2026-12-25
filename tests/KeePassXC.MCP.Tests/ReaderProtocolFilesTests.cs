@@ -194,4 +194,92 @@ public class ReaderProtocolFilesTests
             catch (IOException) { } // an untouched temp dir is nobody's defect
         }
     }
+
+    /// <summary>The pid answers behind the orphan guard (#88) and the staging claim (#89) come from the
+    /// operating system, not from what this program can guess. A pid that was never started and one that was
+    /// never named at all (0) are different facts, and each gets the one answer the guard needs - that window
+    /// is not alive. #31 moved those probes to
+    /// <see cref="System.Diagnostics.Process.TryGetProcessById(int, out System.Diagnostics.Process)"/>, which
+    /// answers the first with a bool instead of an exception; a pid of zero or less is still refused before
+    /// anything is asked, and a process that exists but cannot be opened here is still stale.</summary>
+    [Fact]
+    public void ReaderProtocol_APidThatWasNeverStartedOrNeverNamed_IsNeverALiveWindow()
+    {
+        //Given a bare config dir, and a pid above every one this machine can allocate - never a process,
+        // and measured not to throw out of TryGetProcessById.
+        var dir = Path.Combine(Path.GetTempPath(), "kpxc-mcp-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var neverStarted = int.MaxValue - 2;
+        try
+        {
+            var paths = new ConfigPaths(dir, Path.Combine(dir, "config.json"));
+
+            //When the guard is asked about that pid, and when a session record on disk names it.
+            ReaderProtocol.IsProcessAlive(neverStarted).Should().BeFalse("that pid was never a process here");
+            WriteSessionNamingPid(paths, neverStarted);
+
+            //Then: that record is not a live window. The file is a claim about a process, and the process
+            // says no - which is the whole orphan guard: no process holds the master password with nobody
+            // able to ask it anything.
+            ReaderProtocol.TryGetLiveSession(paths, out _).Should().BeFalse(
+                "a record naming a pid that never existed is not a window anyone can answer");
+
+            //Then: a pid nobody ever named (0) and a negative pid are not alive either. These are the only
+            // ones the probe must refuse for itself - measured on the pinned SDK, TryGetProcessById throws
+            // for them - which is why that guard stays in front of the call.
+            ReaderProtocol.IsProcessAlive(0).Should().BeFalse("0 is this program's 'no pid was named'");
+            ReaderProtocol.IsProcessAlive(-1).Should().BeFalse("a negative pid is not a process");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); }
+            catch (IOException) { } // an untouched temp dir is nobody's defect
+        }
+    }
+
+    /// <summary>The second half of the same probe: a pid the operating system has reaped. A heartbeat file
+    /// would keep calling that window alive until its timeout, and a session record alone would call it alive
+    /// forever, so the claim the guard acts on is the process - and a live pid must still read as live, or
+    /// every no above is a broken probe rather than an answer.</summary>
+    [Fact]
+    public async Task ReaderProtocol_AReapedPidEndsTheWindowItsRecordNames_AlivePidKeepsIt()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "kpxc-mcp-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var paths = new ConfigPaths(dir, Path.Combine(dir, "config.json"));
+
+            //When a real child of this product runs and exits - the reaped case, the one no clock can answer.
+            var gone = await VaultHarness.ExitedChildPidAsync().ConfigureAwait(false);
+
+            //Then: the pid the operating system has reaped is not alive…
+            ReaderProtocol.IsProcessAlive(gone).Should().BeFalse("that child ran and was reaped");
+
+            //Then: …and neither is the record that names it, which is what ends a window nobody is
+            // talking to any more.
+            WriteSessionNamingPid(paths, gone);
+            ReaderProtocol.TryGetLiveSession(paths, out _).Should().BeFalse("the window that record names is gone");
+
+            //Then: the same path, the same reader, a pid that IS alive - this test process - does read as a
+            // live window. Without this the two no's above prove nothing but a broken probe.
+            WriteSessionNamingPid(paths, Environment.ProcessId);
+            ReaderProtocol.TryGetLiveSession(paths, out _).Should().BeTrue("a live pid is a live window");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); }
+            catch (IOException) { } // an untouched temp dir is nobody's defect
+        }
+    }
+
+    /// <summary>A reader session record written with the product's own writer, naming one pid - so a case can
+    /// ask what the guard concludes from a record whose pid is wrong without hand-writing protocol JSON.</summary>
+    private static void WriteSessionNamingPid(ConfigPaths paths, int pid) =>
+        ReaderProtocol.WriteAtomic(paths.ReaderSessionFile, new ReaderSession
+        {
+            Pid = pid,
+            OpenedAtUtc = DateTimeOffset.UtcNow,
+            IdleMinutes = ReaderProtocol.DefaultIdleMinutes,
+        });
 }

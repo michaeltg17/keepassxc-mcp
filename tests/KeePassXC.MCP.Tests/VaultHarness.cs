@@ -178,6 +178,26 @@ public sealed class VaultHarness : IDisposable
         AppContext.BaseDirectory, "serverapp",
         OperatingSystem.IsWindows() ? "keepassxc-mcp.exe" : "keepassxc-mcp");
 
+    /// <summary>Starts a real child process of this product and waits for it to exit, to get a pid the operating
+    /// system says is gone. A made-up number would pass too, but it would be testing this program's guess about
+    /// a pid rather than the fact the liveness probes act on.</summary>
+    public static async Task<int> ExitedChildPidAsync()
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = ServerExePath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        psi.ArgumentList.Add("--no-such-verb");
+        using var child = System.Diagnostics.Process.Start(psi)!;
+        await child.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        await child.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        return child.Id;
+    }
+
     private static string GenerateXmlKeyfileContents()
     {
         var b64 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));

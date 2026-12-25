@@ -333,15 +333,22 @@ public static class ReaderProtocol
     /// not a client - and that is the whole basis of the orphan guard (#88): it asks the operating system
     /// rather than trusting a heartbeat file this program would have to keep fresh itself. Pid reuse is the
     /// one thing this cannot see, and it is the same exposure the guard has always had; the idle timeout is
-    /// what ends a window nobody uses. 0 (never named) is never alive.</summary>
+    /// what ends a window nobody uses. 0 (never named) is never alive.
+    ///
+    /// `Process.TryGetProcessById` answers both of those without an exception - measured on the pinned SDK
+    /// (11.0.101), it returns false for a pid that never existed and for one that has been reaped. It still
+    /// throws for a pid of zero or less, which is why that guard stays first. What is left to catch is the
+    /// last case - a process that exists but cannot be opened here, where reading `HasExited` is what
+    /// fails - and that answer is unchanged: stale.</summary>
     public static bool IsProcessAlive(int pid)
     {
         if (pid <= 0) return false;
+        if (!Process.TryGetProcessById(pid, out var proc)) return false;
         try
         {
-            return !Process.GetProcessById(pid).HasExited;
+            return !proc.HasExited;
         }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception)
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
             return false;
         }
@@ -352,16 +359,12 @@ public static class ReaderProtocol
     {
         session = ReaderProtocol.TryReadAtomic<ReaderSession>(paths.ReaderSessionFile) ?? new ReaderSession();
         if (session.Pid <= 0) return false;
+        if (!Process.TryGetProcessById(session.Pid, out var proc)) return false; // pid no longer exists
         try
         {
-            var proc = Process.GetProcessById(session.Pid);
             return !proc.HasExited;
         }
-        catch (ArgumentException)
-        {
-            return false; // pid no longer exists
-        }
-        catch (Win32Exception)
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
             return false; // process exists but is not accessible — treat as stale
         }
