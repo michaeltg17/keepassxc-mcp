@@ -106,9 +106,16 @@ jobs:
             --build-arg DOTNET_VERSION="$sdk" --build-arg CACHE_BUST="$(date +%G-W%V)" ci/
           docker run --init -v "$PWD:/src:ro" keepassxc-mcp-test
 
+      # `--timeout` is the run-level ceiling (#31, a .NET 11 testing-platform policy, exit code 3 on trip):
+      # a wedged pty or a `clip` child that never returns becomes a red leg that says so, instead of sitting
+      # until GitHub's job timeout and leaving the `notify` job with nothing to name. Measured from the CI
+      # logs of the last green run: this leg's test step ran 10m 18s, the Linux leg's 9m 38s (that same leg
+      # runs 11m 56s in the same image on a Windows desktop host) - so 20m is the longest of those doubled:
+      # tight enough to catch a hang, loose enough that a slow runner is not a false defect. The matching
+      # ceiling for the Linux leg lives in ci/test-in-container.sh, where that leg's `dotnet test` lives.
       - name: Test (Windows)
         if: runner.os != 'Linux'
-        run: dotnet test -c Release --no-build
+        run: dotnet test -c Release --no-build --timeout 20m
 
   # Releases ride CI: merging a PR that bumps <Version> in the csproj to main is
   # the release decision. If a GitHub Release for v<version> already exists, this

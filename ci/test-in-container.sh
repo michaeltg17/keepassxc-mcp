@@ -47,4 +47,11 @@ find "$WORK" -type d \( -name bin -o -name obj \) -prune -exec rm -rf {} +
 
 cd "$WORK"
 dotnet build -c Release
-xvfb-run -a dotnet test -c Release --no-build "$@"
+# `--timeout` is the run-level ceiling from #31 (a .NET 11 testing-platform policy, exit code 3 on trip):
+# a hung pty or `clip` child ends the run instead of hanging until whatever supervises the container gives
+# up. Measured: this leg's test run is 9m 38s on the CI runner and 11m 56s in this same image on a Windows
+# desktop host, so 20m is the tighter of those doubled - enough headroom that a slow machine is not a false
+# defect, short enough that a hang is a red leg. It is set in the script rather than in ci.yml because the
+# script is where this leg's `dotnet test` lives - the same definition serves CI and
+# `ci/test-linux-docker.ps1`, and extra args still go through ("$@").
+xvfb-run -a dotnet test -c Release --no-build --timeout 20m "$@"
