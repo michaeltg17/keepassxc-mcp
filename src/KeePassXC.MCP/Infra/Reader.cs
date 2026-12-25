@@ -503,6 +503,7 @@ public static class ReaderRunner
         /// The sentence matches the state. A window that never unlocked really has read nothing; a window that
         /// has served reads must not claim otherwise, so it says the session is over - and in both states
         /// nothing was ever written, which is what a read session can promise either way.</summary>
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "the Ctrl+C path must reach its closing sentence; the failure is named in words before the exit (#86)")]
         private void OnInterrupted(object? _, ConsoleCancelEventArgs e)
         {
             e.Cancel = true; // this handler ends the process, so the runtime must not do it first

@@ -197,6 +197,7 @@ internal static class PtyTerminal
     /// assertion that failed. <c>taskkill /T</c> walks the tree on Windows; on POSIX the pty child is a
     /// process-group leader (forkpty), so a negative pid means "this group". Best effort either way: a window
     /// that already exited has nothing left to end.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "killing a pty shell tree that may already be gone; the pty's own state is what the test observes")]
     public static async Task KillShellTreeAsync(int shellPid)
     {
         var windows = OperatingSystem.IsWindows();
@@ -402,6 +403,8 @@ internal static class PtyTerminal
             return Text;
         }
 
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "ending a pty process that the case has usually already ended")]
+
         public void Kill()
         {
             try { _pty.Kill(); } catch { /* already gone */ }
@@ -414,6 +417,8 @@ internal static class PtyTerminal
         }
 
         private string Describe() => "\n--- the window said ---\n" + Screen + "\n--- end of window ---";
+
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "draining the pipes of a process that is exiting; the output is a witness, never a claim")]
 
         private async Task DrainAsync()
         {

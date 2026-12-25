@@ -17,6 +17,7 @@ namespace KeePassXC.MCP.Cli;
 /// config themselves; the tools are found from this assembly, so a new tool needs no registration.</summary>
 internal static class McpCommand
 {
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "the top-level boundary: any host failure becomes one redacted line and exit 1, never a stack trace on the JSON-RPC stream")]
     internal static async Task<int> RunAsync()
     {
         if (Preflight.LoadOrNull(plainHumanChannel: true) is not (var cfg, var paths)) return 2; // the human channel only: stdout belongs to JSON-RPC

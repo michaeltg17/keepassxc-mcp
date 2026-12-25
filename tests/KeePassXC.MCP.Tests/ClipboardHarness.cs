@@ -107,6 +107,7 @@ internal static class ClipboardHarness
 
         /// <summary>Types the answers at the prompts they belong to, on its own thread — the test
         /// proceeds with the protocol half while the "human" is at the window.</summary>
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "a background answerer for a child's prompts; when it cannot answer, the test fails on the child's own behaviour")]
         internal void AnswerPromptsInBackground(IReadOnlyList<string> answers)
         {
             _conversation = Task.Run(async () =>
@@ -149,6 +150,8 @@ internal static class ClipboardHarness
                 throw new InvalidOperationException("the reader window could not be driven by keystrokes: " +
                                                    _fault.Message, _fault);
         }
+
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "teardown must not throw over the failure the test just found")]
 
         public void Dispose()
         {

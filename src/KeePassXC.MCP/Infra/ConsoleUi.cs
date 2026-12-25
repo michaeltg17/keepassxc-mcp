@@ -80,6 +80,7 @@ public sealed partial class ConsoleUi
     /// real bytes), and .NET hands out a NEW Console.Out/Error after that switch, so the live writer is
     /// fetched only afterwards. The plain path never comes here — its bytes stay exactly as they have
     /// always been.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "the encoding switch may fail on a console this process does not own; glyphs degrade, content is unaffected")]
     private static TextWriter RichWriterAfterSwitch(Func<TextWriter> liveWriter, int stdHandle)
     {
         try { Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false); }
@@ -146,6 +147,8 @@ public sealed partial class ConsoleUi
 
     private static bool ForcesRich(string? value) => value is "1" or "true" or "yes";
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "the width probe on a handle that is not a console; the fallback width is the contract")]
+
     private static int TerminalWidth(bool redirected)
     {
         var configured = Environment.GetEnvironmentVariable("KEEPASSXC_MCP_WIDTH");
@@ -203,6 +206,8 @@ public sealed partial class ConsoleUi
         public override void WriteLine(string? value) => WriteString(value + NewLine);
         public override void Flush() { /* every write lands immediately */ }
 
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "the WriteConsoleW path degrades to the ordinary stream so content is never lost")]
+
         private void WriteString(string? s)
         {
             if (string.IsNullOrEmpty(s)) return;
@@ -230,6 +235,8 @@ public sealed partial class ConsoleUi
     private static partial bool GetConsoleMode(nint hConsoleHandle, out uint lpMode);
     [System.Runtime.InteropServices.LibraryImport("kernel32.dll")]
     private static partial bool SetConsoleMode(nint hConsoleHandle, uint dwMode);
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "decoration never breaks a contract")]
 
     private static void TryVt(int stdHandle)
     {

@@ -63,6 +63,7 @@ public static class ClipboardProbe
     /// TEST-ONLY on purpose: the product never reads the clipboard (SECURITY.md invariant 12),
     /// so there is no read path in src/ to reuse — this exists purely so a test can prove the
     /// value really landed, and really went away.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "the probe reads whichever clipping program this host has; no clipboard is a normal answer (#68)")]
     public static string? ReadTextOrNull()
     {
         string exe;

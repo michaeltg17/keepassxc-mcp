@@ -17,6 +17,7 @@ namespace KeePassXC.MCP.Cli;
 /// failed command — status is a report about this machine, and a missing CLI is part of the report.</summary>
 internal static class StatusCommand
 {
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "status must print even when keepassxc-cli cannot be run, and the probe's failure is shown as the value")]
     internal static int Run()
     {
         if (Preflight.LoadOrNull() is not (var cfg, var paths)) return 2;

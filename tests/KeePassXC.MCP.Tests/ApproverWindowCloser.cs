@@ -119,6 +119,7 @@ internal static class ApproverWindowCloser
     // Polite console teardown: WM_CLOSE on the console window behaves like clicking its X —
     // the hosted cmd exits normally and the terminal (Windows Terminal included) closes the
     // tab itself.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "teardown of a window the test is finished with; a teardown failure would hide the assertion that actually matters")]
     private static void CloseConsoleGracefully(int processWithConsole)
     {
         FreeConsole(); // detach the test host from its own console for the duration
@@ -142,6 +143,7 @@ internal static class ApproverWindowCloser
     }
 
     // pid -> parent pid, via the standard kernel32 process snapshot.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "reading other processes' parent pids for a diagnostic snapshot; a process that vanished mid-snapshot is expected")]
     private static Dictionary<int, int> SnapshotParentPids()
     {
         var map = new Dictionary<int, int>();

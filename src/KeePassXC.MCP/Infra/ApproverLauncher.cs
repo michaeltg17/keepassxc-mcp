@@ -22,6 +22,8 @@ public static class ApproverLauncher
     /// integer for the orphan guard, never data, never a secret.</summary>
     public static LaunchResult TryOpenReaderWindow(int serverPid) => TryOpenWindow($"reader --server {serverPid}");
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "any launch failure IS the answer: no window, which the caller reports in words")]
+
     private static LaunchResult TryOpenWindow(string args)
     {
         var exe = Environment.ProcessPath;
@@ -80,6 +82,8 @@ public static class ApproverLauncher
         return new LaunchResult(true, "macos-Terminal",
             $"asked Terminal.app to run: \"{exe}\" {args} (its window stays open afterwards)");
     }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "a desktop session that cannot start a terminal is a missing window, not a crash")]
 
     private static LaunchResult OpenLinux(string exe, string args)
     {
