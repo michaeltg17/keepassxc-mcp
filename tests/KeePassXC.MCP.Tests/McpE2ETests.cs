@@ -95,6 +95,42 @@ public class McpE2ETests
         Text(result).Should().Contain("Error");
     }
 
+    /// <summary>The null-argument question (CA1062) at the one boundary where an argument arrives from
+    /// outside this process: the F13 tools share one input check, and it answers a missing input with the
+    /// same one-line refusal an empty input gets — so the guard exists, in the place that can see the
+    /// agent's JSON, and no exception path is added where a message already answers.</summary>
+    [RequiresCliFact]
+    public async Task PipeTools_ANullInput_IsRefusedLikeAnEmptyOne_AndNothingIsAsked()
+    {
+        //Given a connected MCP server and no reader session: the input check has to answer before the
+        // window is ever contacted, so a session complaint here would mean the check did not run
+        using var harness = await VaultHarness.CreateAsync();
+        await using var client = await ConnectAsync(harness);
+
+        //When the agent calls vault_pipe_allow with an entryPath that is null
+        var allow = Text(await client.CallToolAsync("vault_pipe_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["entryPath"] = null,
+            ["command"] = "ssh",
+            ["purpose"] = "hash the router password for the config file",
+        }));
+
+        //Then: the refusal names that input in the words the tool documents
+        allow.Should().Contain("entryPath must be a non-empty single line");
+        // and: it is not the reader refusing — no window was asked, so no session appears in the answer
+        allow.Should().NotContain("session");
+
+        //When the agent calls vault_pipe with a command that is null
+        var run = Text(await client.CallToolAsync("vault_pipe", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["entryPath"] = "Network/router-admin",
+            ["command"] = null,
+        }));
+
+        //Then: the same shape of answer, and no command ran
+        run.Should().Contain("command must be a non-empty single line").And.NotContain("session");
+    }
+
     /// <summary>vault_open_approver over stdio: refuses without a request, refuses when
     /// config disables it, and otherwise launches a window or says so honestly (headless
     /// runners take the fallback path).</summary>
