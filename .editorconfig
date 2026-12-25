@@ -68,5 +68,33 @@ MA0051.maximum_statements_per_method = 40
 # rule is worth. It is the same reasoning by which the suite names its skips instead of failing them:
 # what a human reads is part of the product.
 # ------------------------------------------------------------------
+# ------------------------------------------------------------------
+# MA0042 - "use the async overload instead of the blocking call". #60: same decision shape as CA1707.
+#
+# Measured on this commit: 21 findings, every one of them in a test source, 0 in src/. The parent
+# issue's reason for the rule - "real hang risk in a stdio server that spawns keepassxc-cli children" -
+# is worth naming because it does not hold here: the product's async paths (KeePassXCCli, ValuePipe,
+# ReaderClient, the verbs) call no blocking overload, which is why the rule reports nothing there.
+# What it does report is the harness's own cleanup and witness code, where the synchronous call is the
+# thing being tested and the async overload would change what the test does:
+#   ApproverWindowCloser.cs:43,86   WaitForExit(2000) then WaitForExit() - a bounded wait for a window
+#                                 process to take its hosted child with it. The bound is the point.
+#   PtyTerminal.cs:312,313,169      Flush()+Dispose() on the pty's writer - closing a pty's input is the
+#                                 closed-input case of #66; the handle is being ended, not shared.
+#   VaultValueReader.cs:57,58       one "\n" then Flush then Close on a child's stdin - the byte the CLI
+#                                 strips from the password line is the claim, so the write must not
+#                                 interleave with the two reads already running on that child.
+#   ReaderProtocolFilesTests.cs:174 Thread.Sleep(20) inside Task.Run - holding a file open for an instant
+#                                 while a poll asks about it. A Task.Delay would free a thread and prove
+#                                 nothing.
+#   the rest                        File.WriteAllText / ReadAllBytes / WriteLine in test setup.
+#
+# An xUnit v3 test body has no synchronization context to come back to - the same reasoning that keeps
+# CA2007/MA0004 out of test code above - so the deadlock this rule exists to prevent cannot occur there,
+# and every one of those calls is on a path that must finish before the next assertion. So: the rule
+# stays on, and it is silenced for the test sources only, where all 21 findings are. src/ keeps it, and
+# a blocking call added to the product's async paths is still a finding.
+# ------------------------------------------------------------------
 [tests/**.cs]
 dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.MA0042.severity = none
