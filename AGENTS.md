@@ -77,9 +77,11 @@ Read before making changes in this repo.
   INV-K): the argv verbs, the MCP tool list, and a human's keystrokes at a window. **No type under `src/` is
   `public`** — including the `[McpServerToolType]` classes. Measured, not assumed: with every tool class
   internal, `McpSecretToolsTests.ToolList_IncludesNewFlowTools` still asserts the full surface by set
-  equality and the tool calls in the suite still answer, so `WithToolsFromAssembly` (ModelContextProtocol
-  2.4.0) does not require `public`. What protects that surface is that test and SPEC.md's tool table (INV-K),
-  not a C# modifier. The `Cli/` verbs are internal because the verb table in `Program.cs` calls them
+  equality and the tool calls in the suite still answer, so `WithToolsFromAssembly` does not require
+  `public` — measured at ModelContextProtocol 2.4.0 and again at the 2.5.0 this tree now references (#93
+  re-ran that check on both legs, because it is the check, not a modifier, that holds the surface). What
+  protects that surface is that test and SPEC.md's tool table (INV-K), not a C# modifier. The `Cli/` verbs
+  are internal because the verb table in `Program.cs` calls them
   in-assembly; a tool class is internal for the same reason — the registration happens inside this process,
   and the caller is an agent's `tools/call` frame arriving on stdin. So a `public` type in `src/` is a hole in
   the invariant, not a style choice. The one analyzer that minds is MA0182 ("internal type is apparently never

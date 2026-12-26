@@ -17,13 +17,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
+    <PackageReference Include="ModelContextProtocol" Version="2.5.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
     <!-- #57: analyzers only — build-time, never shipped, and the app's dependency graph is unchanged
          (PrivateAssets=all). Its whole default rule set is taken; what is not wanted is exempted by
          rule id in .editorconfig, with a reason. -->
-    <PackageReference Include="Meziantou.Analyzer" Version="3.0.353" PrivateAssets="all" />
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.363" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>
