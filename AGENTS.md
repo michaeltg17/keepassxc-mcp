@@ -2,6 +2,10 @@
 
 Read before making changes in this repo.
 
+Read `specs/` before changing anything — the base rules this project adopted (#94), copied
+verbatim. core.md §2: apply a rule only where it fits, and where this repo skips or narrows
+one, say why where the next reader will hit it.
+
 ## Flow
 
 - Work on `dev`, open PRs to `main` **from `dev` only** (CI runs on dev pushes and
