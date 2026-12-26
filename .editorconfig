@@ -11,6 +11,47 @@ root = true
 #   2. No TreatWarningsAsErrors yet. That is #61, at the end of the chain, once the tree is clean.
 
 [*.cs]
+# ------------------------------------------------------------------
+# The style this tree writes, named so the build stops asking for the opposite (#61).
+#
+# #57 escalated every analyzer to a build warning, including the code-style rules whose DEFAULT preference
+# is the opposite of this codebase's. Those rules are not reporting something wrong with the code here —
+# they are guessing a style this repo does not use. The ratio is measured on this commit, by counting the
+# two forms in every .cs file in src/ and tests/ (88 files):
+#
+#   var                              959 uses vs 10 explicit-typed locals
+#   file-scoped namespace declaration   86 files vs  0 block-scoped
+#   single-statement body, no braces  460 uses vs 164 braced (and the braced set includes the bodies that
+#                                    need braces because they are more than one statement)
+#   expression-bodied member         165 of them, and setting the preference below to
+#                                    `when_on_single_line` reports none of them — which is the proof that
+#                                    every one of them is a single line
+#
+# Naming the preference is not an exemption: the IDE and the build now want the same thing the code does,
+# and the opposite refactoring is still offered to a reader who wants it. Measured effect on the cold build
+# (`dotnet build -c Release --no-incremental`, findings deduplicated by file+line+rule): IDE0008 (use an
+# explicit type) 1,442 -> 0, IDE0011 (add braces) 431 -> 0, IDE0160 (a block-scoped namespace) 86 -> 0,
+# IDE0021/IDE0022 (a block body) 169 -> 0; unique finding sites across every rule 4,438 -> 2,310. No rule's
+# severity is changed to get there. One style rule has no preference to name — IDE0061 covers local
+# functions — so its 3 sites (three local functions at PromotionRun.cs:271-273) are fixed in the code.
+# ------------------------------------------------------------------
+csharp_style_var_for_built_in_types = true:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_style_var_elsewhere = true:suggestion
+
+csharp_style_namespace_declarations = file_scoped:suggestion
+
+csharp_prefer_braces = false:suggestion
+
+# `when_on_single_line`: a one-line member may be an expression body, a longer one may not. That is the line
+# the tree actually draws (see the count above), so IDE0021/IDE0022 go to zero without a single member being
+# rewritten.
+csharp_style_expression_bodied_methods = when_on_single_line:suggestion
+csharp_style_expression_bodied_constructors = when_on_single_line:suggestion
+csharp_style_expression_bodied_operators = when_on_single_line:suggestion
+csharp_style_expression_bodied_properties = when_on_single_line:suggestion
+csharp_style_expression_bodied_indexers = when_on_single_line:suggestion
+csharp_style_expression_bodied_accessors = when_on_single_line:suggestion
 
 # Everything the analyzers report becomes a build warning.
 #
