@@ -15,20 +15,31 @@ name: notify
 #
 # Watching by workflow NAME, not by file, so nothing here repeats ci.yml's job list and nothing
 # drifts when those jobs change. The list is not self-discovering: a workflow that should alert
-# gets added here by hand. `Beta` is deliberately absent - it is on-demand pre-release tooling
-# you start by hand. `macOS (advisory)` is absent for the reason macos.yml and AGENTS.md give:
-# its failures are mostly the hosted runner never being acquired, which is noise about the
-# runner, not about the code. `Workflow lint` is absent: its findings are code-scanning
-# annotations on the diff, which is where a lint opinion belongs. The Monday `schedule:` in
-# ci.yml IS covered, which is the point of that cron: a drift check that goes red on main is
-# exactly the signal worth being told about.
+# gets added here by hand.
+#
+#   CI                - the Windows + Linux gate. A red run of this on main is the signal.
+#   macOS (advisory)  - asked for by the owner on 2026-12-26. macos.yml and AGENTS.md say not to
+#                       add an ISSUE/BOARD reporter back, because the one that was dropped kept
+#                       filing the hosted runner not being available; a Telegram message is a
+#                       different thing and it is what was asked for. The part of that objection
+#                       that still holds is handled by the `if:` below rather than by leaving
+#                       this workflow out: only `failure` passes it, and a superseded or
+#                       timed-out run comes out `cancelled`, so it stays silent. Measured: every
+#                       cancelled run in this repo's recent history is a superseded dev push.
+#
+# Not watched, deliberately: `Beta` (on-demand pre-release tooling you start by hand) and
+# `Workflow lint` (a zizmor finding belongs on the diff as a code-scanning annotation, not in a
+# message). The Monday `schedule:` in ci.yml IS covered, which is the point of that cron: a drift
+# check that goes red on main is exactly the signal worth being told about.
 #
 # No checkout: this job reads only the event payload. That is what makes it safe to hand it the
 # Telegram secrets - untrusted code from the failing run never executes here, only its outcome.
 
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows:
+      - CI
+      - macOS (advisory)
     types:
       - completed
 
