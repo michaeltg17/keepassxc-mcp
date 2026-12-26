@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -25,16 +27,56 @@ internal static class TestServer
         return await McpClient.CreateAsync(transport).ConfigureAwait(false);
     }
 
-    /// <summary>The version the built executable this suite talks to carries.
+    /// <summary>The version this suite's built executable reports for itself: the number on its own
+    /// <c>--version</c> line, read by running it.</summary>
     ///
-    /// <c>--version</c>, <c>status</c> and the window banners print the assembly's informational version of
-    /// THIS file (with any <c>+&lt;source revision&gt;</c> suffix dropped), so that is what these assertions
-    /// expect: read from the artifact a person would run, not from a constant in this repo's source. The two
-    /// agree by construction — the same attribute of the same file — and neither is written down here, so a
-    /// version bump changes no test.</summary>
-    internal static string ServedVersion { get; } =
-        (System.Diagnostics.FileVersionInfo.GetVersionInfo(VaultHarness.ServerExePath).ProductVersion ?? "dev")
-        .Split('+')[0];
+    /// <remarks>
+    /// Banner, <c>status</c> and <c>--version</c> are the three places where this program names itself, and
+    /// they have to say the same thing — that is the promise the identity banner exists for ("check WHICH
+    /// keepassxc-mcp is running"), and it is what these assertions compare. So the expected number comes from
+    /// one of those places, asked the way a person would ask it: an argv verb of the shipped artifact. Neither
+    /// the number nor a type inside the application is written down in the test project, so a version bump
+    /// changes no test.
+    ///
+    /// Two ways this was tried before, and both are measured. Reading the product type is what these cases did
+    /// until #95 step 1. Reading <c>FileVersionInfo</c> of the apphost looked equivalent, and it passed on
+    /// Windows; on the Linux leg that file is an ELF with no version resource, so it read nothing, the fallback
+    /// turned it into <c>dev</c>, and seven banner and version cases failed in CI (runs 51919254104 and
+    /// 51923907193). Asking the process is the only one of the three that is the same question everywhere.
+    /// </remarks>
+    internal static string ServedVersion => CachedVersion.Value;
+
+    private static readonly Lazy<string> CachedVersion = new(() =>
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = VaultHarness.ServerExePath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = new UTF8Encoding(false),
+        };
+        psi.ArgumentList.Add("--version");
+        using var proc = Process.Start(psi)
+            ?? throw new InvalidOperationException("the built executable would not start");
+        var firstLine = proc.StandardOutput.ReadLine() ?? string.Empty;
+        if (!proc.WaitForExit(10_000))
+        {
+            try { proc.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+        }
+
+        var match = System.Text.RegularExpressions.Regex.Match(firstLine, @"^keepassxc-mcp (\S+)\s*$");
+        if (!match.Success)
+        {
+            throw new InvalidOperationException(
+                $"the built executable did not name its version (first line of --version: '{firstLine}') — " +
+                "every case that checks an identity banner needs that line to exist");
+        }
+
+        return match.Groups[1].Value;
+    });
 
     /// <summary>What a tool answered, as one string — the text an agent reads.</summary>
     internal static string Text(CallToolResult result) =>
