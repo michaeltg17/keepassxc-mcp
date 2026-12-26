@@ -18,12 +18,13 @@ namespace KeePassXC.MCP.Tests;
 /// elsewhere (<c>SecretFlowsTests</c>, <c>StatusModeTests</c>, <c>PromoteCliTests</c>,
 /// <c>TerminalRequirementTests</c>); what nothing else can catch is a call site that quietly opens a second
 /// channel, because a channel nobody reads produces no output to assert on.</summary>
-public class ChannelOwnershipTests
+public partial class ChannelOwnershipTests
 {
     // A stream named by descriptor: the two handles, and any bare Console.Write*/WriteLine* (which goes to
     // stdout, the one channel a prose write would corrupt in server mode). `Spectre.Console.*` is a different
     // library's namespace and does not open anything of ours.
-    private static readonly Regex ConsoleStream = new(@"(?<!Spectre\.)\bConsole\.(?:Out|Error|Write\w*)", RegexOptions.Compiled);
+    [GeneratedRegex(@"(?<!Spectre\.)\bConsole\.(?:Out|Error|Write\w*)")]
+    private static partial Regex ConsoleStream { get; }
 
     // The one file allowed to name a stream: the class the whole program writes through.
     private const string Owner = "ConsoleUi.cs";
@@ -99,7 +100,8 @@ public class ChannelOwnershipTests
     /// <summary>obj/ and bin/ hold what the compiler wrote, not what anyone chose to write.</summary>
     private static bool IsGenerated(string path) =>
         path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            .Any(segment => segment is "obj" or "bin");
+            .Any(segment => string.Equals(segment, "obj", StringComparison.Ordinal)
+                || string.Equals(segment, "bin", StringComparison.Ordinal));
 
     /// <summary>A file's lines with trailing comments removed, as (line number, code). Comment-only lines are
     /// dropped, and a <c>//</c> inside a string or a char literal does not start a comment — the alternative

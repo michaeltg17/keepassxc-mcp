@@ -62,7 +62,7 @@ internal static class ApproverLauncher
         // also cannot do is prove itself: from a process with no console of its own it returns without
         // starting anything, which is measured and discussed in `WindowVerbTests` rather than asserted here.
         Process.Start(psi)?.Dispose();
-        return new LaunchResult(true, "windows-console",
+        return new LaunchResult(Launched: true, Method: "windows-console",
             $@"opened a new console window running: ""{exe}"" {args} (window stays open afterwards)");
     }
 
@@ -78,7 +78,7 @@ internal static class ApproverLauncher
         // its handle, so the start is asked for by name (StartAndForget) instead of returning a
         // Process object that used to be dropped undisposed.
         _ = Process.StartAndForget(psi);
-        return new LaunchResult(true, "macos-Terminal",
+        return new LaunchResult(Launched: true, Method: "macos-Terminal",
             $"asked Terminal.app to run: \"{exe}\" {args} (its window stays open afterwards)");
     }
 
@@ -115,7 +115,7 @@ internal static class ApproverLauncher
                 // process keeps no handle to it. A candidate that exists but refuses to start still
                 // falls through to the next one.
                 _ = Process.StartAndForget(psi);
-                return new LaunchResult(true, $"linux-{bin}", $"opened a terminal window running: {exe} {args}");
+                return new LaunchResult(Launched: true, Method: $"linux-{bin}", $"opened a terminal window running: {exe} {args}");
             }
             catch (Exception)
             {
@@ -141,5 +141,5 @@ internal static class ApproverLauncher
     }
 
     private static LaunchResult Manual(string args, string reason) =>
-        new(false, "none", $"{reason} — run \"keepassxc-mcp {args}\" in your own terminal instead.");
+        new(Launched: false, Method: "none", Detail: $"{reason} — run \"keepassxc-mcp {args}\" in your own terminal instead.");
 }

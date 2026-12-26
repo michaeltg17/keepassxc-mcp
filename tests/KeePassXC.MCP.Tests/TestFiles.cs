@@ -11,7 +11,7 @@ namespace KeePassXC.MCP.Tests;
 ///
 /// Deliberately no reader or writer here beyond naming a path — what the files CONTAIN is asserted at each
 /// test that cares, as JSON, because that is the part with a contract.</summary>
-internal sealed class TestFiles
+internal sealed class TestFiles(string dir)
 {
     /// <summary>The names as they are on disk, each written once, in the words a person editing that
     /// config directory would type.</summary>
@@ -26,9 +26,7 @@ internal sealed class TestFiles
     public const string ReaderCommandPrefix = "reader-command.";
     public const string ReaderResultPrefix = "reader-result.";
 
-    public TestFiles(string dir) => Dir = dir;
-
-    public string Dir { get; }
+    public string Dir { get; } = dir;
 
     public string ConfigFile => Path.Combine(Dir, ConfigJson);
 

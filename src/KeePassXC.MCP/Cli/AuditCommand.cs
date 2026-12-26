@@ -26,8 +26,8 @@ internal static class AuditCommand
                 // recent-requests style table; seen-by-model rows are the ones to act on.
                 ui.Table(
                     ["entry path", "origin", "changed", "remedy"],
-                    store.Records.Select(r => new[] { r.Path, r.Origin.ToString(), r.LastChangedUtc.ToString("O"), string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal) ? "rotate or dismiss" : "" }).ToList(),
-                    store.Records.Select(r => string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal) ? Tone.Accent : Tone.Muted).ToList());
+                    [.. store.Records.Select(r => new[] { r.Path, r.Origin, r.LastChangedUtc.ToString("O"), string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal) ? "rotate or dismiss" : "" })],
+                    [.. store.Records.Select(r => string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal) ? Tone.Accent : Tone.Muted)]);
             }
             else
             {

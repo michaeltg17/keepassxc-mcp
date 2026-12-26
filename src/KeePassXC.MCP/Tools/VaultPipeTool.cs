@@ -92,7 +92,7 @@ internal static class VaultPipeTool
         // The child's own limit is enforced by the reader; this wait is that limit plus the round
         // trip, so a slow command is reported as slow and not as a reader that has gone away.
         var result = await ReaderClient.SendAsync(VaultContext.Paths, "pipe", path,
-            ReaderProtocol.PipeResultWindow(limit), command: cmd, args: argList.ToList(),
+            ReaderProtocol.PipeResultWindow(limit), command: cmd, args: [.. argList],
             timeoutSeconds: timeoutSeconds, purpose: purpose ?? "").ConfigureAwait(false);
 
         if (!result.Ok)

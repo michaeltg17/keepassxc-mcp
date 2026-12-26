@@ -169,7 +169,7 @@ public class ReaderQueueTests
 
         //When a NEW reader window opens over the same config.
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //Then: the answer nobody is waiting for is gone. This window has no request with that id, so that
         // file could only ever be mistaken for one of its own, or sit there until a disk fills up.
@@ -191,7 +191,7 @@ public class ReaderQueueTests
             if (answered is null) await Task.Delay(100, TestContext.Current.CancellationToken);
         }
         answered.Should().NotBeNull("a request found in the queue is answered, not discarded");
-        answered!.Ok.Should().BeTrue(answered.Error);
+        answered.Ok.Should().BeTrue(answered.Error);
         answered.Output.Should().Contain("Inbox/QueuedThroughTheGap");
 
         //Then: the new window works normally afterwards — the request it found through a gap did not wedge

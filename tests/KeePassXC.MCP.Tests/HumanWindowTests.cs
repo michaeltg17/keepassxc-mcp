@@ -17,25 +17,25 @@ public sealed class HumanWindowTests
 
         //When both windows are walked to the end of their intro: read the banner, press Enter, read the
         // vault identity line.
-        var promote = await IntroAsync(h, "promote");
+        var (Title, Banner, Identity, Text) = await IntroAsync(h, "promote");
         var reader = await IntroAsync(h, "reader");
 
         //Then: each mode's title is its own, and says what that mode does. This is the line the helper
         // takes as an argument on purpose — a window that reads must not be labelled a review.
-        promote.Title.Should().Contain("human approval for staged vault changes");
+        Title.Should().Contain("human approval for staged vault changes");
         reader.Title.Should().Contain("reads only");
-        promote.Title.Should().NotBe(reader.Title, "the wording belongs to the mode, not to the shared block");
+        Title.Should().NotBe(reader.Title, "the wording belongs to the mode, not to the shared block");
 
         //Then: the identity banner is byte-identical in both windows — same executable line, same sha256
         // line. The count is asserted first because it is the positive control: without it, a banner that
         // never printed in either window would satisfy "identical" by being empty twice.
         reader.Banner.Should().HaveCount(2, "the executable line and its hash — one of each, in both windows");
-        promote.Banner.Should().Equal(reader.Banner);
+        Banner.Should().Equal(reader.Banner);
 
         //Then: and the banner says what it exists to say, in full: this binary's own path, its version,
         // and its complete sha256 with the size, so a person can compare the bytes before typing a
         // password into the window that printed them.
-        var banner = string.Join("\n", reader.Banner);
+        var banner = string.Join('\n', reader.Banner);
         banner.Should().MatchRegex(@"this executable : .+ \(v\d+\.\d+\.\d+\)")
             .And.MatchRegex(@"its sha256    : [0-9a-f]{64} \(\d+ B\)")
             .And.Contain("verify before typing any password");
@@ -44,15 +44,15 @@ public sealed class HumanWindowTests
         // and only the mode that WRITES to a staging vault names that file. A reader that named one
         // would promise a file it never opens.
         reader.Identity.Should().ContainSingle("a read session names the main vault and nothing else");
-        promote.Identity.Should().HaveCount(2, "the main vault and the staging vault it merges into");
-        promote.Identity[0].Should().Be(reader.Identity[0]);
+        Identity.Should().HaveCount(2, "the main vault and the staging vault it merges into");
+        Identity[0].Should().Be(reader.Identity[0]);
         reader.Identity[0].Should().Be($"main vault : {h.MainPath} (password only)");
-        promote.Identity[1].Should().StartWith("staging    : ");
+        Identity[1].Should().StartWith("staging    : ");
 
         //Then: no vault password appears anywhere in what either window printed — the intro runs before
         // any vault is opened, so it could not contain one even by accident.
         reader.Text.Should().NotContain(VaultHarness.MainPassword).And.NotContain(VaultHarness.StagingPassword);
-        promote.Text.Should().NotContain(VaultHarness.MainPassword).And.NotContain(VaultHarness.StagingPassword);
+        Text.Should().NotContain(VaultHarness.MainPassword).And.NotContain(VaultHarness.StagingPassword);
     }
 
     /// <summary>One window's intro, split the way the code makes it: its own title line, the shared

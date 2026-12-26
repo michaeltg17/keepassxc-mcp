@@ -250,7 +250,7 @@ public class TerminalRequirementTests
 
     /// <summary>Removes the scratch directory, allowing briefly for the last handle to close. A directory
     /// still held afterwards is left alone on purpose: every claim in these tests is read from the window
-    /// and the transcript file, and this runs in a <c>finally</c>, where a second exception would replace
+    /// and the transcript file, and this runs in a <see langword="finally"/>, where a second exception would replace
     /// the one that matters.</summary>
     private static async Task DeleteAsync(string dir)
     {

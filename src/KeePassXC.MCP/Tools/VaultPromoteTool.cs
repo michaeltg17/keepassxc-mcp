@@ -32,8 +32,8 @@ internal static class VaultPromoteTool
             {
                 RequestedAtUtc = snapshot.SnapshotAtUtc,
                 MainVaultPath = VaultContext.Config.MainVaultPath,
-                Entries = snapshot.Entries.Select(e => new StagedEntryInfo(e.Path, e.Group, e.Title, e.Notes)).ToList(),
-                Attachments = snapshot.Entries.SelectMany(e => e.Attachments).ToList(),
+                Entries = [.. snapshot.Entries.Select(e => new StagedEntryInfo(e.Path, e.Group, e.Title, e.Notes))],
+                Attachments = [.. snapshot.Entries.SelectMany(e => e.Attachments)],
             };
             PendingRequest.Save(VaultContext.Paths, request);
 

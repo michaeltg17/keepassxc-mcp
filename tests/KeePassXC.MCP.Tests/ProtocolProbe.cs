@@ -63,9 +63,8 @@ internal static class ProtocolProbe
 
     private static List<string> Files(TestFiles paths, string prefix) =>
         Directory.Exists(paths.Dir)
-            ? Directory.GetFiles(paths.Dir)
+            ? [.. Directory.GetFiles(paths.Dir)
                 .Where(f => Path.GetFileName(f).StartsWith(prefix, StringComparison.Ordinal)
-                            && Path.GetFileName(f).EndsWith(".json", StringComparison.Ordinal))
-                .ToList()
+                            && Path.GetFileName(f).EndsWith(".json", StringComparison.Ordinal))]
             : [];
 }

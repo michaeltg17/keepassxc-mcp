@@ -47,6 +47,8 @@ internal static class VaultCopyAllowTool
 
         // The reader owns the decision and the prompt, so the wait is its prompt timeout plus room
         // for the round trip — a normal reader round trip must not be cut short here.
+        // No local cache of copy grants on purpose: the reader process is the only holder, so the
+        // honest check is the ask below, which the reader answers. Nothing here pretends to know.
         var result = await ReaderClient.SendAsync(VaultContext.Paths, "copy-allow", path,
             ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30), reask: again,
             purpose: purpose.Trim()).ConfigureAwait(false);
@@ -65,7 +67,7 @@ internal static class VaultCopyAllowTool
         // the grant name alone cannot say, because "session" is what a standing answer returns AND
         // what a reconsidered no becomes. Saying "you were not asked again" about an answer the human
         // just typed would be the one sentence an agent acts on — it must not be a guess.
-        var stands = again && !result.Prompted && result.Output is "session" or "once"
+        var stands = again && !result.Prompted && ReaderProtocol.StandsWithoutAsking(result.Output)
             ? "You were not asked again, and the human was not interrupted — that permission already " +
               "stands, and re-asking cannot change it (it ends when the reader session ends).\n"
             : "";
@@ -74,31 +76,31 @@ internal static class VaultCopyAllowTool
         // returns it. The grant name alone would then read as a fresh decision, so the agent is told
         // the human was asked and was not there — otherwise it reports a reconsideration that never
         // happened. ("none" needs no note: that arm already says nobody answered.)
-        var silent = result.Prompted && !result.Answered && result.Output is "denied" or "used"
+        var silent = result.Prompted && !result.Answered && ReaderProtocol.SettledWithoutAnAnswer(result.Output)
             ? "Nobody answered that prompt, so it decided nothing — the answer below is the one the human " +
               "gave earlier in this session, unchanged. Ask again when they are at the window.\n"
             : "";
 
-        return stands + silent + (result.Output switch
-        {
-            "session" => $"Allowed for this session: the password of '{path}' may go on the user's clipboard as often as you need, " +
-                         "no further asking. Each copy still clears itself and is logged in the reader window. Copy it with vault_copy.",
-            "once" => $"Allowed once: put '{path}' on the clipboard now with vault_copy. After that one copy the permission is spent " +
-                      "— re-ask with again:true if you genuinely need another.",
-            "denied" => $"The user refused '{path}' for this session. Nothing will be copied and asking again will not change it — " +
-                        "explain in chat what you needed it for. (again:true is for when the situation has genuinely changed.)",
-            "none" => "Nobody answered in the reader window within the time limit, so nothing is granted and nothing was copied. " +
-                      "Ask the user in chat, or ask again when they are at the window.",
-            "used" => $"'{path}' was allowed for one copy and that copy has already happened. Ask with again:true if you need another.",
-            // A grant name this build does not recognise (an older reader answering a newer server):
-            // report only what the reader actually said it did.
-            _ => $"Already decided for '{path}': {result.Output} " +
-                 $"({(result.Prompted ? "the human was asked again" : "the human was not asked again")}).",
-        });
+        return stands + silent + GrantSentence(result.Output, path, result.Prompted);
     }
 
-    private static CopyGrant GrantOf(string path) =>
-        // No local cache of grants on purpose: the reader process is the only holder, so the
-        // honest check is the one the reader answers (above). Nothing here pretends to know.
-        CopyGrant.None;
+    /// <summary>What each answer of the reader means for the agent, in the agent's words. The names are the
+    /// reader's protocol names (ReaderProtocol.GrantName), so the arm that recognises none of them is the
+    /// version-skew case: it reports only what the reader actually said it did.</summary>
+    private static string GrantSentence(string output, string path, bool prompted) => output switch
+    {
+        "session" => $"Allowed for this session: the password of '{path}' may go on the user's clipboard as often as you need, " +
+                     "no further asking. Each copy still clears itself and is logged in the reader window. Copy it with vault_copy.",
+        "once" => $"Allowed once: put '{path}' on the clipboard now with vault_copy. After that one copy the permission is spent " +
+                  "— re-ask with again:true if you genuinely need another.",
+        "denied" => $"The user refused '{path}' for this session. Nothing will be copied and asking again will not change it — " +
+                    "explain in chat what you needed it for. (again:true is for when the situation has genuinely changed.)",
+        "none" => "Nobody answered in the reader window within the time limit, so nothing is granted and nothing was copied. " +
+                  "Ask the user in chat, or ask again when they are at the window.",
+        "used" => $"'{path}' was allowed for one copy and that copy has already happened. Ask with again:true if you need another.",
+        // A grant name this build does not recognise (an older reader answering a newer server):
+        // report only what the reader actually said it did.
+        _ => $"Already decided for '{path}': {output} " +
+             $"({(prompted ? "the human was asked again" : "the human was not asked again")}).",
+    };
 }

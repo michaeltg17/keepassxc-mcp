@@ -11,7 +11,7 @@ namespace KeePassXC.MCP.Infra;
 ///
 /// The method body is short on purpose: it reads like the exit-code contract documented on
 /// <see cref="Promoter.Exit"/>, and every way out is visible there — a guard phase returns the exit it
-/// chose (<c>null</c> means "continue"), and a phase that produces something returns it plainly. No wording,
+/// chose (<see langword="null"/> means "continue"), and a phase that produces something returns it plainly. No wording,
 /// no behaviour and no exit code changed on the way here; splitting a 190-line method into named parts is
 /// worth doing only if the parts are the ones a reader would have written, and the tests in
 /// <c>PromoteCliTests</c> are what says whether they are.
@@ -19,7 +19,7 @@ namespace KeePassXC.MCP.Infra;
 /// Three lifetimes stay in <see cref="RunAsync"/> rather than becoming fields, because each is correct only
 /// while one scope holds:
 ///
-/// 1. the throwaway <c>*.merge-source</c> file, deleted exactly once in the <c>finally</c> across every
+/// 1. the throwaway <c>*.merge-source</c> file, deleted exactly once in the <see langword="finally"/> across every
 ///    early return after it exists;
 /// 2. the main-vault password's name, confined to the block it is used in (see the block's own comment);
 /// 3. <see cref="PromoterState"/>, loaded once for the drift warning and mutated only at commit — a field
@@ -68,15 +68,14 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
         // to with no warning; and the flush at the end replaces that file wholesale, which is exactly the write
         // two sessions must not both make. A window opened and left is therefore the one cost, and the refusal
         // names the pid and how long it has been waiting, so the reason is never a mystery.
-        var taken = StagingClaim.TryTake(cfg, "promote");
-        if (taken is null)
+        using var claim = StagingClaim.TryTake(cfg, "promote");
+        if (claim is null)
         {
             ui.Line();
             ui.Line(StagingClaim.RefusalText(cfg), Tone.Error);
             ui.Line("Nothing was merged and nothing was changed — run promote again once that session is done.", Tone.Error);
             return Promoter.Exit.Error;
         }
-        using var claim = taken;
         var request = RefuseIfNothingToMerge();
         if (request is null) return Promoter.Exit.Error;
 
@@ -98,26 +97,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
             // a `finally { password = string.Empty; }` did: that store was a no-op dressed as a security
             // measure. .NET strings are immutable, and the value had already been copied into the stdin
             // write path of every CLI child, so nothing here ever erased anything.
-            {
-                var asked = await AskForMainVaultPasswordAsync(mergeSource, ct).ConfigureAwait(false);
-                if (asked is not MainVaultPromptResult.Accepted unlocked)
-                {
-                    ui.Line("The terminal went away at the password prompt — aborting. Nothing changed.", Tone.Warning);
-                    return Promoter.Exit.Denied;
-                }
-
-                PrintDryRunDiff(unlocked.LastProbe);
-
-                // The run's ONE question, standing after the diff rather than before the password (#67). A
-                // human answers it from what is on the screen: the manifest, and the live dry-run of exactly
-                // this merge. Nothing has been written to the main vault at this point — every attempt of the
-                // prompt above was a read-only `merge --dry-run` — so a "no" here is the same clean no-op it
-                // always was, and it is reached without any work having been done.
-                if (AskForMergeAfterDiff(request) is { } denied) return denied;
-
-                if (await RunMergeAsync(unlocked.Password, mergeSource, ct).ConfigureAwait(false) is { } mergeFailed) return mergeFailed;
-                if (await VerifyPromotionAsync(unlocked.Password, request, ct).ConfigureAwait(false) is { } verifyFailed) return verifyFailed;
-            } // ─── end main-vault password scope: `password` cannot be named below this line ───
+            if (await AskMergeAndVerifyAsync(mergeSource, request, ct).ConfigureAwait(false) is { } refused) return refused;
 
             return await CommitPromotionAsync(request, ct).ConfigureAwait(false);
         }
@@ -125,6 +105,37 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
         {
             TryDelete(mergeSource);
         }
+    }
+
+    /// <summary>The run's middle: ask for the main-vault password, show the live dry-run, ask the one
+    /// question, merge, verify. It is a phase of its own for the reason the run has always stated: the
+    /// password name exists inside this method and nowhere after it. Handing the main password to a staging
+    /// call (which must use cfg.StagingPassword) stops being a convention to remember and becomes a compile
+    /// error — a bare block used to do this, and before that a `finally { password = string.Empty; }` that
+    /// was a no-op dressed as a security measure (.NET strings are immutable, and the value had already been
+    /// copied into the stdin write path of every CLI child, so nothing there ever erased anything).
+    ///
+    /// Returns null to mean "continue with the commit", or the exit this phase chose. A stop before the
+    /// merge is a clean no-op: every attempt of the password prompt is a read-only `merge --dry-run`, and
+    /// the one question stands after the diff rather than before the password (#67) so a human answers it
+    /// from what is on the screen — the manifest and the live dry-run of exactly this merge — with nothing
+    /// written to the main vault yet.</summary>
+    private async Task<Promoter.Exit?> AskMergeAndVerifyAsync(string mergeSource, PendingRequest request, CancellationToken ct)
+    {
+        var asked = await AskForMainVaultPasswordAsync(mergeSource, ct).ConfigureAwait(false);
+        if (asked is not MainVaultPromptResult.Accepted unlocked)
+        {
+            ui.Line("The terminal went away at the password prompt — aborting. Nothing changed.", Tone.Warning);
+            return Promoter.Exit.Denied;
+        }
+
+        PrintDryRunDiff(unlocked.LastProbe);
+
+        if (AskForMergeAfterDiff(request) is { } denied) return denied;
+
+        if (await RunMergeAsync(unlocked.Password, mergeSource, ct).ConfigureAwait(false) is { } mergeFailed) return mergeFailed;
+        if (await VerifyPromotionAsync(unlocked.Password, request, ct).ConfigureAwait(false) is { } verifyFailed) return verifyFailed;
+        return null;
     }
 
     /// <summary>Refuses, in the human's words, before anything is asked of them: no request, or a vault
@@ -185,7 +196,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
             var rows = request.Entries.Select(e => new[] { "+", "entry", e.Path, "" }).ToList();
             rows.AddRange(request.Attachments.Select(a => new[] { "+", "attachment", a.EntryPath, $"{a.Name} ({a.SizeBytes} B, sha256 {a.Sha256})" }));
             ui.Table(["", "kind", "target", "attachment"], rows,
-                rows.Select(_ => Tone.Added).ToList());
+                [.. rows.Select(_ => Tone.Added)]);
         }
         else
         {
@@ -257,7 +268,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// recursive. The bin group itself is never a candidate here: removing it is the next step's job.</remarks>
     private async Task<int> PruneEntrylessGroupsAsync(string dbPath, CancellationToken ct)
     {
-        var lines = await cli.ListTreeLinesAsync(dbPath, cfg.StagingPassword, null, ct).ConfigureAwait(false);
+        var lines = await cli.ListTreeLinesAsync(dbPath, cfg.StagingPassword, keyfilePath: null, ct).ConfigureAwait(false);
 
         // Group lines end with '/', and the root group is never printed — so these are root-relative names
         // in the same path space rmdir takes. Sentinels are neither a group nor an entry.
@@ -273,19 +284,17 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
         bool IsEntry(string l) => !l.EndsWith('/', StringComparison.Ordinal) && !IsSentinel(l);
 
         var removable = groups
-            .Where(g => !IsRecycleBinGroup(g))
-            .Where(g => !lines.Any(l => IsEntry(l) && l.StartsWith(g + "/", StringComparison.Ordinal)))
-            .ToList();
+.Where(g => !IsRecycleBinGroup(g) && !lines.Any(l => IsEntry(l) && l.StartsWith(g + "/", StringComparison.Ordinal))).ToList();
 
         // rmdir takes the subtree, so a chain of empty groups is one call at its top.
         var topmost = removable
-            .Where(g => !removable.Any(other => !string.Equals(other, g, StringComparison.Ordinal)
+            .Where(g => !removable.Exists(other => !string.Equals(other, g, StringComparison.Ordinal)
                                                 && g.StartsWith(other + "/", StringComparison.Ordinal)))
             .ToList();
 
         foreach (var group in topmost)
         {
-            var result = await cli.RemoveGroupAsync(dbPath, cfg.StagingPassword, null, group, ct).ConfigureAwait(false);
+            var result = await cli.RemoveGroupAsync(dbPath, cfg.StagingPassword, keyfilePath: null, group, ct).ConfigureAwait(false);
             if (result.Success) continue;
             throw new KeePassXCCliException(
                 $"Could not prune the empty group '{group}' from the merge source: " + Redact.Apply(result.FailureSummary, cfg.KnownSecrets));
@@ -392,7 +401,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
                     problems.Add($"attachment missing after merge: {expected.Name} on {entry.Path}");
                     continue;
                 }
-                var (sha, size) = await StagingOps.HashStoredAttachmentAsync(cfg, cli, cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, entry.Path, expected.Name, ct).ConfigureAwait(false);
+                var (sha, size) = await StagingOps.HashStoredAttachmentAsync(cli, cfg.MainVaultPath, mainPassword, cfg.MainKeyfilePath, entry.Path, expected.Name, ct).ConfigureAwait(false);
                 if (!string.Equals(sha, expected.Sha256, StringComparison.Ordinal) || size != expected.SizeBytes)
                     problems.Add($"attachment hash/size mismatch: {expected.Name} on {entry.Path} (got {size} B, sha256 {sha})");
             }
@@ -410,7 +419,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// human something to re-run — and then say what happened.</summary>
     private async Task<Promoter.Exit> CommitPromotionAsync(PendingRequest request, CancellationToken ct)
     {
-        await new StagingMaintenance(cli, cfg).FlushAsync(ct).ConfigureAwait(false);
+        await staging.FlushAsync(ct).ConfigureAwait(false);
         // Written as an operation on the file as it is now, not as the document loaded at the start of the run:
         // two promotions on one config dir are two read-modify-writes of this file, and the older one would
         // otherwise overwrite the newer row with no error anywhere (#89).
@@ -442,7 +451,7 @@ internal sealed class PromotionRun(VaultConfig cfg, ConfigPaths paths, KeePassXC
     /// prune just parked here, so it must keep running second.</summary>
     private async Task<bool> ClearRecycleBinAsync(string dbPath, CancellationToken ct)
     {
-        var result = await cli.RemoveGroupAsync(dbPath, cfg.StagingPassword, null, StagingMaintenance.RecycleBinGroupName, ct).ConfigureAwait(false);
+        var result = await cli.RemoveGroupAsync(dbPath, cfg.StagingPassword, keyfilePath: null, StagingMaintenance.RecycleBinGroupName, ct).ConfigureAwait(false);
         if (result.Success) return true;
         if (result.StdErr.Contains("not found", StringComparison.OrdinalIgnoreCase)) return false;
         throw new KeePassXCCliException("Could not clear the Recycle Bin in the merge source: " + Redact.Apply(result.FailureSummary, cfg.KnownSecrets));

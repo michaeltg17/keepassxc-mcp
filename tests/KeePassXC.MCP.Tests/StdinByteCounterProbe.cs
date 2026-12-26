@@ -61,8 +61,8 @@ internal static class StdinByteCounterProbe
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                StandardInputEncoding = new UTF8Encoding(false),
-                StandardOutputEncoding = new UTF8Encoding(false),
+                StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+                StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             };
             foreach (var a in args) psi.ArgumentList.Add(a);
             using var p = new Process { StartInfo = psi };

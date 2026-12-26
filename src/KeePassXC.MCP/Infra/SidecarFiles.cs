@@ -113,7 +113,7 @@ internal static class SidecarFiles
     /// the middle; the caller re-reads, re-applies its change to THAT base and tries again (false).</summary>
     public static bool TryWriteIfBase(string path, string baseSha, string text)
     {
-        if (BaseOf(ReadText(path)) != baseSha) return false;
+        if (!string.Equals(BaseOf(ReadText(path)), baseSha, StringComparison.Ordinal)) return false;
         WriteAtomic(path, text);
         return true;
     }

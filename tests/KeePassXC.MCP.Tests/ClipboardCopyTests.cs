@@ -88,8 +88,8 @@ public class ClipboardCopyTests
 
         using var reader = ClipboardHarness.StartReader(h, ["a", "a"]); // both entries allowed for the session
         await ClipboardHarness.WaitSessionOpenAsync(h);
-        Assert.True(string.Equals((await ClipboardHarness.AskAsync(h, "Inbox/CopyA")).Output, "session", StringComparison.Ordinal));
-        Assert.True(string.Equals((await ClipboardHarness.AskAsync(h, "Inbox/CopyB")).Output, "session", StringComparison.Ordinal));
+        Assert.Equal("session", (await ClipboardHarness.AskAsync(h, "Inbox/CopyA")).Output);
+        Assert.Equal("session", (await ClipboardHarness.AskAsync(h, "Inbox/CopyB")).Output);
 
         //When a second copy is requested while the first is still live
         var first = await ClipboardHarness.CopyAsync(h, "Inbox/CopyA", ttlSeconds: 3);
@@ -128,7 +128,7 @@ public class ClipboardCopyTests
         using var reader = ClipboardHarness.StartReader(h, ["a"]);
         var started = reader.StartedUtc;
         await ClipboardHarness.WaitSessionOpenAsync(h);
-        Assert.True(string.Equals((await ClipboardHarness.AskAsync(h, "Inbox/CloseWhileLive")).Output, "session", StringComparison.Ordinal));
+        Assert.Equal("session", (await ClipboardHarness.AskAsync(h, "Inbox/CloseWhileLive")).Output);
 
         var copy = await ClipboardHarness.CopyAsync(h, "Inbox/CloseWhileLive", ttlSeconds: 30);
         Assert.True(copy.Ok, copy.Error);
@@ -243,8 +243,8 @@ public class ClipboardCopyTests
         await ClipboardHarness.CloseAndKillAsync(h, reader);
         var log = await reader.Window;
         Count(log, "clipboard clear").Should().Be(1);
-        log.IndexOf("clipboard clear").Should().BeGreaterThan(0);
-        log.IndexOf("clipboard clear").Should().BeLessThan(log.LastIndexOf("clipboard allow"));
+        log.IndexOf("clipboard clear", StringComparison.Ordinal).Should().BeGreaterThan(0);
+        log.IndexOf("clipboard clear", StringComparison.Ordinal).Should().BeLessThan(log.LastIndexOf("clipboard allow", StringComparison.Ordinal));
         log.Should().NotContain(secret);
     }
 

@@ -36,6 +36,22 @@ Read before making changes in this repo.
   `sdk:11.0` tag: an untracked `11.0-preview` once left the Linux leg compiling with a compiler no other
   leg used, and no test could see it. `rollForward: disable` is deliberate: a dev machine missing that
   SDK should fail loudly, and the fix is installing the pinned SDK or bumping the pin.
+- A build warning **fails the build** (`TreatWarningsAsErrors` in `Directory.Build.props`, #61). So a new
+  warning never lands quietly, and every rule this tree decided not to satisfy is written in `.editorconfig`
+  by its own id with what was measured — never by category (MS and Meziantou share category names, so one
+  category line would silence the CA10xx argument guards and MA0051 together), and never as a bare
+  `severity = none`. Where the right fix is bigger than the change that found it, open an issue and point the
+  exemption at it — that is what #98 (`MA0040`, threading `TestContext.Current.CancellationToken` through the
+  test harness) is for. Formatting drift is not hand-edited: `dotnet format whitespace KeePassXC.MCP.slnx`
+  settles it, and the case-block indentation this repo asked for is what makes that command settle instead of
+  churning 341 findings.
+  One trap here is about the *legs*, not the code, and it will look like ten defects: the formatter compares a
+  line break it finds inside multi-line trivia with its own `Environment.NewLine`, so a trailing comment
+  continued on the next line is an `IDE0055` error **only** when the file's endings and the compiler's
+  disagree — which is only ever a local container run, because it bind-mounts a CRLF working tree in front of a
+  Linux compiler while every CI checkout is LF (`git ls-files --eol` reports `i/lf`). The container normalizes
+  its own copy for exactly that reason (`ci/test-in-container.sh`); do not "fix" those sites and do not add an
+  exemption for them.
 - Merging a PR that bumps `<Version>` in `src/KeePassXC.MCP/KeePassXC.MCP.csproj`
   publishes the GitHub Release automatically. **Only bump the version when a real
   release is intended** — it changes shipped binaries, not workflow files.

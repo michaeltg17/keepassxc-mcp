@@ -74,7 +74,7 @@ internal static class ReaderClient
         }
         finally
         {
-            Gate.Release();
+            _ = Gate.Release();
         }
     }
 }

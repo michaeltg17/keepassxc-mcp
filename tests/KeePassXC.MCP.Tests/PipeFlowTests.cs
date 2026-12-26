@@ -10,10 +10,10 @@ namespace KeePassXC.MCP.Tests;
 /// The permission is granted by typing `y`/`a` in the reader window (PtyTerminal), like a person
 /// answering. The rule being tested here beyond the grant itself is the narrower one F13 adds: the
 /// permission is for that entry WITH that exact command, so a different command is a new ask.</summary>
-public class PipeFlowTests
+public partial class PipeFlowTests
 {
     private static string Text(ModelContextProtocol.Protocol.CallToolResult result) =>
-        string.Join("\n", result.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().Select(c => c.Text));
+        string.Join('\n', result.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().Select(c => c.Text));
 
     /// <summary>One F13 call's arguments. The purpose is here by default because the ask now requires it:
     /// a test that never states why it is asking would be asserting a prompt the human could not answer
@@ -34,8 +34,10 @@ public class PipeFlowTests
     /// <summary>The window is a 200-column terminal and soft-wraps a long record line at a word boundary,
     /// so a line that carries a whole command plus its reason arrives split across two lines. The claim is
     /// about the record, not about the terminal's width, so the assertion re-joins the whitespace.</summary>
-    private static string Flat(string window) =>
-        System.Text.RegularExpressions.Regex.Replace(window, "\\s+", " ");
+    private static string Flat(string window) => Whitespace.Replace(window, " ");
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\s+")]
+    private static partial System.Text.RegularExpressions.Regex Whitespace { get; }
 
     [RequiresPipeFact]
     public async Task VaultPipe_RunsOnlyWhatTheHumanAllowed_MasksTheValue_AndANewCommandIsANewAsk()
@@ -233,7 +235,7 @@ public class PipeFlowTests
         // space and an empty group must be ordinary.
         using var h = await VaultHarness.CreateAsync();
         var secret = "pipe-space-" + Guid.NewGuid().ToString("n");
-        var added = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+        var added = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
             "Docker UI", secret, "root-level entry, spaced name", "svc-user", "https://example.test");
         Assert.True(added.Success, added.FailureSummary);
 

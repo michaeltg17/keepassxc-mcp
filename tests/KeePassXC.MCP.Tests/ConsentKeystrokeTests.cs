@@ -11,8 +11,13 @@ namespace KeePassXC.MCP.Tests;
 ///
 /// The window is otherwise an ordinary reader session: the master password is typed as keystrokes,
 /// the vault is the harness's, and the agent's half is the real file protocol.</summary>
-public class ConsentKeystrokeTests
+public partial class ConsentKeystrokeTests
 {
+    // The whitespace this class flattens before comparing a line: the claim is about the words the window
+    // wrote, not about the terminal's own spacing or where it wrapped.
+    [System.Text.RegularExpressions.GeneratedRegex(@"\s+")]
+    private static partial System.Text.RegularExpressions.Regex Whitespace { get; }
+
     [RequiresPtyFact]
     public async Task InARealWindow_OneKeyAnswers_WithoutEnter()
     {
@@ -22,7 +27,7 @@ public class ConsentKeystrokeTests
         await ClipboardHarness.AddMainEntryAsync(h, entry, secret);
 
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //Given the agent asks to copy, and a human is about to answer at the window
         var ask = ClipboardHarness.AskAsync(h, entry);
@@ -67,7 +72,7 @@ public class ConsentKeystrokeTests
         await ClipboardHarness.AddMainEntryAsync(h, entry, "typed-refusal-" + Guid.NewGuid().ToString("n"));
 
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         var ask = ClipboardHarness.AskAsync(h, entry);
         await window.WaitUntilAsync(t => t.Contains(PromptMarker, StringComparison.Ordinal), "the copy-permission prompt and its key line", 30);
@@ -107,7 +112,7 @@ public class ConsentKeystrokeTests
         // ReaderProtocolFilesTests scans the config directory for.
         using var h = await VaultHarness.CreateAsync();
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //Then: every typed character came through (the session opened with it), while what the
         // window actually drew was one star per character.
@@ -133,7 +138,7 @@ public class ConsentKeystrokeTests
         await ClipboardHarness.AddMainEntryAsync(h, entry, "said-pw-" + Guid.NewGuid().ToString("n"));
 
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //When the agent asks with a reason that repeats the master password, and the human says no
         var ask = ClipboardHarness.AskAsync(h, entry, purpose: $"log in with {VaultHarness.MainPassword}");
@@ -168,7 +173,7 @@ public class ConsentKeystrokeTests
         await ClipboardHarness.AddMainEntryAsync(h, entry, "long-why-" + Guid.NewGuid().ToString("n"));
 
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //When the agent states a reason that is both over the limit and carries a line break
         var ask = ClipboardHarness.AskAsync(h, entry,
@@ -182,7 +187,7 @@ public class ConsentKeystrokeTests
         // that fell off the end never became a second line. The comparison drops every space and line
         // break, including the prompt's own "agent says :" spacing: the claim is about the one line the
         // window wrote, not about the terminal's width.
-        var flat = System.Text.RegularExpressions.Regex.Replace(window.Text, "\\s+", "");
+        var flat = Whitespace.Replace(window.Text, "");
         flat.Should().Contain("agentsays:" + new string('w', TestProtocol.PurposeCharacterLimit - 3) + "...");
         flat.Should().NotContain("secondhalf");
 
@@ -198,7 +203,7 @@ public class ConsentKeystrokeTests
         await ClipboardHarness.AddMainEntryAsync(h, entry, "typed-session-" + Guid.NewGuid().ToString("n"));
 
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //When the human presses a — one key, no Enter
         var ask = ClipboardHarness.AskAsync(h, entry);
@@ -235,7 +240,7 @@ public class ConsentKeystrokeTests
         await ClipboardHarness.AddMainEntryAsync(h, entry, "typed-interrupted-" + Guid.NewGuid().ToString("n"));
 
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //Given a copy question the human has not answered
         var ask = ClipboardHarness.AskAsync(h, entry);

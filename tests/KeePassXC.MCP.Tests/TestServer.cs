@@ -13,8 +13,12 @@ namespace KeePassXC.MCP.Tests;
 /// tracked value. A fixture that called the application's staging code directly skipped the parts of the
 /// flow that make it a flow — the staging claim, the add-versus-collision answer, the live-listing check
 /// after the write — and so proved less than it looked to prove (#95).</summary>
-internal static class TestServer
+internal static partial class TestServer
 {
+    // The `--version` line, as a person reads it: `keepassxc-mcp <version>`.
+    [System.Text.RegularExpressions.GeneratedRegex(@"^keepassxc-mcp (\S+)\s*$")]
+    private static partial System.Text.RegularExpressions.Regex VersionLine { get; }
+
     internal static async Task<McpClient> ConnectAsync(VaultHarness harness)
     {
         var transport = new StdioClientTransport(new StdioClientTransportOptions
@@ -55,7 +59,7 @@ internal static class TestServer
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
-            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
         };
         psi.ArgumentList.Add("--version");
         using var proc = Process.Start(psi)
@@ -67,7 +71,7 @@ internal static class TestServer
             catch (InvalidOperationException) { }
         }
 
-        var match = System.Text.RegularExpressions.Regex.Match(firstLine, @"^keepassxc-mcp (\S+)\s*$");
+        var match = VersionLine.Match(firstLine);
         if (!match.Success)
         {
             throw new InvalidOperationException(
@@ -80,7 +84,7 @@ internal static class TestServer
 
     /// <summary>What a tool answered, as one string — the text an agent reads.</summary>
     internal static string Text(CallToolResult result) =>
-        string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+        string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text));
 
     /// <summary>Calls one tool and returns its answer text, with the arguments spelled as the agent spells
     /// them.</summary>
@@ -98,15 +102,14 @@ internal static class TestServer
     /// policy — its property names are PascalCase on the wire, and the test project's sidecar documents are
     /// camelCase. That difference is the product's, not a mistake here, so it is stated rather than hidden by
     /// one shared option set.</summary>
+    private static readonly System.Text.Json.JsonSerializerOptions ReceiptOpts = new() { PropertyNameCaseInsensitive = true };
+
     internal static T ReadReceipt<T>(string toolText)
     {
         var start = toolText.IndexOf('{', StringComparison.Ordinal);
         if (start < 0)
             throw new InvalidOperationException($"a tool answered without a JSON receipt: {toolText}");
-        var obj = System.Text.Json.JsonSerializer.Deserialize<T>(toolText[start..], new System.Text.Json.JsonSerializerOptions
-        {
-            PropertyNameCaseInsensitive = true,
-        });
+        var obj = System.Text.Json.JsonSerializer.Deserialize<T>(toolText[start..], ReceiptOpts);
         return obj ?? throw new InvalidOperationException($"the receipt did not parse as the shape the tool documents: {toolText}");
     }
 

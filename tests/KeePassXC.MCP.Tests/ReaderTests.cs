@@ -7,22 +7,27 @@ namespace KeePassXC.MCP.Tests;
 /// master password typed key by key at the prompt like a human types it, driven over the exact file
 /// protocol vault_search/vault_get use. Core assertion: reads work AND the entry's secret value
 /// never appears in any result.</summary>
-public class ReaderTests
+public partial class ReaderTests
 {
+    // The window's refusal line for one wrong password, compiled with the assembly: the cases below poll for
+    // it and count it, because "each wrong try earns exactly one line" is the claim.
+    [System.Text.RegularExpressions.GeneratedRegex("Attempt failed")]
+    private static partial System.Text.RegularExpressions.Regex FailedAttempts { get; }
+
     [RequiresPtyFact]
     public async Task ReaderSession_Search_Get_Close_NeverLeaksValue()
     {
         //Given a main vault with one entry holding a secret value, and no reader yet
         using var h = await VaultHarness.CreateAsync();
         const string secret = "reader-entry-secret-42";
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
-        var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
+        var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
             "Inbox/ReaderEntry", secret, "reader notes", "svc-user", "https://example.test");
         Assert.True(add.Success, add.FailureSummary);
 
         // and: a reader window, unlocked by the master password typed once at its prompt
         using var window = await PtyTerminal.StartAsync(h, "reader");
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //When the agent asks whether a reader session is live
         var isLive = TestProtocol.TryLiveSession(h.Paths, out var liveSession);
@@ -80,13 +85,13 @@ public class ReaderTests
         // the rich record of what the session did.
         using var h = await VaultHarness.CreateAsync();
         const string secret = "reader-summary-secret-77";
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
-        var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
+        var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
             "Inbox/SummaryEntry", secret, "summary notes", "svc-user", "https://example.test");
         Assert.True(add.Success, add.FailureSummary);
 
         using var window = await PtyTerminal.StartAsync(h, "reader", PtyTerminal.Render.Rich);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //When the agent searches, reads that entry, asks for one that is not there, searches again, and
         // then asks to close — so the window writes its summary
@@ -150,7 +155,7 @@ public class ReaderTests
             //Then: each wrong try is answered honestly — the window says the attempt failed instead of
             // silently taking it, and asks again. No try is numbered: there is no budget to run out of.
             await window.WaitUntilAsync(
-                t => System.Text.RegularExpressions.Regex.Matches(t, "Attempt failed").Count >= tried,
+                t => FailedAttempts.Count(t) >= tried,
                 $"the honest answer to wrong try {tried}", 30);
         }
 
@@ -264,13 +269,13 @@ public class ReaderTests
         //Given a reader session that has really served a read.
         using var h = await VaultHarness.CreateAsync();
         const string secret = "reader-interrupted-secret-11";
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
-        var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
+        var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
             "Inbox/Interrupted", secret, "reader notes", "svc-user", "https://example.test");
         Assert.True(add.Success, add.FailureSummary);
 
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         var search = await TestProtocol.AskAsync(h.Paths, "search", "Interrupted", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(search.Ok, search.Error);
@@ -316,7 +321,7 @@ public class ReaderTests
         await ClipboardHarness.AddMainEntryAsync(h, entry, secret);
 
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         var ask = ClipboardHarness.AskAsync(h, entry);
         // The prompt's own key line is what proves the question is open; ConsentKeystrokeTests and
@@ -406,13 +411,13 @@ public class ReaderTests
         using var window = await PtyTerminal.StartAsync(h, "reader", extraArgs: ["--server", "999999"]);
 
         //When the human unlocks it.
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //Then: the request was served — a request whose sender is alive is not skipped because the launch
         // argument names a dead process.
         var answer = await ProtocolProbe.AnswerAsync(h.Paths, probeId);
         answer.Should().NotBeNull("the window serves the request that named a live server");
-        answer!.Ok.Should().BeTrue(answer.Error);
+        answer.Ok.Should().BeTrue(answer.Error);
         answer.Output.Should().Contain("Inbox/RehomedProbe");
 
         //Then: the guard follows that process, and the record on disk says so. A stale pid in that file is
@@ -448,7 +453,7 @@ public class ReaderTests
         using var opener = StartQuietAgentServer(h);
         using var window = await PtyTerminal.StartAsync(h, "reader",
             extraArgs: ["--server", opener.Id.ToString(CultureInfo.InvariantCulture)]);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //Given: at first this window belongs to the session that opened it - that is what the record says.
         TestProtocol.TryLiveSession(h.Paths, out var record).Should().BeTrue("the session is live");
@@ -506,10 +511,10 @@ public class ReaderTests
         using var window = await PtyTerminal.StartReaderAsync(h);
 
         //When the human unlocks it and the request is served.
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
         var answer = await ProtocolProbe.AnswerAsync(h.Paths, probeId);
         answer.Should().NotBeNull("a human's window does answer an agent's read");
-        answer!.Ok.Should().BeTrue(answer.Error);
+        answer.Ok.Should().BeTrue(answer.Error);
         answer.Output.Should().Contain("Inbox/HumanWindowProbe");
 
         //Then: nothing was adopted. The record still names no server, which is the window saying "I belong to
@@ -541,7 +546,7 @@ public class ReaderTests
         using var opener = StartQuietAgentServer(h);
         using var window = await PtyTerminal.StartAsync(h, "reader",
             extraArgs: ["--server", opener.Id.ToString(CultureInfo.InvariantCulture)]);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //Given: a second agent server asks for one read and then dies. The record followed that request, so it
         // now names a pid that no longer exists while the window is still alive - that stale pid is the defect
@@ -665,10 +670,10 @@ public class ReaderTests
         await window.WaitUntilShownAsync("Attempt failed", "the honest answer to a wrong password", 30);
 
         // an Enter with nothing typed — not tried, and not the end of the flow
-        var attemptsTriedBefore = System.Text.RegularExpressions.Regex.Matches(window.Text, "Attempt failed").Count;
+        var attemptsTriedBefore = FailedAttempts.Count(window.Text);
         await window.PressAsync("\r");
         await window.WaitUntilShownAsync("Empty password", "the honest answer to an empty password", 30);
-        System.Text.RegularExpressions.Regex.Matches(window.Text, "Attempt failed").Count.Should()
+        FailedAttempts.Count(window.Text).Should()
             .Be(attemptsTriedBefore, "an empty password was never tried against the vault, so it earns no failure line");
 
         // two more wrong ones, past the 3 the old cap allowed — the window is still asking, and it
@@ -677,7 +682,7 @@ public class ReaderTests
         {
             await window.PressAsync($"{wrong}-{extra}\r");
             await window.WaitUntilAsync(
-                t => System.Text.RegularExpressions.Regex.Matches(t, "Attempt failed").Count >= attemptsTriedBefore + extra,
+                t => FailedAttempts.Count(t) >= attemptsTriedBefore + extra,
                 $"the honest answer to wrong try {extra}", 30);
         }
         window.Text.Should().NotMatchRegex(@"attempt \d+/\d+");
@@ -694,9 +699,9 @@ public class ReaderTests
 
         //Then: the session works, and reads still carry no value
         const string secret = "fifth-attempt-secret-7";
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
-        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Inbox/FifthTry", secret, "notes", "svc-user", null)).Success);
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
+        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
+            "Inbox/FifthTry", secret, "notes", "svc-user", url: null)).Success);
         var get = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/FifthTry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(get.Ok, get.Error);
         get.Output.Should().Contain("FifthTry").And.NotContain(secret);
@@ -716,12 +721,12 @@ public class ReaderTests
     {
         using var h = await VaultHarness.CreateAsync();
         const string secret = "killed-window-secret-3";
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
-        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Inbox/Gone", secret, "notes", "svc-user", null)).Success);
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
+        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
+            "Inbox/Gone", secret, "notes", "svc-user", url: null)).Success);
 
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
         var pid = window.Pid;
 
         //When the window goes away the way a closed terminal tab does — no chance to clean up
@@ -750,7 +755,7 @@ public class ReaderTests
         //Then: a new window can open — the dead one's file never blocks it (one reader per config, and
         // only a LIVE one counts)
         using var second = await PtyTerminal.StartReaderAsync(h);
-        await second.OpenReaderSessionAsync(h);
+        await second.OpenReaderSessionAsync();
         TestProtocol.TryLiveSession(h.Paths, out var live).Should().BeTrue();
         live.Pid.Should().NotBe(pid);
         var close = await TestProtocol.AskAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
@@ -774,13 +779,13 @@ public class ReaderTests
         const int configuredIdleMinutes = 1;
         using var h = await VaultHarness.CreateAsync();
         const string secret = "idle-window-secret-11";
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
-        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Inbox/IdleEntry", secret, "idle notes", "svc-user", null)).Success);
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
+        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
+            "Inbox/IdleEntry", secret, "idle notes", "svc-user", url: null)).Success);
         h.WriteConfigFile(h.Config with { ReaderIdleMinutes = configuredIdleMinutes });
 
         using var window = await PtyTerminal.StartReaderAsync(h);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //Then: the number the window advertises is the one the config said, not the built-in default…
         window.Text.Should().Contain($"idle timeout {configuredIdleMinutes} min");

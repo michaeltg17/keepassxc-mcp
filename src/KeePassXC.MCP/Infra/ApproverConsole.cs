@@ -114,6 +114,9 @@ internal static class ApproverConsole
                         case Consent.Once: return Consent.Once;
                         case Consent.Session: return Consent.Session;
                         case Consent.Denied: return Consent.Denied;
+                        // The fourth thing Decide can return, and the only one left: a key that is not an
+                        // answer. The catch-all beside it is for an impossible value of the enum itself.
+                        case Consent.NoAnswer:
                         default:
                             // Named, not shown as a control character: an unnoticed Enter or Esc is
                             // exactly the accident this branch exists for.

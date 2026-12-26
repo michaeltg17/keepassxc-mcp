@@ -64,14 +64,12 @@ switch ((args.Length == 0 ? "mcp" : args[0]).ToLowerInvariant())
 static int RunConsoleProbe()
 {
     var ui = ConsoleUi.ForScript();
-    using (var outer = ui.Section("OuterCard"))
+    using var outer = ui.Section("OuterCard");
+    outer.Kv("before", "row-outside", 8);
+    using (var inner = ui.Section("InnerCard"))
     {
-        outer.Kv("before", "row-outside", 8);
-        using (var inner = ui.Section("InnerCard"))
-        {
-            inner.Kv("inside", "row-nested", 8);
-        }
-        outer.Kv("after", "row-reattached", 8);
+        inner.Kv("inside", "row-nested", 8);
     }
+    outer.Kv("after", "row-reattached", 8);
     return 0;
 }

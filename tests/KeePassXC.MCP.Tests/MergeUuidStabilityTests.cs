@@ -13,7 +13,7 @@ public class MergeUuidStabilityTests
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "UuidCheck", "note body");
         var stagingShow = TestCli.ParseShow(
-            (await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/UuidCheck")).StdOut);
+            (await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/UuidCheck")).StdOut);
         stagingShow.Uuid.Should().NotBeEmpty();
 
         await h.RecordPromotionRequestAsync();
@@ -21,7 +21,7 @@ public class MergeUuidStabilityTests
         //When the real promote flow runs end to end — a human at a real window saying y and
         // typing the master password one key at a time
         using var window = await PtyTerminal.StartAsync(h, "promote");
-        await window.OpenPromoteSessionAsync(h, approve: true);
+        await window.OpenPromoteSessionAsync(approve: true);
         window.WaitForExit(120_000).Should().BeTrue();
 
         //Then: the merged entry in MAIN keeps the exact same UUID — SPEC.md open question 1 confirmed,

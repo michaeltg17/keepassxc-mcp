@@ -60,7 +60,7 @@ internal sealed partial class ConsoleUi
     private static ConsoleUi Create(Func<TextWriter> liveWriter, bool redirected, int stdHandle)
     {
         if (!TerminalWantsRich(redirected))
-            return new ConsoleUi(liveWriter(), null);
+            return new ConsoleUi(plain: liveWriter(), ansi: null);
 
         var writer = RichWriterAfterSwitch(liveWriter, stdHandle);
 
@@ -145,7 +145,13 @@ internal sealed partial class ConsoleUi
         return !redirected && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"));
     }
 
-    private static bool ForcesRich(string? value) => value is "1" or "true" or "yes";
+    /// <summary>The values an environment flag may carry to force themed output: exactly these three,
+    /// compared the way every other protocol word in this program is compared. A flag value that is not one
+    /// of them changes nothing, which is the safe direction for a variable set by somebody else.</summary>
+    private static bool ForcesRich(string? value) =>
+        string.Equals(value, "1", StringComparison.Ordinal)
+        || string.Equals(value, "true", StringComparison.Ordinal)
+        || string.Equals(value, "yes", StringComparison.Ordinal);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "the width probe on a handle that is not a console; the fallback width is the contract")]
     private static int TerminalWidth(bool redirected)
@@ -182,7 +188,7 @@ internal sealed partial class ConsoleUi
     {
         if (!OperatingSystem.IsWindows()) return fallback();
         var h = GetStdHandle(stdHandle);
-        if (h == 0 || h == -1 || !GetConsoleMode(h, out _)) return fallback();
+        if (h == 0 || h == -1 || GetConsoleMode(h, out _) == 0) return fallback();
         return new DirectConsoleWriter(h, fallback());
     }
 
@@ -214,7 +220,7 @@ internal sealed partial class ConsoleUi
             if (string.IsNullOrEmpty(s)) return;
             try
             {
-                if (WriteConsoleW(_handle, s, (uint)s.Length, out _, IntPtr.Zero)) return;
+                if (WriteConsoleW(_handle, s, (uint)s.Length, out _, IntPtr.Zero) != 0) return;
             }
             catch { /* fall through to the ordinary stream */ }
             _fallback.Write(s); // content must never be lost — decoration is allowed to degrade
@@ -225,17 +231,27 @@ internal sealed partial class ConsoleUi
         // the same contract as StringMarshalling.Utf16, now named per declaration; the old
         // SetLastError=true is dropped because nothing in this program reads the Win32 error - the failure
         // path is the false return, which WriteString below already falls back on.
+        // DefaultDllImportSearchPaths=System32: the search order is fixed to the system directory, so a DLL
+        // dropped beside keepassxc-mcp.exe (a directory the user's config, vault and staging files live in)
+        // can never be the kernel32 these calls load.
         [System.Runtime.InteropServices.LibraryImport("kernel32.dll", StringMarshalling = System.Runtime.InteropServices.StringMarshalling.Utf16)]
-        private static partial bool WriteConsoleW(nint hConsoleOutput, string lpBuffer,
+        [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
+        private static partial int WriteConsoleW(nint hConsoleOutput, string lpBuffer,
             uint nNumberOfCharsToWrite, out uint lpNumberOfCharsWritten, nint lpReserved);
     }
 
     [System.Runtime.InteropServices.LibraryImport("kernel32.dll")]
+    [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
     private static partial nint GetStdHandle(int nStdHandle);
     [System.Runtime.InteropServices.LibraryImport("kernel32.dll")]
-    private static partial bool GetConsoleMode(nint hConsoleHandle, out uint lpMode);
+    [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
+    // The Win32 BOOL is modelled as the int it is: a source-generated P/Invoke will not marshal an
+    // unmanaged BOOL to a C# bool without being told how (SYSLIB1051), and the honest answer is that the
+    // ABI is four bytes with zero for false. Callers test for non-zero.
+    private static partial int GetConsoleMode(nint hConsoleHandle, out uint lpMode);
     [System.Runtime.InteropServices.LibraryImport("kernel32.dll")]
-    private static partial bool SetConsoleMode(nint hConsoleHandle, uint dwMode);
+    [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
+    private static partial int SetConsoleMode(nint hConsoleHandle, uint dwMode);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "decoration never breaks a contract")]
     private static void TryVt(int stdHandle)
@@ -243,16 +259,15 @@ internal sealed partial class ConsoleUi
         try
         {
             var h = GetStdHandle(stdHandle);
-            if (h == 0 || h == -1) return;               // no handle / invalid
-            if (!GetConsoleMode(h, out var mode)) return; // not a console (pipe / forced-rich)
-            SetConsoleMode(h, mode | EnableVtProcessing);
+            if (h is 0 or -1) return;               // no handle / invalid
+            if (GetConsoleMode(h, out var mode) == 0) return; // not a console (pipe / forced-rich)
+            _ = SetConsoleMode(h, mode | EnableVtProcessing); // the answer is the attempt: a console that refuses VT processing still gets the text
         }
         catch { /* decoration never breaks a contract */ }
     }
 
     // ---------- the raw character surface (the prompt path) ----------
 
-    private PromptWrites? _prompt;
 
     /// <summary>The window's raw character surface — what a keystroke prompt writes to. Deliberately NOT a
     /// logging API: no theme, no card, no newline added, nothing buffered, because a prompt, the <c>*</c> echo
@@ -262,7 +277,7 @@ internal sealed partial class ConsoleUi
     ///
     /// The key loop itself stays in <see cref="ApproverConsole"/>: it owns the <c>ReadKey</c> interplay this
     /// surface exists to serve, and its keystroke contract is what the pty tests drive.</summary>
-    public PromptWrites Prompt => _prompt ??= new PromptWrites(_plain);
+    public PromptWrites Prompt => field ??= new PromptWrites(_plain);
 
     /// <summary>Raw writes on one window's prompt surface. One instance per window, by design: the question,
     /// the echo and the redraws are one interaction.</summary>
@@ -375,7 +390,7 @@ internal sealed partial class ConsoleUi
             _ui._collecting = _outer;
             var panel = new Panel(new Rows(_children))
             {
-                Header = new PanelHeader(_ui.Tint(_title, Tone.AccentStructural)),
+                Header = new PanelHeader(Tint(_title, Tone.AccentStructural)),
                 Border = BoxBorder.Square,
                 Expand = false,
             };
@@ -391,7 +406,7 @@ internal sealed partial class ConsoleUi
     {
         if (_ansi is null)
         {
-            _plain.WriteLine(string.Join("\n", rawLines));
+            _plain.WriteLine(string.Join('\n', rawLines));
             return;
         }
         foreach (var line in rawLines)
@@ -401,7 +416,7 @@ internal sealed partial class ConsoleUi
         }
     }
 
-    private (string Marker, Tone Tone) ClassifyDiff(string line)
+    private static (string Marker, Tone Tone) ClassifyDiff(string line)
     {
         var t = line.TrimStart();
         if (t.StartsWith("Added", StringComparison.OrdinalIgnoreCase) ||
@@ -450,11 +465,11 @@ internal sealed partial class ConsoleUi
         if (_ansi is null) return;
         var table = new Table { Border = TableBorder.Square };
         foreach (var col in columns)
-            table.AddColumn(new TableColumn(new SpectreMarkup(Tint(col, Tone.AccentStructural))) { NoWrap = true });
+            _ = table.AddColumn(new TableColumn(new SpectreMarkup(Tint(col, Tone.AccentStructural))) { NoWrap = true });
         for (var i = 0; i < rows.Count; i++)
         {
             var tone = rowTones is not null && i < rowTones.Count ? rowTones[i] : Tone.Text;
-            table.AddRow(rows[i].Select(c => (IRenderable)new SpectreMarkup(Tint(c, tone))).ToArray());
+            _ = table.AddRow(rows[i].Select(c => (IRenderable)new SpectreMarkup(Tint(c, tone))).ToArray());
         }
         Write(table);
     }
@@ -462,7 +477,7 @@ internal sealed partial class ConsoleUi
     // ---------- markup plumbing ----------
 
     /// <summary>Theme color over escaped content — values are never markup.</summary>
-    private string Tint(string plain, Tone tone)
+    private static string Tint(string plain, Tone tone)
         => $"[{Theme.Current.For(tone).ToMarkup()}]{SpectreMarkup.Escape(plain)}[/]";
 
     /// <summary>Line-level rich output: markup text rendered WITH its line terminator.

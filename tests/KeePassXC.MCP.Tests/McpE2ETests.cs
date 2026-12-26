@@ -9,7 +9,7 @@ namespace KeePassXC.MCP.Tests;
 public class McpE2ETests
 {
     private static string Text(CallToolResult result) =>
-        string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+        string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text));
 
     [RequiresCliFact]
     public async Task Initialize_ListTools_Stage_List_Promote()
@@ -66,7 +66,7 @@ public class McpE2ETests
 
         var pending = TestProtocol.ReadPendingRequest(harness.Paths.PendingFile);
         pending.Should().NotBeNull();
-        var entry = Assert.Single(pending!.Entries);
+        var entry = Assert.Single(pending.Entries);
         entry.Path.Should().Be("Inbox/Mcp/McpEntry");
         var att = Assert.Single(pending.Attachments);
         att.Name.Should().Be("note.md");

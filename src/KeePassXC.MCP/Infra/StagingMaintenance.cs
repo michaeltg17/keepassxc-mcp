@@ -10,7 +10,9 @@ internal sealed class StagingMaintenance(KeePassXCCli cli, VaultConfig cfg)
         if (File.Exists(cfg.StagingVaultPath)) return;
         var dir = Path.GetDirectoryName(Path.GetFullPath(cfg.StagingVaultPath));
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        await cli.DbCreateAsync(cfg.StagingVaultPath, cfg.StagingPassword, ct: ct).ConfigureAwait(false);
+        // The result is not read here: a staging file that could not be created is named by the first
+        // command that tries to use it, which is the error a person or an agent needs.
+        _ = await cli.DbCreateAsync(cfg.StagingVaultPath, cfg.StagingPassword, ct: ct).ConfigureAwait(false);
     }
 
     public async Task FlushAsync(CancellationToken ct = default)
@@ -28,8 +30,8 @@ internal sealed class StagingMaintenance(KeePassXCCli cli, VaultConfig cfg)
     /// merges from a bin-cleared copy of the staging file.</summary>
     public async Task<IReadOnlyList<string>> ListEntryPathsAsync(CancellationToken ct = default)
     {
-        var all = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct).ConfigureAwait(false);
-        return all.Where(p => !IsRecycled(p)).ToList();
+        var all = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, ct).ConfigureAwait(false);
+        return [.. all.Where(p => !IsRecycled(p))];
     }
 
     /// <summary>Is this a path inside the Recycle Bin? Public because the removal flow verifies its

@@ -109,6 +109,9 @@ internal sealed record GenProfile(int Length = 32)
 
     public List<string> ArgFlags()
     {
+        // ArgumentException with no parameter name: this record checks its own properties, and MA0015
+        // refuses nameof(Length) ("'Length' is not a valid parameter name", measured) because there is
+        // no parameter here to name. The message names the field a human has to fix.
         if (Length is < 6 or > 128)
             throw new ArgumentException("length must be between 6 and 128.");
         var flags = new List<string> { "-L", Length.ToString() };
@@ -178,7 +181,7 @@ internal sealed class KeePassXCCli(string exePath)
     /// <summary>Read-only unlock probe: `ls -q -f` succeeds only with a valid key.
     /// Used by the reader mode to validate the typed master password before going idle.</summary>
     public Task<CliResult> UnlockProbeAsync(string dbPath, string password, string? keyfilePath, CancellationToken ct = default)
-        => RunAsync(WithKeyfile(["ls", "-q", "-f"], keyfilePath).Concat([dbPath]).ToList(), [password], ct);
+        => RunAsync([.. WithKeyfile(["ls", "-q", "-f"], keyfilePath), dbPath], [password], ct);
 
     /// <summary>`db-create -p &lt;db&gt;` (+ optional keyfile). kdbx cannot have empty password
     /// AND empty keyfile, so the password is format-mandatory. Prompts twice: pw, repeat.</summary>
@@ -202,7 +205,7 @@ internal sealed class KeePassXCCli(string exePath)
             current.Append(segments[i]);
             var path = current.ToString();
             var result = await RunAsync(
-                WithKeyfile(["mkdir", "-q"], keyfilePath).Concat([dbPath, path]).ToList(),
+                [.. WithKeyfile(["mkdir", "-q"], keyfilePath), dbPath, path],
                 [password], ct).ConfigureAwait(false);
             if (!result.Success && !result.StdErr.Contains("already exists", StringComparison.OrdinalIgnoreCase))
                 throw new KeePassXCCliException($"mkdir {path}: {result.FailureSummary}");
@@ -210,27 +213,27 @@ internal sealed class KeePassXCCli(string exePath)
     }
 
     public Task<CliResult> AddEntryAsync(string dbPath, string password, string? keyfilePath, string entryPath, string notes, CancellationToken ct = default)
-        => RunAsync(WithKeyfile(["add", "-q"], keyfilePath).Concat([dbPath, entryPath, "--notes", notes]).ToList(), [password], ct);
+        => RunAsync([.. WithKeyfile(["add", "-q"], keyfilePath), dbPath, entryPath, "--notes", notes], [password], ct);
 
     /// <summary>`rm -q` — moves an entry to the database's Recycle Bin (KeePass semantics;
     /// rm on an entry already IN the bin deletes it for good). Password via stdin.</summary>
     public Task<CliResult> RemoveEntryAsync(string dbPath, string password, string? keyfilePath, string entryPath, CancellationToken ct = default)
-        => RunAsync(WithKeyfile(["rm", "-q"], keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct);
+        => RunAsync([.. WithKeyfile(["rm", "-q"], keyfilePath), dbPath, entryPath], [password], ct);
 
     /// <summary>`rmdir -q` — removes a group. Verified against the real CLI: it removes the
     /// group WITH its entries (recursive), and exits 1 "Group … not found" when absent —
     /// callers decide whether that is tolerated. Password via stdin.</summary>
     public Task<CliResult> RemoveGroupAsync(string dbPath, string password, string? keyfilePath, string group, CancellationToken ct = default)
-        => RunAsync(WithKeyfile(["rmdir", "-q"], keyfilePath).Concat([dbPath, group]).ToList(), [password], ct);
+        => RunAsync([.. WithKeyfile(["rmdir", "-q"], keyfilePath), dbPath, group], [password], ct);
 
     public Task<CliResult> EditNotesAsync(string dbPath, string password, string? keyfilePath, string entryPath, string notes, CancellationToken ct = default)
-        => RunCheckedAsync(WithKeyfile(["edit", "-q"], keyfilePath).Concat([dbPath, entryPath, "--notes", notes]).ToList(), [password], ct);
+        => RunCheckedAsync([.. WithKeyfile(["edit", "-q"], keyfilePath), dbPath, entryPath, "--notes", notes], [password], ct);
 
     public Task<CliResult> ImportAttachmentAsync(string dbPath, string password, string? keyfilePath, string entryPath, string attachmentName, string sourceFile, CancellationToken ct = default)
-        => RunCheckedAsync(WithKeyfile(["attachment-import", "-q", "-f"], keyfilePath).Concat([dbPath, entryPath, attachmentName, sourceFile]).ToList(), [password], ct);
+        => RunCheckedAsync([.. WithKeyfile(["attachment-import", "-q", "-f"], keyfilePath), dbPath, entryPath, attachmentName, sourceFile], [password], ct);
 
     public Task<CliResult> ExportAttachmentAsync(string dbPath, string password, string? keyfilePath, string entryPath, string attachmentName, string outFile, CancellationToken ct = default)
-        => RunCheckedAsync(WithKeyfile(["attachment-export", "-q"], keyfilePath).Concat([dbPath, entryPath, attachmentName, outFile]).ToList(), [password], ct);
+        => RunCheckedAsync([.. WithKeyfile(["attachment-export", "-q"], keyfilePath), dbPath, entryPath, attachmentName, outFile], [password], ct);
 
     public Task<CliResult> ShowAsync(string dbPath, string password, string? keyfilePath, string entryPath, bool showAttachments = true, CancellationToken ct = default)
         => RunCheckedAsync(ShowArgs(dbPath, keyfilePath, entryPath, showAttachments), [password], ct);
@@ -257,10 +260,9 @@ internal sealed class KeePassXCCli(string exePath)
     public async Task<IReadOnlyList<string>> ListEntryPathsAsync(string dbPath, string password, string? keyfilePath, CancellationToken ct = default)
     {
         var lines = await ListTreeLinesAsync(dbPath, password, keyfilePath, ct).ConfigureAwait(false);
-        return lines
+        return [.. lines
             .Where(line => !line.EndsWith('/', StringComparison.Ordinal)
-                           && !string.Equals(line[(line.LastIndexOf('/', StringComparison.Ordinal) + 1)..], "[empty]", StringComparison.Ordinal))
-            .ToList();
+                           && !string.Equals(line[(line.LastIndexOf('/', StringComparison.Ordinal) + 1)..], "[empty]", StringComparison.Ordinal))];
     }
 
     /// <summary>`ls -q -R -f` as lines, UNFILTERED: group paths end with '/', entry paths don't, and an
@@ -271,22 +273,20 @@ internal sealed class KeePassXCCli(string exePath)
     /// sentinel is an entry; the entry-only view is <see cref="ListEntryPathsAsync"/>.</summary>
     public async Task<IReadOnlyList<string>> ListTreeLinesAsync(string dbPath, string password, string? keyfilePath, CancellationToken ct = default)
     {
-        var result = await RunCheckedAsync(WithKeyfile(["ls", "-q", "-R", "-f"], keyfilePath).Concat([dbPath]).ToList(), [password], ct).ConfigureAwait(false);
-        return result.StdOut
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
+        var result = await RunCheckedAsync([.. WithKeyfile(["ls", "-q", "-R", "-f"], keyfilePath), dbPath], [password], ct).ConfigureAwait(false);
+        return [.. result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
     }
 
     /// <summary>`search` — path-per-line results (verified format). Never prints secret values.</summary>
     public Task<CliResult> SearchAsync(string dbPath, string password, string? keyfilePath, string term, CancellationToken ct = default)
-        => RunCheckedAsync(WithKeyfile(["search", "-q"], keyfilePath).Concat([dbPath, term]).ToList(), [password], ct);
+        => RunCheckedAsync([.. WithKeyfile(["search", "-q"], keyfilePath), dbPath, term], [password], ct);
 
     /// <summary>`search` without the throw: "no results" is exit 1, and some callers ask on purpose
     /// (a probe for "does this entry exist?"). Verified against the real CLI: the no-results case
     /// prints "No results for that search term." and nothing on stdout; any other non-zero exit is a
     /// real failure (wrong key, unreadable database) and its stderr says so.</summary>
     public Task<CliResult> TrySearchAsync(string dbPath, string password, string? keyfilePath, string term, CancellationToken ct = default)
-        => RunAsync(WithKeyfile(["search", "-q"], keyfilePath).Concat([dbPath, term]).ToList(), [password], ct);
+        => RunAsync([.. WithKeyfile(["search", "-q"], keyfilePath), dbPath, term], [password], ct);
 
     /// <summary>`add -g` — creates the entry with a password generated INSIDE keepassxc-cli;
     /// the value never enters this process. Entry stays unlocked for readback (db password only).</summary>
@@ -295,7 +295,7 @@ internal sealed class KeePassXCCli(string exePath)
         var args = new List<string> { "add", "-q", "-g" };
         args.AddRange(profile.ArgFlags());
         if (!string.IsNullOrEmpty(notes)) { args.Add("--notes"); args.Add(notes); }
-        return RunAsync(WithKeyfile(args, keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct);
+        return RunAsync([.. WithKeyfile(args, keyfilePath), dbPath, entryPath], [password], ct);
     }
 
     /// <summary>`add -p` — entry password supplied on stdin (db pw, entry pw, repeat).</summary>
@@ -305,7 +305,7 @@ internal sealed class KeePassXCCli(string exePath)
         if (!string.IsNullOrEmpty(notes)) { args.Add("--notes"); args.Add(notes); }
         if (!string.IsNullOrEmpty(username)) { args.Add("-u"); args.Add(username); }
         if (!string.IsNullOrEmpty(url)) { args.Add("--url"); args.Add(url); }
-        return RunAsync(WithKeyfile(args, keyfilePath).Concat([dbPath, entryPath]).ToList(), [password, entryValue.Reveal(), entryValue.Reveal()], ct);
+        return RunAsync([.. WithKeyfile(args, keyfilePath), dbPath, entryPath], [password, entryValue.Reveal(), entryValue.Reveal()], ct);
     }
 
     /// <summary>`edit -p` — replaces the entry password from stdin (db pw, new entry pw, repeat).</summary>
@@ -315,7 +315,7 @@ internal sealed class KeePassXCCli(string exePath)
         if (notes is not null) { args.Add("--notes"); args.Add(notes); }
         if (!string.IsNullOrEmpty(username)) { args.Add("-u"); args.Add(username); }
         if (!string.IsNullOrEmpty(url)) { args.Add("--url"); args.Add(url); }
-        return RunAsync(WithKeyfile(args, keyfilePath).Concat([dbPath, entryPath]).ToList(), [password, entryValue.Reveal(), entryValue.Reveal()], ct);
+        return RunAsync([.. WithKeyfile(args, keyfilePath), dbPath, entryPath], [password, entryValue.Reveal(), entryValue.Reveal()], ct);
     }
 
     /// <summary>`edit -g` — regenerates the entry password inside keepassxc-cli (rotation).</summary>
@@ -323,7 +323,7 @@ internal sealed class KeePassXCCli(string exePath)
     {
         var args = new List<string> { "edit", "-q", "-g" };
         args.AddRange(profile.ArgFlags());
-        return RunAsync(WithKeyfile(args, keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct);
+        return RunAsync([.. WithKeyfile(args, keyfilePath), dbPath, entryPath], [password], ct);
     }
 
     /// <summary>F13 — the entry's PASSWORD in clear text (`show -q -s -a Password`), for one purpose:
@@ -341,7 +341,7 @@ internal sealed class KeePassXCCli(string exePath)
     public async Task<string> ReadPasswordForPipeAsync(string dbPath, string password, string? keyfilePath, string entryPath, CancellationToken ct = default)
     {
         var result = await RunCheckedAsync(
-            WithKeyfile(["show", "-q", "-s", "-a", "Password"], keyfilePath).Concat([dbPath, entryPath]).ToList(), [password], ct).ConfigureAwait(false);
+            [.. WithKeyfile(["show", "-q", "-s", "-a", "Password"], keyfilePath), dbPath, entryPath], [password], ct).ConfigureAwait(false);
         return result.StdOut.TrimEnd('\r', '\n');
     }
 
@@ -408,10 +408,10 @@ internal sealed class KeePassXCCli(string exePath)
             RedirectStandardInput = feedsStdin,
             UseShellExecute = false,
             CreateNoWindow = true,
-            StandardOutputEncoding = new UTF8Encoding(false),
-            StandardErrorEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
         };
-        if (feedsStdin) psi.StandardInputEncoding = new UTF8Encoding(false);
+        if (feedsStdin) psi.StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         foreach (var a in args) psi.ArgumentList.Add(a);
         return psi;
     }

@@ -28,7 +28,7 @@ public class McpSecretToolsTests
     ];
 
     private static string Text(CallToolResult result) =>
-        string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+        string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text));
 
     private static async Task<McpClient> ConnectAsync(VaultHarness harness)
     {

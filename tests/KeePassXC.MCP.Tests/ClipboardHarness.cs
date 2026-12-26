@@ -14,7 +14,7 @@ namespace KeePassXC.MCP.Tests;
 internal static class ClipboardHarness
 {
     public static string Text(CallToolResult result) =>
-        string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+        string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text));
 
     /// <summary>An MCP client over the real stdio transport, against this harness's config.
     /// <paramref name="extraEnvironment"/> is for tests whose subject is the environment the server was
@@ -48,12 +48,22 @@ internal static class ClipboardHarness
     /// Kept synchronous on purpose: the call only waits for the terminal to come up, and every test
     /// that owns a window must be able to create and dispose it on one line — a window left running
     /// holds the built binary and the next build fails confusingly.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2000:Dispose objects before losing scope", Justification = "the window is not lost: ownership moves into ReaderHandle on the next line, and that handle is what every caller disposes")]
     public static ReaderHandle StartReader(VaultHarness h, IReadOnlyList<string>? answers = null)
     {
-        var window = PtyTerminal.StartReaderAsync(h).GetAwaiter().GetResult();
-        var reader = new ReaderHandle(h, window);
-        reader.AnswerPromptsInBackground(answers ?? []);
-        return reader;
+        // The window belongs to the handle from the moment it is opened: if anything below throws,
+        // this call is the only thing that can close it, and a window left open holds the built binary.
+        var reader = new ReaderHandle(PtyTerminal.StartReaderAsync(h).GetAwaiter().GetResult());
+        try
+        {
+            reader.AnswerPromptsInBackground(answers ?? []);
+            return reader;
+        }
+        catch
+        {
+            reader.Dispose();
+            throw;
+        }
     }
 
     /// <summary>A test's reader window. Disposable on purpose: a reader left behind by a failing
@@ -63,13 +73,10 @@ internal static class ClipboardHarness
     /// they want its exit and its log; Dispose is only the safety net.</summary>
     internal sealed class ReaderHandle : IDisposable
     {
-        private readonly VaultHarness _h;
         private Exception? _fault;
-        private Task _conversation = Task.CompletedTask;
 
-        internal ReaderHandle(VaultHarness h, PtyTerminal.Window window)
+        internal ReaderHandle(PtyTerminal.Window window)
         {
-            _h = h;
             Terminal = window;
         }
 
@@ -109,11 +116,11 @@ internal static class ClipboardHarness
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "a background answerer for a child's prompts; when it cannot answer, the test fails on the child's own behaviour")]
         internal void AnswerPromptsInBackground(IReadOnlyList<string> answers)
         {
-            _conversation = Task.Run(async () =>
+            _ = Task.Run(async () =>
             {
                 try
                 {
-                    await Terminal.OpenReaderSessionAsync(_h).ConfigureAwait(false);
+                    await Terminal.OpenReaderSessionAsync().ConfigureAwait(false);
                     var promptsAnswered = PromptsOnScreen(); // the banner and any earlier prompt do not count
                     foreach (var answer in answers)
                     {
@@ -179,8 +186,8 @@ internal static class ClipboardHarness
 
     public static async Task AddMainEntryAsync(VaultHarness h, string path, string value)
     {
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, path[..path.LastIndexOf('/', StringComparison.Ordinal)]).ConfigureAwait(false);
-        var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, path[..path.LastIndexOf('/', StringComparison.Ordinal)]).ConfigureAwait(false);
+        var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
             path, value, "clipboard drill", "svc-user", "https://example.test").ConfigureAwait(false);
         Assert.True(add.Success, add.FailureSummary);
     }
@@ -319,7 +326,7 @@ internal static class ClipboardHarness
                 p.Dispose();
             }
         }
-        return found.ToArray();
+        return [.. found];
     }
 
     /// <summary>Waits for this test's `clip` children to be gone. Returns how many were still alive

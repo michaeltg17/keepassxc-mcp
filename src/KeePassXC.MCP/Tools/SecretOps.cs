@@ -61,10 +61,10 @@ internal static class SecretOps
         // remedy. A copy parked at this title in the staging bin (only a raw keepassxc-cli `rm` leaves one —
         // `vault_staged_remove` clears the bin) is superseded by the listing check below, not by retrying the
         // create: at a grouped path the create does not collide with it at all.
-        await StagingOps.CreateOrUpdateAsync(
-            cfg, cli, entryPath,
+        _ = await StagingOps.CreateOrUpdateAsync(
+            cfg, entryPath,
             "add -g",
-            t => cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, notes, t),
+            t => cli.AddGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, profile, notes, t),
             updateVerb: null,
             updateOnCollision: null,
             ct: ct).ConfigureAwait(false);
@@ -127,12 +127,12 @@ internal static class SecretOps
         // provenance record "rotated"; nothing distinguishes those any more, because the record holds no
         // value hash to retire. Which of the two outcomes this was is not asked here at all since #63: the
         // only thing that read it was the parked-copy guard that went.)
-        await StagingOps.CreateOrUpdateAsync(
-            cfg, cli, entryPath,
+        _ = await StagingOps.CreateOrUpdateAsync(
+            cfg, entryPath,
             "add -p",
-            t => cli.AddWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, t),
+            t => cli.AddWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, value, notes, username, url, t),
             "edit -p",
-            t => cli.EditWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, value, notes, username, url, t),
+            t => cli.EditWithValueAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, value, notes, username, url, t),
             ct: ct).ConfigureAwait(false);
 
         // Verify-after-write (live listing) + supersede any copy an earlier raw `keepassxc-cli rm` parked at
@@ -162,11 +162,11 @@ internal static class SecretOps
         using var claim = StagingClaim.TryTake(cfg, "vault_rotate") ?? throw StagingClaim.Refusal(cfg);
         await staging.EnsureStagingAsync(ct).ConfigureAwait(false);
 
-        var probe = await cli.ShowRawAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct).ConfigureAwait(false);
+        var probe = await cli.ShowRawAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, ct: ct).ConfigureAwait(false);
         if (!probe.Success)
             throw new InvalidOperationException($"'{entryPath}' is not in staging. Rotation always happens on the staged copy: stage the entry (or regenerate it), rotate, then promote — the human gate is never bypassed.");
 
-        var edit = await cli.EditGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, profile, ct).ConfigureAwait(false);
+        var edit = await cli.EditGeneratedAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, profile, ct).ConfigureAwait(false);
         if (!edit.Success)
             throw StagingOps.Fail(cfg, "edit -g", edit);
 
@@ -181,7 +181,7 @@ internal static class SecretOps
     {
         await staging.EnsureStagingAsync(ct).ConfigureAwait(false);
         if (!string.IsNullOrEmpty(group))
-            await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, group, ct).ConfigureAwait(false);
+            await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, group, ct).ConfigureAwait(false);
     }
 
     /// <summary>The entry's UUID, read back from STAGING with plain <c>show</c> — which masks the
@@ -196,7 +196,7 @@ internal static class SecretOps
     /// <see cref="KeePassXCCli.ReadPasswordForPipeAsync"/>.</summary>
     private static async Task<string> EntryUuidAsync(VaultConfig cfg, KeePassXCCli cli, string entryPath, CancellationToken ct)
     {
-        var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, showAttachments: false, ct: ct).ConfigureAwait(false)).StdOut);
+        var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, showAttachments: false, ct: ct).ConfigureAwait(false)).StdOut);
         return show.Uuid;
     }
 
@@ -208,7 +208,8 @@ internal static class SecretOps
     {
         var written = ProvenanceStore.TryApply(paths, store =>
         {
-            store.Upsert(entryPath, string.IsNullOrEmpty(uuid) ? null : uuid, origin);
+            // Upsert hands back the record it wrote; this call needs only that the file now holds it.
+            _ = store.Upsert(entryPath, string.IsNullOrEmpty(uuid) ? null : uuid, origin);
             return true;
         });
         if (!written)
@@ -218,5 +219,9 @@ internal static class SecretOps
                 "record exists vault_audit cannot list this entry, and no later prompt will ask for it to be rotated.");
     }
 
-    public static string ToJson(object value) => JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true });
+    // One option set, built once: JsonSerializerOptions compiles its property lookups on first use, and every
+    // tool result goes through this line.
+    private static readonly JsonSerializerOptions JsonIndented = new() { WriteIndented = true };
+
+    public static string ToJson(object value) => JsonSerializer.Serialize(value, JsonIndented);
 }

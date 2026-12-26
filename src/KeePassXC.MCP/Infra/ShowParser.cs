@@ -14,12 +14,12 @@ internal sealed record ShowOutput(string Title, string Notes, IReadOnlyList<Pars
 internal static partial class ShowParser
 {
     [GeneratedRegex(@"^  (?<name>.+) \((?<size>[\d.]+) (?<unit>B|KiB|MiB|GiB|TiB)\)$")]
-    private static partial Regex AttachmentLine();
+    private static partial Regex AttachmentLine { get; }
 
     // A field line ends a multi-line notes block. Same reason as AttachmentLine: the pattern is a
     // constant, so it is generated at compile time instead of interpreted on every notes line.
     [GeneratedRegex(@"^(UserName|Password|URL|Uuid|Tags):")]
-    private static partial Regex FieldMarker();
+    private static partial Regex FieldMarker { get; }
 
     public static ShowOutput Parse(string showOutput)
     {
@@ -42,13 +42,13 @@ internal static partial class ShowParser
             // Any other line belongs to a multi-line notes block (may be indented).
             if (inNotes)
             {
-                if (FieldMarker().IsMatch(line)) { inNotes = false; continue; }
+                if (FieldMarker.IsMatch(line)) { inNotes = false; continue; }
                 notes += "\n" + line;
                 continue;
             }
             if (inAttachments)
             {
-                var m = AttachmentLine().Match(line);
+                var m = AttachmentLine.Match(line);
                 if (m.Success)
                     attachments.Add(new ParsedAttachment(m.Groups["name"].Value, ToBytes(m.Groups["size"].Value, m.Groups["unit"].Value)));
             }

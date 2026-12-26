@@ -4,7 +4,7 @@ namespace KeePassXC.MCP.Tests;
 /// <summary>End-to-end CLI approver tests: run `keepassxc-mcp promote` in a real terminal window
 /// and type what the human types there — the master password one key at a time, then `y` or `n` at the
 /// merge question, which the window asks only after the live dry-run diff (#67).</summary>
-public class PromoteCliTests
+public partial class PromoteCliTests
 {
     /// <summary>Runs the approver window and drives it by keystrokes, IN THE ORDER THE WINDOW ASKS: the
     /// master-password answers first (the window re-asks until one matches; an empty entry is just Enter — an
@@ -71,9 +71,20 @@ public class PromoteCliTests
     /// attempt cap gone it is the only honest way to know the next prompt is standing there. Counted
     /// without the sentence's dash on purpose: an assertion here is about the fact the window said,
     /// not about how one character of it reached the test's terminal.</summary>
-    private static int AdmittedPasswordAnswers(string windowText) =>
-        System.Text.RegularExpressions.Regex.Matches(windowText, "Attempt failed").Count
-        + System.Text.RegularExpressions.Regex.Matches(windowText, "Empty password").Count;
+    private static int AdmittedPasswordAnswers(string windowText) => FailedAttempts.Count(windowText) + EmptyPasswordAnswers.Count(windowText);
+
+    // The window lines these tests count, compiled with the assembly rather than parsed on every poll.
+    [System.Text.RegularExpressions.GeneratedRegex("Attempt failed")]
+    private static partial System.Text.RegularExpressions.Regex FailedAttempts { get; }
+
+    [System.Text.RegularExpressions.GeneratedRegex("Empty password")]
+    private static partial System.Text.RegularExpressions.Regex EmptyPasswordAnswers { get; }
+
+    [System.Text.RegularExpressions.GeneratedRegex("Merge these")]
+    private static partial System.Text.RegularExpressions.Regex MergeQuestions { get; }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"merge \-\-dry\-run")]
+    private static partial System.Text.RegularExpressions.Regex DryRunHeadings { get; }
 
     [RequiresPtyFact]
     public async Task Approve_MergesVerifiesFlushesAndClearsRequest()
@@ -98,7 +109,7 @@ public class PromoteCliTests
         var show = TestCli.ParseShow(await h.ShowMainAsync("Inbox/Legal/Contract"));
         var att = Assert.Single(show.Attachments);
         att.Name.Should().Be("contract.pdf");
-        var (sha, _) = await h.Cli.HashStoredAttachmentAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/Legal/Contract", "contract.pdf");
+        var (sha, _) = await h.Cli.HashStoredAttachmentAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox/Legal/Contract", "contract.pdf");
         sha.Should().Be(expectedSha);
 
         // …and the flow is finished honestly: staging flushed, request consumed, state
@@ -190,7 +201,7 @@ public class PromoteCliTests
             h.Paths.ConfigFile, "promote", PtyTerminal.Redirect.Stdout);
         try
         {
-            (await window.OpenPromoteSessionAsync(h)).Should().BeTrue("the window asks its own question");
+            (await window.OpenPromoteSessionAsync()).Should().BeTrue("the window asks its own question");
             var screen = await window.LogAtExitAsync();
             var diverted = await PtyTerminal.ReadRedirectedFileAsync(stdoutFile);
 
@@ -239,7 +250,7 @@ public class PromoteCliTests
         await h.StageAsync("Inbox", "Undone", "deleted before promote");
         (await h.StagedEntryPathsAsync()).Should().HaveCount(2);
 
-        var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Undone");
+        var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/Undone");
         Assert.True(rm.Success, rm.FailureSummary);
 
         //Then: listings show exactly the survivor — no Recycle Bin entries, no sentinels;
@@ -266,7 +277,7 @@ public class PromoteCliTests
         // entry name because the honest line just above says "Recycle Bin" itself, and a terminal
         // window has one screen to compare against, not two streams.
         window.Should().NotContain("Undone");
-        (await h.Cli.EntryPathsAsync(h.MainPath, VaultHarness.MainPassword, null))
+        (await h.Cli.EntryPathsAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null))
             .Should().NotContain(p => p.Split('/').Contains("Recycle Bin"));
     }
 
@@ -284,7 +295,7 @@ public class PromoteCliTests
         // group to promote.
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Services/infra", "Gone", "discarded before promote");
-        var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Services/infra/Gone");
+        var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Services/infra/Gone");
         Assert.True(rm.Success, rm.FailureSummary);
         await h.StageAsync("Inbox", "Kept", "the one entry this promote is about");
         await h.RecordPromotionRequestAsync();
@@ -306,7 +317,7 @@ public class PromoteCliTests
 
         //Then: the main vault's own tree (groups included, which the entry-only listing cannot see)
         // holds neither the scaffold nor a bin.
-        var tree = await h.Cli.TreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
+        var tree = await h.Cli.TreeLinesAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null);
         tree.Should().NotContain("Services/").And.NotContain("Services/infra/");
         tree.Should().NotContain(p => p.Contains("Recycle Bin", StringComparison.Ordinal));
         tree.Should().NotContain(p => p.EndsWith("Gone", StringComparison.Ordinal));
@@ -330,7 +341,7 @@ public class PromoteCliTests
 
         //Then: the entry is in main, under the groups it was staged in.
         (await h.MainHasEntryAsync("Svcs/Deep/Token")).Should().BeTrue();
-        var tree = await h.Cli.TreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
+        var tree = await h.Cli.TreeLinesAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null);
         tree.Should().Contain("Svcs/").And.Contain("Svcs/Deep/");
 
         //Then: nothing was pruned, and the run says so by not claiming it did.
@@ -351,13 +362,13 @@ public class PromoteCliTests
         // then a second entry staged and promoted — the retry shape where main already has the group.
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Services/infra", "First", "merged into main by hand");
-        var merge = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword, null, h.StagingPath, VaultHarness.StagingPassword, dryRun: false);
+        var merge = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword, targetKeyfilePath: null, h.StagingPath, VaultHarness.StagingPassword, dryRun: false);
         Assert.True(merge.Success, merge.FailureSummary);
         (await h.MainHasEntryAsync("Services/infra/First")).Should().BeTrue();
 
-        var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Services/infra/First");
+        var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Services/infra/First");
         Assert.True(rm.Success, rm.FailureSummary);
-        var binClear = await h.Cli.RemoveGroupAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Recycle Bin");
+        var binClear = await h.Cli.RemoveGroupAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Recycle Bin");
         Assert.True(binClear.Success, binClear.FailureSummary);
         await h.StageAsync("Inbox", "Second", "what this promote is about");
         await h.RecordPromotionRequestAsync();
@@ -373,7 +384,7 @@ public class PromoteCliTests
         // no Recycle Bin was created in it. A no-op, not a move and not a delete.
         (await h.MainHasEntryAsync("Services/infra/First")).Should().BeTrue();
         (await h.MainHasEntryAsync("Inbox/Second")).Should().BeTrue();
-        var tree = await h.Cli.TreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
+        var tree = await h.Cli.TreeLinesAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null);
         tree.Should().Contain("Services/infra/");
         tree.Should().NotContain(p => p.Contains("Recycle Bin", StringComparison.Ordinal));
     }
@@ -428,7 +439,7 @@ public class PromoteCliTests
         //Then: one question per run. The confirmation that used to sit before the password prompt is gone:
         // a question that cannot be answered from anything the window has shown is an interruption, not a
         // decision, and the password prompt is already a read-only probe of the same merge.
-        System.Text.RegularExpressions.Regex.Matches(window, "Merge these").Count.Should().Be(1,
+        MergeQuestions.Count(window).Should().Be(1,
             "the flow asks once, at the one point where the human can answer it");
     }
 
@@ -554,7 +565,7 @@ public class PromoteCliTests
         // it and the refusal below it, which is what the human at the 0.4.0 drill saw. Measured: the old
         // order prints that heading 5 times in this window (four refusals plus the diff), the fix prints it
         // once — so the count is the assertion, and the position is the part that says *which* one.
-        System.Text.RegularExpressions.Regex.Matches(window, "merge --dry-run").Count.Should().Be(1,
+        DryRunHeadings.Count(window).Should().Be(1,
             "one diff was computed for the human, so the window shows one heading, not one per refused answer");
         window.IndexOf("merge --dry-run", StringComparison.Ordinal)
             .Should().BeGreaterThan(window.LastIndexOf("Attempt failed", StringComparison.Ordinal),
@@ -643,7 +654,7 @@ public class PromoteCliTests
         await h.StageAsync("Inbox", "Vanishing", "body");
         await h.RecordPromotionRequestAsync();
 
-        var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Vanishing");
+        var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/Vanishing");
         Assert.True(rm.Success, rm.FailureSummary);
 
         //When the human approves and the merge silently delivers nothing
@@ -657,7 +668,7 @@ public class PromoteCliTests
             .And.Contain("Staging was NOT flushed");
         (await h.MainHasEntryAsync("Inbox/Vanishing")).Should().BeFalse();
         TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();        // request kept
-        var raw = await h.Cli.EntryPathsAsync(h.StagingPath, VaultHarness.StagingPassword, null);
+        var raw = await h.Cli.EntryPathsAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null);
         raw.Should().Contain(p => p.Contains("Vanishing"));          // staging kept (entry sits parked)
     }
 
@@ -673,7 +684,7 @@ public class PromoteCliTests
         window1.Should().Contain("no previous promote is recorded");
 
         //When the user then edits that entry in the main vault, outside this flow ("in the GUI")
-        var edit = await h.Cli.EditNotesAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/First", "edited in the GUI after promote");
+        var edit = await h.Cli.EditNotesAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox/First", "edited in the GUI after promote");
         Assert.True(edit.Success, edit.FailureSummary);
 
         //When new content is staged and a second promote runs
@@ -822,7 +833,7 @@ public class PromoteCliTests
         var recorded = Assert.Single(request.Attachments);
         var replacement = h.CreateAttachmentFile("contract-revised.pdf", 2048);
 
-        var import = await h.Cli.ImportAttachmentAsync(h.StagingPath, VaultHarness.StagingPassword, null,
+        var import = await h.Cli.ImportAttachmentAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null,
             "Inbox/Legal/Revised", recorded.Name, replacement);
         Assert.True(import.Success, import.FailureSummary);
 
@@ -840,7 +851,7 @@ public class PromoteCliTests
         //Then: the finding is real, not a reporting artifact — the bytes that reached the main vault are the
         // new ones, which is exactly why the recorded hash no longer matches. `merge` has already written,
         // so this failure cannot be rolled back; the contract is that everything else is kept.
-        var (mergedSha, mergedSize) = await h.Cli.HashStoredAttachmentAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/Legal/Revised", recorded.Name);
+        var (mergedSha, mergedSize) = await h.Cli.HashStoredAttachmentAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox/Legal/Revised", recorded.Name);
         mergedSize.Should().Be(new FileInfo(replacement).Length);
         mergedSha.Should().NotBe(recorded.Sha256);
 

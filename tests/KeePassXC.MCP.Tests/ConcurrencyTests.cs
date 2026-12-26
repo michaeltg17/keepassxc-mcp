@@ -22,7 +22,7 @@ namespace KeePassXC.MCP.Tests;
 public class ConcurrencyTests
 {
     private static string Text(CallToolResult result) =>
-        string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+        string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text));
 
     private static async Task<McpClient> ConnectAsync(VaultHarness harness)
     {
@@ -71,7 +71,7 @@ public class ConcurrencyTests
         //Then: a refusal never takes the claim away — the holder still owns it, with its own label intact.
         var holder = TestProtocol.LiveClaim(TestProtocol.ClaimFileFor(harness.StagingPath));
         holder.Should().NotBeNull("the other session's claim is not this caller's to release");
-        holder!.Pid.Should().Be(Environment.ProcessId);
+        holder.Pid.Should().Be(Environment.ProcessId);
         holder.HeldFor.Should().Be("vault_stage_entry");
 
         //Then: and it left no claim of its own beside it — there is one claim per staging file, not one per caller.
@@ -253,7 +253,7 @@ public class ConcurrencyTests
         //Then: the holder is the window's process, not the one that launched it — the guard watches a process.
         var holder = TestProtocol.LiveClaim(TestProtocol.ClaimFileFor(harness.StagingPath));
         holder.Should().NotBeNull();
-        holder!.Pid.Should().NotBe(Environment.ProcessId, "the promote window is its own process");
+        holder.Pid.Should().NotBe(Environment.ProcessId, "the promote window is its own process");
         holder.HeldFor.Should().Be("promote");
 
         //When the human types the master password, is shown the live diff, and answers no below it

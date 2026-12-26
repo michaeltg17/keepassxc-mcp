@@ -50,7 +50,7 @@ internal static class StageCommand
     /// 'imported-from-file') or from a pipe (provenance 'piped'). Exit != 0 means the caller must stop;
     /// the value never appears in any message. Its catch is narrower than a write's on purpose — no CLI
     /// call has happened yet, so nothing that could report a vault failure is in reach.</summary>
-    static (Secret? Value, string? Origin, int Exit) ReadStageValue(VaultConfig cfg, string? file)
+    private static (Secret? Value, string? Origin, int Exit) ReadStageValue(VaultConfig cfg, string? file)
     {
         if (!string.IsNullOrWhiteSpace(file))
         {

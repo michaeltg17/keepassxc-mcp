@@ -55,11 +55,11 @@ public class ReaderProtocolFilesTests
     /// <summary>Builds the fixture: three entries sharing one value in one group.</summary>
     private static async Task AddThreeEntriesSharingOneValueAsync(VaultHarness h)
     {
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox").ConfigureAwait(false);
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox").ConfigureAwait(false);
         foreach (var name in new[] { "SecretAlpha", "SecretBeta", "SecretGamma" })
         {
-            var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-                $"Inbox/{name}", ProtocolSecret, "shared-value probe", null, null).ConfigureAwait(false);
+            var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
+                $"Inbox/{name}", ProtocolSecret, "shared-value probe", username: null, url: null).ConfigureAwait(false);
             Assert.True(add.Success, add.FailureSummary);
         }
     }
@@ -71,10 +71,10 @@ public class ReaderProtocolFilesTests
     /// independent of the code under test.</summary>
     private static async Task AssertRawCliSeesTheWholeFlowAsync(VaultHarness h)
     {
-        var rawSearch = await h.Cli.SearchAsync(h.MainPath, VaultHarness.MainPassword, null, "Secret").ConfigureAwait(false);
+        var rawSearch = await h.Cli.SearchAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Secret").ConfigureAwait(false);
         Assert.True(rawSearch.Success, rawSearch.FailureSummary);
         rawSearch.StdOut.Should().Contain("Inbox/SecretAlpha").And.Contain("Inbox/SecretBeta").And.Contain("Inbox/SecretGamma");
-        var rawValue = await VaultValueReader.ReadAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/SecretBeta").ConfigureAwait(false);
+        var rawValue = await VaultValueReader.ReadAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox/SecretBeta").ConfigureAwait(false);
         rawValue.Should().Be(ProtocolSecret);
     }
 
@@ -94,7 +94,7 @@ public class ReaderProtocolFilesTests
         //When a real reader window runs over the exact file protocol the tools use — the
         // master password typed at its prompt, as a human types it
         using var window = await PtyTerminal.StartAsync(h, "reader");
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //Then: tool-style search answers with paths only, and a scan of every file in
         // the config dir (session + command files are live here) holds no value bytes
@@ -170,12 +170,15 @@ public class ReaderProtocolFilesTests
             //Given that path held exclusively by another opener, released a moment later - the shortest
             // honest version of the instant an overwrite move spends holding its destination. The 20 ms hold
             // is well inside the ~100 ms the read waits, so the test measures the waiting, not a tie.
-            var hold = new FileStream(paths.ReaderSessionFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            _ = Task.Run(() =>
+            async Task HoldExclusiveAsync()
             {
-                Thread.Sleep(20);
-                hold.Dispose();
-            });
+                using var hold = new FileStream(paths.ReaderSessionFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                await Task.Delay(20).ConfigureAwait(false);
+            }
+
+            // Started, not awaited: the FileStream is open before this line returns, so the path really is held
+            // while the poll below asks.
+            _ = HoldExclusiveAsync();
 
             //When a poll asks whether that window is alive while the path is locked.
             TestProtocol.TryLiveSession(paths, out var session).Should()
@@ -253,7 +256,7 @@ public class ReaderProtocolFilesTests
             var paths = new TestFiles(dir);
 
             //When a real child of this product runs and exits - the reaped case, the one no clock can answer.
-            var gone = await VaultHarness.ExitedChildPidAsync().ConfigureAwait(false);
+            var gone = await VaultHarness.ExitedChildPidAsync();
 
             //Then: the pid the operating system has reaped is not alive…
             TestProtocol.ProcessLives(gone).Should().BeFalse("that child ran and was reaped");

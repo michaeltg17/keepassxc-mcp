@@ -15,7 +15,7 @@ public class SecretFlowsTests
     {
         //When the `generate` verb creates a staged entry with a 20-char value…
         using var h = await VaultHarness.CreateAsync();
-        var (exit, stdout, stderr) = await RunVerbAsync(h, null, "generate", "--label", "Svcs/generated", "--length", "20");
+        var (exit, stdout, stderr) = await RunVerbAsync(h, stdin: null, "generate", "--label", "Svcs/generated", "--length", "20");
 
         //Then: it succeeds and identifies the entry by label…
         exit.Should().Be(0);
@@ -51,11 +51,11 @@ public class SecretFlowsTests
     {
         //Given a label that was already generated once
         using var h = await VaultHarness.CreateAsync();
-        var first = await RunVerbAsync(h, null, "generate", "--label", "Svcs/dup");
-        first.Exit.Should().Be(0);
+        var (firstExit, _, _) = await RunVerbAsync(h, stdin: null, "generate", "--label", "Svcs/dup");
+        firstExit.Should().Be(0);
 
         //When generate runs again for the SAME label
-        var (exit, _, stderr) = await RunVerbAsync(h, null, "generate", "--label", "Svcs/dup");
+        var (exit, _, stderr) = await RunVerbAsync(h, stdin: null, "generate", "--label", "Svcs/dup");
 
         //Then: exit 1 and an error that explains the situation and names the intended remedy — never a
         // silent overwrite
@@ -101,7 +101,7 @@ public class SecretFlowsTests
         // and BinCopyDoesNotCollideWithAnAdd_AtTheOriginalPath.)
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Svcs", "parked", "v1");
-        (await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/parked"))
+        (await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Svcs/parked"))
             .Success.Should().BeTrue();
 
         //When the piped `stage` verb re-creates that label
@@ -128,11 +128,11 @@ public class SecretFlowsTests
         // (not vault_staged_remove, which clears the bin since #64)
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Svcs", "parkedgen", "v1");
-        (await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Svcs/parkedgen"))
+        (await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Svcs/parkedgen"))
             .Success.Should().BeTrue();
 
         //When `generate` runs for that label
-        var (exit, stdout, _) = await RunVerbAsync(h, null, "generate", "--label", "Svcs/parkedgen");
+        var (exit, stdout, _) = await RunVerbAsync(h, stdin: null, "generate", "--label", "Svcs/parkedgen");
 
         //Then: it is NOT refused as "already exists"
         // (a parked copy must never send the caller to vault_rotate, which needs a live entry),
@@ -140,7 +140,7 @@ public class SecretFlowsTests
         exit.Should().Be(0);
         stdout.Should().Contain("superseded").And.Contain("\"ReplacedRecycledCopy\": true");
         (await h.StagedEntryPathsAsync()).Should().Contain("Svcs/parkedgen");
-        var search = await h.Cli.SearchAsync(h.StagingPath, VaultHarness.StagingPassword, null, "parkedgen");
+        var search = await h.Cli.SearchAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "parkedgen");
         search.StdOut.Should().Contain("Svcs/parkedgen").And.NotContain("Recycle Bin");
     }
 
@@ -157,7 +157,7 @@ public class SecretFlowsTests
             await File.WriteAllTextAsync(file, value + "\n", TestContext.Current.CancellationToken);
 
             //When `stage --file` runs (no stdin)
-            var (exit, stdout, stderr) = await RunVerbAsync(h, null, "stage", "--label", "Svcs/fromfile", "--file", file);
+            var (exit, stdout, stderr) = await RunVerbAsync(h, stdin: null, "stage", "--label", "Svcs/fromfile", "--file", file);
 
             //Then: staging holds exactly the file's bytes — and the value appears in neither stdout nor
             // stderr, nor does its length or a hash of it
@@ -189,12 +189,12 @@ public class SecretFlowsTests
         await File.WriteAllTextAsync(multi, "header-line\nbody-line\n", TestContext.Current.CancellationToken);
         try
         {
-            var missing = await RunVerbAsync(h, null, "stage", "--label", "Svcs/gone",
+            var (missingExit, _, missingErr) = await RunVerbAsync(h, stdin: null, "stage", "--label", "Svcs/gone",
                 "--file", Path.Combine(Path.GetTempPath(), $"nope-{Guid.NewGuid():N}"));
-            missing.Exit.Should().Be(1);
-            missing.StdErr.Should().Contain("No file at");
+            missingExit.Should().Be(1);
+            missingErr.Should().Contain("No file at");
 
-            var (exit, _, stderr) = await RunVerbAsync(h, null, "stage", "--label", "Svcs/bad", "--file", multi);
+            var (exit, _, stderr) = await RunVerbAsync(h, stdin: null, "stage", "--label", "Svcs/bad", "--file", multi);
             exit.Should().Be(1);
             stderr.Should().Contain("more than one line");
 
@@ -238,7 +238,7 @@ public class SecretFlowsTests
 
         //Then: it really is AT THE ROOT — the raw recursive listing holds that exact path, and no group was
         // created to hold it (a group would appear as another path ending in the same title)
-        var raw = await h.Cli.EntryPathsAsync(h.StagingPath, VaultHarness.StagingPassword, null);
+        var raw = await h.Cli.EntryPathsAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null);
         raw.Should().Contain("root token");
         raw.Should().NotContain(p => p != "root token" && p.Contains("root token", StringComparison.Ordinal));
         (await h.StagedEntryPathsAsync()).Should().Contain("root token");
@@ -256,13 +256,13 @@ public class SecretFlowsTests
         //Given two entries created by the honest flows (generated, piped) plus one
         // seeded seen-by-model record — exactly the state the audit exists to report
         using var h = await VaultHarness.CreateAsync();
-        (await RunVerbAsync(h, null, "generate", "--label", "Svcs/one")).Exit.Should().Be(0);
+        (await RunVerbAsync(h, stdin: null, "generate", "--label", "Svcs/one")).Exit.Should().Be(0);
         (await RunVerbAsync(h, "v\n", "stage", "--label", "Svcs/two")).Exit.Should().Be(0);
 
         TestProtocol.SeedProvenance(h.Paths, ("Svcs/exposed", null, "seen-by-model"));
 
         //When `audit` is run
-        var (exit, stdout, _) = await RunVerbAsync(h, null, "audit");
+        var (exit, stdout, _) = await RunVerbAsync(h, stdin: null, "audit");
 
         //Then: all three tracked entries are listed, the exposure
         // count is exact (1), and the remedy wording is present
@@ -302,7 +302,7 @@ public class SecretFlowsTests
         await File.WriteAllTextAsync(h.Paths.ProvenanceFile, legacy, TestContext.Current.CancellationToken);
 
         //When the real `audit` verb reads that file
-        var (exit, stdout, _) = await RunVerbAsync(h, null, "audit");
+        var (exit, stdout, _) = await RunVerbAsync(h, stdin: null, "audit");
 
         //Then: the entry is still listed and still tagged exposed — the upgrade lost nothing a person
         // can see, which is the whole reason no migration was written
@@ -312,7 +312,7 @@ public class SecretFlowsTests
 
         //When the ordinary next flow writes the ledger for that very entry — `generate` is what an agent or a
         // person uses, and it records an origin of its own, so this is the real next write and not a repair path
-        (await RunVerbAsync(h, null, "generate", "--label", "Old/from-before")).Exit.Should().Be(0);
+        (await RunVerbAsync(h, stdin: null, "generate", "--label", "Old/from-before")).Exit.Should().Be(0);
 
         //Then: still one record for that path, and its original creation time intact — an upsert that could not
         // read the old file would have written a fresh row and lost the whole history of it.

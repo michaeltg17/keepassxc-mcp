@@ -13,7 +13,7 @@ namespace KeePassXC.MCP.Tests;
 /// The standard spelling of the force flag (FORCE_COLOR) is covered here too, because the order of
 /// those three switches — NO_COLOR, then a force flag, then the terminal — is a claim about the
 /// program's own decision, not about this suite's environment.</summary>
-public class ConsoleUiTests
+public partial class ConsoleUiTests
 {
     private static async Task<(int Exit, string StdOut, string StdErr)> RunAsync(
         VaultHarness harness, bool rich, string mode, string? stdin = null,
@@ -62,8 +62,10 @@ public class ConsoleUiTests
     /// words, which markers, which box glyphs appear) — the escapes between them are
     /// decoration and may split at any point. The separate raw-stream checks below still
     /// prove the escapes are there (rich on) or absent (plain path wins).</summary>
-    private static string Content(string s) =>
-        System.Text.RegularExpressions.Regex.Replace(s, @"\u001b\[[0-9;]*m", "");
+    private static string Content(string s) => Sgr.Replace(s, "");
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\u001b\[[0-9;]*m")]
+    private static partial System.Text.RegularExpressions.Regex Sgr { get; }
 
     /// <summary>How many vertical card borders one line carries. In this console a card draws one left
     /// and one right border on every row it contains, so the count says how many cards a row is inside —
@@ -292,7 +294,7 @@ public class ConsoleUiTests
         // now, a pipe being refused outright by anything that prompts. The window is forced rich so this
         // is the same test here and on a CI runner.
         using var window = await PtyTerminal.StartAsync(h, "promote", PtyTerminal.Render.Rich);
-        await window.OpenPromoteSessionAsync(h, approve: true);
+        await window.OpenPromoteSessionAsync(approve: true);
 
         //Then: the merge still works end to end
         window.WaitForExit(120_000).Should().BeTrue();
@@ -342,7 +344,7 @@ public class ConsoleUiTests
         await ClipboardHarness.AddMainEntryAsync(h, entry, "rich-why-" + Guid.NewGuid().ToString("n"));
 
         using var window = await PtyTerminal.StartAsync(h, "reader", PtyTerminal.Render.Rich);
-        await window.OpenReaderSessionAsync(h);
+        await window.OpenReaderSessionAsync();
 
         //When the agent asks with a stated reason and the human answers no
         var ask = ClipboardHarness.AskAsync(h, entry, purpose: "hash the token for the login file");

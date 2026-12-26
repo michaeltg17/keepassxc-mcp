@@ -10,7 +10,7 @@ internal static class CliProbe
     {
         var candidates = new List<string>();
         var fromEnv = Environment.GetEnvironmentVariable("KEEPASSXC_CLI");
-        if (!string.IsNullOrWhiteSpace(fromEnv)) candidates.Add(fromEnv!);
+        if (!string.IsNullOrWhiteSpace(fromEnv)) candidates.Add(fromEnv);
         candidates.Add("keepassxc-cli");
         if (OperatingSystem.IsWindows()) candidates.Add(@"C:\Program Files\KeePassXC\keepassxc-cli.exe");
         if (OperatingSystem.IsMacOS())

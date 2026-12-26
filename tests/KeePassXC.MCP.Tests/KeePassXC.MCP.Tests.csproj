@@ -11,6 +11,22 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- xunit.v3: suppress the runner's app entrypoint; the test host drives it. -->
     <GenerateProgram>false</GenerateProgram>
+    <!-- #61, and the reason is a measurement of this project, not an argument. Every cold build of this
+         tree since #57 answers with `CSC : warning EnableGenerateDocumentationFile: Set MSBuild property
+         'GenerateDocumentationFile' to 'true' in project file to enable IDE0005 (Remove unnecessary
+         usings/imports) on build`, naming this project, and it does so although the shared
+         Directory.Build.props sets that property and evaluating it on this project answers true. So this
+         line changes no setting a human can see: it is the form that message asks for, and the next cold
+         build is silent. What that message was hiding is worth the paragraph: it carries no file:line, so a
+         table of findings keyed by file:line never shows it, and it only became impossible to miss when #61
+         turned warnings into errors. What the property buys is IDE0005 (unnecessary usings) in the test
+         sources, which is wanted. What it also makes reportable is CS1591, missing XML comment: 125 sites
+         here, every one a test method (run a build with the NoWarn below cleared to see them), so that one
+         compiler id is silenced here, which is what #61 allows for compiler ids. In this project the
+         documentation of a member is its name and its Given/When/Then narration (AGENTS.md), which is what
+         a failing run prints. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
     <!-- .NET 11 SDK: VSTest is retired; global.json selects the MTP runner. -->
   </PropertyGroup>
 

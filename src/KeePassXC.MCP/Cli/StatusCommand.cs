@@ -28,6 +28,23 @@ internal static class StatusCommand
         var cli = new KeePassXCCli(cfg.KeepassxcCliPath);
         var staging = new StagingMaintenance(cli, cfg);
 
+        PrintSetup(ui, cfg, paths, cli);
+        PrintStaging(ui, cfg, staging);
+
+        PrintSessions(ui, cfg, paths);
+        PrintExposure(ui, paths);
+        PrintFlow(ui, cfg, paths);
+
+        ui.Line("main vault password: never in config, never on disk, never in this process - only the interactive `promote` mode reads it from you.", Tone.Faint);
+        return 0;
+    }
+
+    /// <summary>What this installation is: the config it read, the two vault files it points at, and the
+    /// keepassxc-cli it will call. The CLI's own version is part of the report because a broken path or an
+    /// incompatible CLI is the most common reason nothing else on this screen works.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "status must print even when keepassxc-cli cannot be run, and the probe's failure is shown as the value")]
+    private static void PrintSetup(ConsoleUi ui, VaultConfig cfg, ConfigPaths paths, KeePassXCCli cli)
+    {
         using (ui.Section("Setup"))
         {
             ui.Kv("config", paths.ConfigFile, 14);
@@ -47,15 +64,20 @@ internal static class StatusCommand
                 ui.Kv("cli version", $"unreachable ({Redact.Apply(ex.Message, cfg.KnownSecrets)})", 14, Tone.Error);
             }
         }
+    }
 
+    /// <summary>Staging is a queue, not a secret: what matters on this screen is whether a session is
+    /// writing to it right now, and how much is waiting.</summary>
+    private static void PrintStaging(ConsoleUi ui, VaultConfig cfg, StagingMaintenance staging)
+    {
         using (ui.Section("Staging"))
         {
             // Which session is writing here, right now (#89): the same claim a refused write names, so a human
             // who sees "staging is in use" in a chat can find out who holds it without asking the agent.
             var claim = StagingClaim.HeldBy(cfg);
             ui.Kv("staging in use", claim is null
-                    ? "no — free for the next write (reads never take it)"
-                    : $"yes — pid {claim.Pid} running {claim.HeldFor}, since {claim.TakenAtUtc:O}", 14,
+                    ? "no - free for the next write (reads never take it)"
+                    : $"yes - pid {claim.Pid} running {claim.HeldFor}, since {claim.TakenAtUtc:O}", 14,
                 claim is null ? Tone.Muted : Tone.Warning);
 
             if (File.Exists(cfg.StagingVaultPath))
@@ -65,7 +87,26 @@ internal static class StatusCommand
                 foreach (var e in entries) ui.Item(e);
             }
         }
+    }
 
+    /// <summary>How much of the vault this program has let a model see - the section a person reads before
+    /// deciding whether to rotate or dismiss anything (SECURITY.md: exposure is tracked, not assumed).</summary>
+    private static void PrintExposure(ConsoleUi ui, ConfigPaths paths)
+    {
+        var provenance = ProvenanceStore.Load(paths);
+        using (ui.Section("Exposure"))
+        {
+            ui.Kv("provenance", $"{provenance.Records.Count} tracked, {provenance.Exposed.Count} seen-by-model" +
+                (provenance.Exposed.Count > 0 ? " (rotate or dismiss — see `keepassxc-mcp audit`)" : ""), 16,
+                provenance.Exposed.Count > 0 ? Tone.Warning : Tone.Text);
+        }
+    }
+
+    /// <summary>What is open on this machine right now: a promotion an agent asked for that nobody has
+    /// answered yet, and whether a reader window is serving reads. Both are files beside the config, so this
+    /// section says what the files say - including a reader window a crashed session left behind.</summary>
+    private static void PrintSessions(ConsoleUi ui, VaultConfig cfg, ConfigPaths paths)
+    {
         using (ui.Section("Sessions"))
         {
             var pending = PendingRequest.TryLoad(paths);
@@ -75,20 +116,17 @@ internal static class StatusCommand
                 pending is null ? Tone.Muted : Tone.Accent);
 
             if (ReaderProtocol.TryGetLiveSession(paths, out var reader))
-                ui.Kv("reader session", $"OPEN (pid {reader.Pid} since {reader.OpenedAtUtc:O}, idle {reader.IdleMinutes} min) — reads only; a clipboard copy needs your OK for that entry", 16, Tone.Success);
+                ui.Kv("reader session", $"OPEN (pid {reader.Pid} since {reader.OpenedAtUtc:O}, idle {reader.IdleMinutes} min) - reads only; a clipboard copy needs your OK for that entry", 16, Tone.Success);
             else
-                ui.Kv("reader session", $"none (start with `keepassxc-mcp reader` — a main-vault READ session; it waits " +
-                    $"{cfg.ReaderIdleTimeoutMinutes} min between reads, then closes itself — readerIdleMinutes)", 16, Tone.Muted);
+                ui.Kv("reader session", "none (start with `keepassxc-mcp reader` - a main-vault READ session; it waits " +
+                    $"{cfg.ReaderIdleTimeoutMinutes} min between reads, then closes itself - readerIdleMinutes)", 16, Tone.Muted);
         }
+    }
 
-        var provenance = ProvenanceStore.Load(paths);
-        using (ui.Section("Exposure"))
-        {
-            ui.Kv("provenance", $"{provenance.Records.Count} tracked, {provenance.Exposed.Count} seen-by-model" +
-                (provenance.Exposed.Count > 0 ? " (rotate or dismiss — see `keepassxc-mcp audit`)" : ""), 16,
-                provenance.Exposed.Count > 0 ? Tone.Warning : Tone.Text);
-        }
-
+    /// <summary>The promote side of the flow: when the last promotion ran, and whether an agent may open the
+    /// approver window at all - the one setting that changes what an agent is allowed to ask a human for.</summary>
+    private static void PrintFlow(ConsoleUi ui, VaultConfig cfg, ConfigPaths paths)
+    {
         using (ui.Section("Flow"))
         {
             var state = PromoterState.Load(paths);
@@ -99,8 +137,5 @@ internal static class StatusCommand
                 ? "agent-openable (vault_open_approver / promote-window; disable with \"allowAgentApproverWindow\": false)"
                 : "human-only (allowAgentApproverWindow: false)", 16);
         }
-
-        ui.Line("main vault password: never in config, never on disk, never in this process — only the interactive `promote` mode reads it from you.", Tone.Faint);
-        return 0;
     }
 }

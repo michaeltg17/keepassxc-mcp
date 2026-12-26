@@ -134,11 +134,11 @@ internal sealed class VaultHarness : IDisposable
         if (!answer.StartsWith("Promotion request recorded", StringComparison.Ordinal))
             throw new InvalidOperationException($"vault_promote refused to record the request: {answer}");
 
-        var recorded = TestProtocol.ReadPendingRequest(Paths.PendingFile);
-        if (recorded is null)
-            throw new InvalidOperationException(
-                $"no promotion request could be read back from {Paths.PendingFile} — the window would find nothing to approve");
-        return recorded;
+        // No readable request file is a hard stop, and the message names the file it looked at:
+        // without it the window would open and find nothing to approve.
+        return TestProtocol.ReadPendingRequest(Paths.PendingFile)
+            ?? throw new InvalidOperationException(
+                $"no promotion request could be read back from {Paths.PendingFile} - the window would find nothing to approve");
     }
 
     /// <summary>Runs one CLI verb as a real child process against THIS config and hands back what a
@@ -146,7 +146,7 @@ internal sealed class VaultHarness : IDisposable
     /// (status, the window launchers) rather than what a tool returns — the two are different
     /// surfaces, and only one of them is a person at a keyboard.</summary>
     public async Task<(int Exit, string StdOut, string StdErr)> RunVerbAsync(params string[] argv) =>
-        await RunVerbCapturingPidAsync(null, argv).ConfigureAwait(false);
+        await RunVerbCapturingPidAsync(onStarted: null, argv).ConfigureAwait(false);
 
     /// <summary>Same as <see cref="RunVerbAsync"/>, but reports the child's pid the moment it starts.
     /// The window-launching verbs need this: the window they open is a child of THAT pid, and the verb
@@ -211,7 +211,7 @@ internal sealed class VaultHarness : IDisposable
     /// password", so it cannot be the witness for a value that did cross the merge. The staging
     /// vault never has a keyfile — the config gives it a password only.</summary>
     public Task<string> ReadStagedValueAsync(string entryPath) =>
-        VaultValueReader.ReadAsync(StagingPath, StagingPassword, null, entryPath);
+        VaultValueReader.ReadAsync(StagingPath, StagingPassword, keyfilePath: null, entryPath);
 
     public Task<string> ReadMainValueAsync(string entryPath) =>
         VaultValueReader.ReadAsync(MainPath, MainPassword, MainHasKeyfile ? KeyfilePath : null, entryPath);
@@ -226,13 +226,13 @@ internal sealed class VaultHarness : IDisposable
     /// live listing; <see cref="StagedEntryPathsIncludingBinAsync"/> is the raw view for the cases that need it.</summary>
     public async Task<IReadOnlyList<string>> StagedEntryPathsAsync()
     {
-        var all = await Cli.EntryPathsAsync(StagingPath, StagingPassword, null).ConfigureAwait(false);
-        return all.Where(p => !IsRecycled(p)).ToList();
+        var all = await Cli.EntryPathsAsync(StagingPath, StagingPassword, keyfilePath: null).ConfigureAwait(false);
+        return [.. all.Where(p => !IsRecycled(p))];
     }
 
     /// <summary>The same listing with the Recycle Bin's copies left in.</summary>
     public Task<IReadOnlyList<string>> StagedEntryPathsIncludingBinAsync() =>
-        Cli.EntryPathsAsync(StagingPath, StagingPassword, null);
+        Cli.EntryPathsAsync(StagingPath, StagingPassword, keyfilePath: null);
 
     /// <summary>A path inside the staging database's Recycle Bin. keepassxc-cli names that group this; the
     /// listing shows no group UUID, so the name is the only thing to compare.</summary>
@@ -279,6 +279,10 @@ internal sealed class VaultHarness : IDisposable
             """;
     }
 
+    // CA1031: this Dispose exists so that a fixture which cannot clean up does not turn an
+    // otherwise green run red. A leftover child or a directory a scanner still holds shows up as the
+    // next run's failure, which is the honest place for it; nothing here can recover from it.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "fixture cleanup must not fail an otherwise passing test")]
     public void Dispose()
     {
         // The fixture's server child goes first: it is a process holding this config dir open, and leaving it

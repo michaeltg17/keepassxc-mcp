@@ -63,14 +63,14 @@ internal static class VaultPipeAllowTool
 
         // Same as the clipboard ask: the reader reports whether it prompted, because the grant name
         // cannot tell a standing yes from a no the human has just changed.
-        var stands = again && !result.Prompted && result.Output is "session" or "once"
+        var stands = again && !result.Prompted && ReaderProtocol.StandsWithoutAsking(result.Output)
             ? "You were not asked again, and the human was not interrupted — that permission already " +
               "stands, and re-asking cannot change it (it ends when the reader session ends).\n"
             : "";
 
         // An unanswered prompt decides nothing — the earlier answer stands, unchanged. Say so, or the
         // agent reads the standing grant name as a fresh decision the human never made.
-        var silent = result.Prompted && !result.Answered && result.Output is "denied" or "used"
+        var silent = result.Prompted && !result.Answered && ReaderProtocol.SettledWithoutAnAnswer(result.Output)
             ? "Nobody answered that prompt, so it decided nothing — the answer below is the one the human " +
               "gave earlier in this session, unchanged. Ask again when they are at the window.\n"
             : "";

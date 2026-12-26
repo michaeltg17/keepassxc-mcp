@@ -19,7 +19,7 @@ namespace KeePassXC.MCP.Tests;
 public class GeneratedValueThroughPromoteTests
 {
     private static string Text(CallToolResult result) =>
-        string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+        string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text));
 
     private static async Task<McpClient> ConnectAsync(VaultHarness harness)
     {
@@ -79,7 +79,7 @@ public class GeneratedValueThroughPromoteTests
 
         //When a human approves the merge in a real window and types the main vault's password
         using var window = await PtyTerminal.StartAsync(h, "promote");
-        (await window.OpenPromoteSessionAsync(h, approve: true))
+        (await window.OpenPromoteSessionAsync(approve: true))
             .Should().BeTrue("the window reaches the merge question and the password prompt");
         var log = await window.LogAtExitAsync();
         window.HasExited.Should().BeTrue("the approver window ends when its work is done");
@@ -123,7 +123,7 @@ public class GeneratedValueThroughPromoteTests
         // prints it (braces included). Established first so the claim below cannot be about two strings
         // that merely happen to match.
         var stagedUuid = TestCli.ParseShow(
-            (await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, null, path)).StdOut).Uuid;
+            (await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, path)).StdOut).Uuid;
         stagedUuid.Should().NotBeEmpty();
         var rec = Assert.Single(TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records);
         rec.Path.Should().Be(path);
@@ -132,7 +132,7 @@ public class GeneratedValueThroughPromoteTests
 
         //When a human approves the merge in a real window
         using var window = await PtyTerminal.StartAsync(h, "promote");
-        (await window.OpenPromoteSessionAsync(h, approve: true))
+        (await window.OpenPromoteSessionAsync(approve: true))
             .Should().BeTrue("the window reaches the merge question and the password prompt");
         window.WaitForExit(120_000).Should().BeTrue("the approver window ends when its work is done");
         window.ExitCode.Should().Be(WindowExit.Merged);

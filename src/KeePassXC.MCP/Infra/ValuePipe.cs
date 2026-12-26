@@ -47,33 +47,22 @@ internal static class ValuePipe
         string command, IReadOnlyList<string> args, string value, TimeSpan timeout,
         IReadOnlyList<string> otherSecrets, CancellationToken ct = default)
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = command,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardOutputEncoding = new UTF8Encoding(false),
-            StandardErrorEncoding = new UTF8Encoding(false),
-            StandardInputEncoding = new UTF8Encoding(false),
-        };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        var psi = StartInfo(command, args);
 
         using var proc = new Process { StartInfo = psi };
         try
         {
             if (!proc.Start())
-                return Masked(new PipeOutcome(false, -1, "", $"could not start '{command}'", null), value, otherSecrets);
+                return Masked(new PipeOutcome(TimedOut: false, ExitCode: -1, StdOut: "",
+                    StdErr: $"could not start '{command}'", StdinError: null), value, otherSecrets);
         }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException)
         {
             // Win32Exception is what Start() throws for "no such file" on both platforms; this is
             // an ordinary answer to "run this command", not a crash, and the agent has to be able
             // to read it and fix the command.
-            return Masked(new PipeOutcome(false, -1, "",
-                $"could not start '{command}': {Shorten(e.Message)}", null), value, otherSecrets);
+            return Masked(new PipeOutcome(TimedOut: false, ExitCode: -1, StdOut: "",
+                StdErr: $"could not start '{command}': {Shorten(e.Message)}", StdinError: null), value, otherSecrets);
         }
 
         // Both output pipes are drained from the start: a child that writes more than the OS pipe
@@ -86,24 +75,7 @@ internal static class ValuePipe
         // (SPEC.md F2.1), so a tool that reads a secret from stdin reads ours too. The contract is
         // StdinPayload, named and tested on every platform: a raw echo (`cat`) exists only where a
         // line ending is already LF, so a child alone cannot witness the Windows half of it.
-        string? stdinError = null;
-        try
-        {
-            await proc.StandardInput.WriteAsync(StdinPayload(value).AsMemory(), ct).ConfigureAwait(false);
-            await proc.StandardInput.FlushAsync(ct).ConfigureAwait(false);
-            proc.StandardInput.Close();
-        }
-        catch (IOException e)
-        {
-            // The child hung up before taking the value (it never read stdin). Naming this is the
-            // difference between "the command ran without it" and a silent nothing-happened.
-            stdinError = "the command closed its standard input before reading the value: " + Shorten(e.Message);
-            try { proc.StandardInput.Close(); } catch (Exception e2) when (e2 is IOException or InvalidOperationException) { }
-        }
-        catch (InvalidOperationException)
-        {
-            stdinError = "the command had no standard input to write to";
-        }
+        var stdinError = await WriteValueToStdinAsync(proc.StandardInput, value, ct).ConfigureAwait(false);
 
         bool timedOut;
         using (var timeoutCts = new CancellationTokenSource(timeout))
@@ -123,15 +95,70 @@ internal static class ValuePipe
             }
         }
 
-        // The pipes close when the child (or its tree) is gone, so these complete; bounded anyway
-        // so a wedged grandchild holding a handle cannot make the reader stop answering.
-        var drained = Task.WhenAll(stdoutTask, stderrTask);
-        var winner = await Task.WhenAny(drained, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)).ConfigureAwait(false);
-        var stdout = winner == drained ? await stdoutTask.ConfigureAwait(false) : "";
-        var stderr = winner == drained ? await stderrTask.ConfigureAwait(false) : "";
-
+        var (stdout, stderr) = await DrainPipesAsync(stdoutTask, stderrTask).ConfigureAwait(false);
         return Masked(new PipeOutcome(timedOut, timedOut ? -1 : proc.ExitCode, stdout, stderr, stdinError),
             value, otherSecrets);
+    }
+
+    /// <summary>How the command is started: directly, with no shell, so the command line the human agreed
+    /// to is the command that runs (INV-H - a shell would let the agent's string mean something else).
+    /// The three streams are UTF-8 without a BOM because the value travels on one of them, and a BOM is
+    /// bytes the reading program would have to know about.</summary>
+    private static ProcessStartInfo StartInfo(string command, IReadOnlyList<string> args)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = command,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        return psi;
+    }
+
+    /// <summary>Writes the value as one line and closes stdin, in the same order every time: one line,
+    /// then the end of the stream, so a command that reads until EOF gets exactly the value
+    /// (SPEC.md F2.1). Returns the error to report, or null when the child took the value. The error is
+    /// returned and not thrown: a child that never read stdin still ran, and the caller has to say
+    /// which of the two happened.</summary>
+    private static async Task<string?> WriteValueToStdinAsync(StreamWriter stdin, string value, CancellationToken ct)
+    {
+        try
+        {
+            await stdin.WriteAsync(StdinPayload(value).AsMemory(), ct).ConfigureAwait(false);
+            await stdin.FlushAsync(ct).ConfigureAwait(false);
+            stdin.Close();
+            return null;
+        }
+        catch (IOException e)
+        {
+            // The child hung up before taking the value (it never read stdin). Naming this is the
+            // difference between "the command ran without it" and a silent nothing-happened.
+            try { stdin.Close(); } catch (Exception e2) when (e2 is IOException or InvalidOperationException) { }
+            return "the command closed its standard input before reading the value: " + Shorten(e.Message);
+        }
+        catch (InvalidOperationException)
+        {
+            return "the command had no standard input to write to";
+        }
+    }
+
+    /// <summary>Waits for the two output pipes to close. They close when the child (or its tree) is gone,
+    /// so these complete; bounded anyway so a wedged grandchild holding a handle cannot make the reader
+    /// stop answering. A timeout yields empty text, which is what the run actually produced.</summary>
+    private static async Task<(string Stdout, string Stderr)> DrainPipesAsync(Task<string> stdoutTask, Task<string> stderrTask)
+    {
+        var drained = Task.WhenAll(stdoutTask, stderrTask);
+        var winner = await Task.WhenAny(drained, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)).ConfigureAwait(false);
+        return winner == drained
+            ? (await stdoutTask.ConfigureAwait(false), await stderrTask.ConfigureAwait(false))
+            : ("", "");
     }
 
     /// <summary>INV-E: nothing a value-injecting run produced may carry that value. Masking runs

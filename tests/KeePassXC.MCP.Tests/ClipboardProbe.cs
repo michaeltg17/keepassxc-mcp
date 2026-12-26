@@ -29,8 +29,9 @@ internal static class ClipboardProbe
             var db = Path.Combine(dir, "probe.kdbx");
             var cli = new TestCli(CliProbe.Path);
             cli.DbCreateAsync(db, pw).GetAwaiter().GetResult();
-            cli.EnsureGroupAsync(db, pw, null, "Probe").GetAwaiter().GetResult();
-            var add = cli.AddWithValueAsync(db, pw, null, "Probe/item", value, "probe", null, null)
+            cli.EnsureGroupAsync(db, pw, keyfilePath: null, "Probe").GetAwaiter().GetResult();
+            var add = cli.AddWithValueAsync(db, pw, keyfilePath: null, "Probe/item", value,
+                notes: "probe", username: null, url: null)
                 .GetAwaiter().GetResult();
             if (!add.Success) return (false, "could not create the probe entry: " + add.FailureSummary);
 

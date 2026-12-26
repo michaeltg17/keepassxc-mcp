@@ -63,15 +63,15 @@ internal static class StagingOps
         using var claim = StagingClaim.TryTake(cfg, "vault_stage_entry") ?? throw StagingClaim.Refusal(cfg);
         await staging.EnsureStagingAsync(ct).ConfigureAwait(false);
         if (!string.IsNullOrEmpty(safeGroup))
-            await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, safeGroup, ct).ConfigureAwait(false);
+            await cli.EnsureGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, safeGroup, ct).ConfigureAwait(false);
 
         var entryPath = BuildEntryPath(safeGroup, safeTitle);
         // The write goes through the one add-vs-collision decision every staging write makes; the receipt then
         // says which of the two it was (a fresh create, or an update of a live entry).
         var outcome = await CreateOrUpdateAsync(
-            cfg, cli, entryPath,
-            "add", t => cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, t),
-            "edit", t => cli.EditNotesAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, notes, t),
+            cfg, entryPath,
+            "add", t => cli.AddEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, notes, t),
+            "edit", t => cli.EditNotesAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, notes, t),
             ct).ConfigureAwait(false);
         var receipts = await ImportAttachmentsAsync(cfg, cli, entryPath, files, ct).ConfigureAwait(false);
 
@@ -98,7 +98,7 @@ internal static class StagingOps
     /// ("add"/"edit", "add -g", "add -p"/"edit -p"); the redaction of the CLI's own words is in
     /// <see cref="Fail"/>.</summary>
     public static async Task<StageOutcome> CreateOrUpdateAsync(
-        VaultConfig cfg, KeePassXCCli cli, string entryPath,
+        VaultConfig cfg, string entryPath,
         string createVerb, Func<CancellationToken, Task<CliResult>> create,
         string? updateVerb, Func<CancellationToken, Task<CliResult>>? updateOnCollision,
         CancellationToken ct = default)
@@ -142,10 +142,11 @@ internal static class StagingOps
             if (!File.Exists(source))
                 throw new ArgumentException($"Attachment source file not found: {source}", nameof(files));
             var name = Path.GetFileName(source);
-            await cli.ImportAttachmentAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, name, source, ct).ConfigureAwait(false);
+            // Read below by hashing what the staging file actually holds, not by the CLI's answer.
+            _ = await cli.ImportAttachmentAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, name, source, ct).ConfigureAwait(false);
 
             var (sourceSha, sourceSize) = await Hashing.Sha256FileAsync(source, ct).ConfigureAwait(false);
-            var (storedSha, storedSize) = await HashStoredAttachmentAsync(cfg, cli, cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, name, ct).ConfigureAwait(false);
+            var (storedSha, storedSize) = await HashStoredAttachmentAsync(cli, cfg.StagingVaultPath, cfg.StagingPassword, keyfile: null, entryPath, name, ct).ConfigureAwait(false);
             receipts.Add(new AttachmentReceipt(name, storedSize, storedSha,
                 SourceMatches: string.Equals(storedSha, sourceSha, StringComparison.Ordinal) && storedSize == sourceSize));
         }
@@ -162,7 +163,7 @@ internal static class StagingOps
     public static async Task<bool> VerifyLiveAndSupersedeRecycledAsync(
         VaultConfig cfg, KeePassXCCli cli, string entryPath, CancellationToken ct = default)
     {
-        var raw = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct).ConfigureAwait(false);
+        var raw = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, ct).ConfigureAwait(false);
         // Ordinal on purpose, and written rather than left to the default: these are entry paths this program
         // wrote, and a culture-sensitive comparison would treat spellings keepassxc separates as one. Same for
         // the bin path below.
@@ -171,7 +172,7 @@ internal static class StagingOps
 
         var binPath = RecycledPathFor(entryPath);
         if (!raw.Contains(binPath, StringComparer.Ordinal)) return false;
-        var purge = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, binPath, ct).ConfigureAwait(false);
+        var purge = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, binPath, ct).ConfigureAwait(false);
         if (!purge.Success)
             throw new KeePassXCCliException($"Could not supersede the removed copy at '{binPath}': " + Redact.Apply(purge.FailureSummary, cfg.KnownSecrets));
         return true;
@@ -191,13 +192,15 @@ internal static class StagingOps
 
     /// <summary>Export an attachment from a database to a temp file and hash what is actually stored.</summary>
     public static async Task<(string Sha256, long Size)> HashStoredAttachmentAsync(
-        VaultConfig cfg, KeePassXCCli cli, string dbPath, string password, string? keyfile,
+        KeePassXCCli cli, string dbPath, string password, string? keyfile,
         string entryPath, string attachmentName, CancellationToken ct = default)
     {
         var tmp = Path.Combine(Path.GetTempPath(), $"kpxc-mcp-verify-{Guid.NewGuid():N}");
         try
         {
-            await cli.ExportAttachmentAsync(dbPath, password, keyfile, entryPath, attachmentName, tmp, ct).ConfigureAwait(false);
+            // The hash of the file it wrote is the answer this method returns; a failed export leaves nothing
+            // (or the wrong bytes) at that path, and the caller compares the hash.
+            _ = await cli.ExportAttachmentAsync(dbPath, password, keyfile, entryPath, attachmentName, tmp, ct).ConfigureAwait(false);
             return await Hashing.Sha256FileAsync(tmp, ct).ConfigureAwait(false);
         }
         finally
@@ -215,11 +218,11 @@ internal static class StagingOps
         var entries = new List<SnapshotEntry>();
         foreach (var entryPath in paths)
         {
-            var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct: ct).ConfigureAwait(false)).StdOut);
+            var show = ShowParser.Parse((await cli.ShowAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, ct: ct).ConfigureAwait(false)).StdOut);
             var attachments = new List<StagedAttachmentInfo>();
             foreach (var a in show.Attachments)
             {
-                var (sha, size) = await HashStoredAttachmentAsync(cfg, cli, cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, a.Name, ct).ConfigureAwait(false);
+                var (sha, size) = await HashStoredAttachmentAsync(cli, cfg.StagingVaultPath, cfg.StagingPassword, keyfile: null, entryPath, a.Name, ct).ConfigureAwait(false);
                 attachments.Add(new StagedAttachmentInfo(entryPath, a.Name, size, sha));
             }
             var idx = entryPath.LastIndexOf('/', StringComparison.Ordinal);
@@ -255,7 +258,7 @@ internal static class StagingOps
         if (!string.Equals(confirm, entryPath, StringComparison.Ordinal))
             throw new ArgumentException($"confirmation does not match — pass the exact entry path ('{entryPath}') as confirm to remove it. Nothing changed.", nameof(confirm));
 
-        var rm = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, entryPath, ct).ConfigureAwait(false);
+        var rm = await cli.RemoveEntryAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, entryPath, ct).ConfigureAwait(false);
         if (!rm.Success)
             throw Fail(cfg, "rm", rm);
 
@@ -264,7 +267,7 @@ internal static class StagingOps
         // call the promote merge makes at PromotionRun.ClearRecycleBinAsync. An absent bin is not an
         // error here either, and for the same reason the merge gives: the file simply has no bin, which
         // is what a clean staging file looks like.
-        var bin = await cli.RemoveGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, StagingMaintenance.RecycleBinGroupName, ct).ConfigureAwait(false);
+        var bin = await cli.RemoveGroupAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, StagingMaintenance.RecycleBinGroupName, ct).ConfigureAwait(false);
         if (!bin.Success && !bin.StdErr.Contains("not found", StringComparison.OrdinalIgnoreCase))
             throw Fail(cfg, "rmdir", bin);
 
@@ -272,7 +275,7 @@ internal static class StagingOps
         // hard delete: the entry is gone from the ACTIVE listing, and no copy of it is left at a bin
         // path either. The raw recursive listing is used on purpose: StagingMaintenance.ListEntryPathsAsync
         // filters bin paths out, so it could never show the copy this flow just cleared.
-        var after = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, null, ct).ConfigureAwait(false);
+        var after = await cli.ListEntryPathsAsync(cfg.StagingVaultPath, cfg.StagingPassword, keyfilePath: null, ct).ConfigureAwait(false);
         if (after.Any(p => !StagingMaintenance.IsRecycled(p) && string.Equals(p, entryPath, StringComparison.Ordinal)))
             throw new KeePassXCCliException($"Removal verification failed: '{entryPath}' is still in the staged listing.");
         var parked = after.FirstOrDefault(StagingMaintenance.IsRecycled);
@@ -308,5 +311,9 @@ internal static class StagingOps
             pending.Entries.RemoveAll(e => string.Equals(e.Path, entryPath, StringComparison.Ordinal))
           + pending.Attachments.RemoveAll(a => string.Equals(a.EntryPath, entryPath, StringComparison.Ordinal)) > 0);
 
-    public static string ToJson(object value) => JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true });
+    // One option set, built once: JsonSerializerOptions compiles its property lookups on first use, and every
+    // tool result goes through this line.
+    private static readonly JsonSerializerOptions JsonIndented = new() { WriteIndented = true };
+
+    public static string ToJson(object value) => JsonSerializer.Serialize(value, JsonIndented);
 }

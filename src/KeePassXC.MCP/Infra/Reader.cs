@@ -146,12 +146,32 @@ internal static class ReaderProtocol
     /// record it belongs to is one event per line.</summary>
     public const int PurposeLimit = 200;
 
+    /// <summary>The two names that mean "this session decided it earlier and the window did not ask again":
+    /// a yes that still stands. A tool may tell the agent it was not interrupted only for these, and only
+    /// when <c>Prompted</c> is false - the grant name alone cannot say that, because "session" is also what
+    /// a reconsidered no becomes.</summary>
+    public static bool StandsWithoutAsking(string grantName) =>
+        string.Equals(grantName, GrantName(CopyGrant.Session), StringComparison.Ordinal)
+        || string.Equals(grantName, GrantName(CopyGrant.Once), StringComparison.Ordinal);
+
+    /// <summary>The two names that may come back from a prompt the human never answered: a no and a spent
+    /// permission, both left exactly as sticky as they were. The tool has to say so, or the agent reports a
+    /// reconsideration that never happened. ("none" needs no note - that answer already says nobody
+    /// answered, and a standing yes is answered without any prompt at all.)</summary>
+    public static bool SettledWithoutAnAnswer(string grantName) =>
+        string.Equals(grantName, GrantName(CopyGrant.Denied), StringComparison.Ordinal)
+        || string.Equals(grantName, GrantName(CopyGrant.Used), StringComparison.Ordinal);
+
     public static string GrantName(CopyGrant g) => g switch
     {
         CopyGrant.Once => "once",
         CopyGrant.Session => "session",
         CopyGrant.Denied => "denied",
         CopyGrant.Used => "used",
+        // None is named because it is the protocol's own "no permission" word. The catch-all stays for
+        // a number outside this enum - a sidecar written by a newer build - which the reader answers as
+        // if nothing was granted, never as a session grant.
+        CopyGrant.None => "none",
         _ => "none",
     };
 
@@ -276,9 +296,9 @@ internal static class ReaderProtocol
                 // Gone between the listing and the look: not a request this window can take.
             }
         }
-        return found
+        return [.. found
             .OrderBy(x => x.Queued).ThenBy(x => x.Id, StringComparer.Ordinal)
-            .Select(x => (x.File, x.Id)).ToList();
+            .Select(x => (x.File, x.Id))];
     }
 
     /// <summary>Takes back a request whose answer is never coming, so it does not sit in the queue for a
@@ -412,7 +432,7 @@ internal static class ReaderRunner
     /// 1. the main-vault password's name. It arrives from the prompt below and is handed to exactly two things —
     ///    the command serving, and the session-end cleanup that stops a `clip` child with it. The summary, which
     ///    is what a human reads to learn what the session exposed, cannot see it at all.
-    /// 2. the <c>try</c>/<c>finally</c> around the session. Its <c>finally</c> runs on every exit that unwinds
+    /// 2. the <see langword="try"/>/<see langword="finally"/> around the session. Its <see langword="finally"/> runs on every exit that unwinds
     ///    (close, idle, orphan guard), and Ctrl+C reaches the same shutdown from <see cref="ReaderSessionRun.OnInterrupted"/>
     ///    before it exits the process. Either way the window's promise holds: every copy and every clear either
     ///    happened while this window was open to say so, or is finished before the window closes, and no session
@@ -739,7 +759,7 @@ internal static class ReaderRunner
         /// ends a window nobody is using.</summary>
         private bool NoAgentLeft()
         {
-            watchedServers.RemoveAll(pid => !ReaderProtocol.IsProcessAlive(pid));
+            _ = watchedServers.RemoveAll(pid => !ReaderProtocol.IsProcessAlive(pid));
             return watchedServers.Count == 0;
         }
 
@@ -757,7 +777,7 @@ internal static class ReaderRunner
             if (!ui.Rich) return;
             ui.Line();
             using var s = ui.Section("Read session summary");
-            s.Kv("duration", $"{(DateTimeOffset.UtcNow - openedUtc):hh\\:mm\\:ss}", 16, Tone.Muted);
+            s.Kv("duration", $"{DateTimeOffset.UtcNow - openedUtc:hh\\:mm\\:ss}", 16, Tone.Muted);
             s.Kv("reads served", readsServed.ToString(), 16, readsServed > 0 ? Tone.Success : Tone.Muted);
             s.Kv("vault writes", "0 — this session could not write", 16, Tone.Muted);
             s.Kv("copy asks", consent.Prompted.ToString(), 16, Tone.Muted);
@@ -786,7 +806,7 @@ internal static class ReaderRunner
             // one list, and these three say different things about the session.
             s.Line("copies, per entry:", Tone.Muted);
             foreach (var c in consent.Entries())
-                s.Line($"  - {c.Path} ×{c.Copies} · your permission: {consent.Describe(c.Grant)}" +
+                s.Line($"  - {c.Path} ×{c.Copies} · your permission: {CopyConsent.Describe(c.Grant)}" +
                     (c.Copies == 0 ? " · never copied" : ""), Tone.Muted);
             if (consent.Entries().Count == 0)
                 s.Line(copies.Total > 0 ? "  - (no per-entry record)" : "  - nothing was allowed, so nothing could be copied", Tone.Muted);
@@ -796,7 +816,7 @@ internal static class ReaderRunner
             // entry — the thing a human is deciding to allow.
             s.Line("commands, per entry:", Tone.Muted);
             foreach (var p in pipes.Entries())
-                s.Line($"  - {p.Path} → {p.Command} ×{p.Runs} · your permission: {pipes.Describe(p.Grant)}" +
+                s.Line($"  - {p.Path} → {p.Command} ×{p.Runs} · your permission: {PipeConsent.Describe(p.Grant)}" +
                     (p.Runs == 0 ? " · never run" : ""), Tone.Muted);
             if (pipes.Entries().Count == 0 && pipes.Runs == 0)
                 s.Line("  - no command was asked for, so none could run", Tone.Muted);
@@ -834,353 +854,462 @@ internal static class ReaderRunner
     {
         try
         {
-            switch (cmd.Op)
+            // One method per verb, in the order the verbs are documented (SPEC.md F4-F13). The dispatch and the
+            // catch stay together here on purpose: this is the one place that decides what a failed operation
+            // means for the window - a keepassxc-cli failure is an answer with the window's secrets redacted out
+            // of it, never an exception that ends the session mid-request.
+            return cmd.Op switch
             {
-                case "search":
-                {
-                    var search = await cli.SearchAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ct).ConfigureAwait(false);
-                    var paths = search.StdOut
-                        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                        .Select(p => p.TrimStart('/'));
-                    return Done(cmd, string.Join("\n", paths), password);
-                }
-                case "get":
-                {
-                    var show = await cli.ShowAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ct: ct).ConfigureAwait(false);
-                    return Done(cmd, show.StdOut, password);
-                }
-                case "copy-allow":
-                {
-                    // INV-G — the human's decision about ONE entry. Asking is the only flow that
-                    // waits for a keystroke, and the agent chooses when to ask, so it can ask
-                    // before it plans the paste instead of blocking in the middle of a task.
-                    var path = CopyConsent.Key(cmd.Arg);
-                    if (path.Length == 0)
-                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no entry path given" };
-
-                    var existing = consent.Of(path);
-                    // What the agent says this is for (#91), in displayable shape. It is shown at the ask and
-                    // logged with the copy; it is never part of the key above, so a reworded reason cannot
-                    // mint a new ask or re-open a standing yes.
-                    var says = StatedPurpose(cmd, password, cfg);
-                    // INV-G: an answer that is STILL GOOD is never asked again. A yes — one copy, or
-                    // the whole session — stands whether or not the agent passes again:true, because
-                    // re-asking a human who already said yes could only interrupt them to widen or
-                    // narrow a decision they made. What a deliberate re-ask CAN revisit is a no (the
-                    // human reconsidering) and a spent one-time permission (a new copy is a new
-                    // decision). Both still show up in the window, so the record stays complete.
-                    var revisit = cmd.Reask && existing is CopyGrant.Denied or CopyGrant.Used;
-                    if (existing != CopyGrant.None && !revisit)
-                    {
-                        // Checking, or asking again about an entry that is already allowed: no prompt
-                        // either way. The window logs it, so "the agent asked twice" is still visible.
-                        // If the stated reason has changed since the human answered, the line says so: the
-                        // permission stands (that is INV-G), and what the human could not otherwise see is
-                        // that the thing they agreed to is now being used for something else.
-                        var drift = says.Length > 0 && !string.Equals(says, consent.StatedPurpose(path), StringComparison.Ordinal);
-                        consent.NotePurpose(path, says);
-                        ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard check: '{path}' — {consent.Describe(existing)}{(cmd.Reask ? " (asked again — your earlier answer stands)" : " (not asked again)")}" +
-                            (drift ? $" (the reason it says now: {says})" : ""), Tone.Muted);
-                        // Prompted stays false here, and that is the whole point of the flag: the tool
-                        // may tell the agent "the human was not interrupted" only for this branch.
-                        return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(existing) };
-                    }
-
-                    // Do not ask about something that does not exist — a human should never be
-                    // prompted to approve a typo, and the path they approve should be the real one.
-                    // Same rule for the pipe ask (F13): see UnknownEntryAsync.
-                    var unknown = await UnknownEntryAsync(cmd, cfg, cli, password, path, ct).ConfigureAwait(false);
-                    if (unknown is not null) return unknown;
-
-                    var ttl = ReaderProtocol.DefaultClipboardTtlSeconds;
-                    // Two states can be prompted a second time: a no, and a one-time permission that
-                    // is already spent. The prompt names that state, so a human can see what their
-                    // key replaces instead of reading every prompt as a fresh request. (A yes is
-                    // never re-asked at all — see above.)
-                    var now = consent.CurrentAnswer(existing);
-                    // Three explicit keys, and nothing else answers. Enter, Esc or a stray letter must
-                    // never record a refusal — a denial is sticky, so only y / a / n may decide. These
-                    // words are the contract: the same on every surface (prompt, repeat hint, tool
-                    // description, docs).
-                    var keys = "y = just this one copy · a = this entry, whole session · n = " +
-                               (existing == CopyGrant.Denied ? "still no" : "no");
-                    var keysLine = $"[{keys} · any other key changes nothing]";
-                    var plain = $"\nCopy the password for '{path}'?\n" +
-                                (says.Length == 0 ? "" : $"   agent says : {says}\n") +
-                                (now.Length == 0 ? "" : $"   {now} — your answer now replaces that\n") +
-                                $"   this replaces what is on your clipboard now, and it clears itself in {ttl} s\n" +
-                                $"   {keysLine}: ";
-                    ui.PromptBox($"copy to clipboard: '{path}'",
-                        (now.Length == 0 ? "" : now + " — this answer replaces it · ") +
-                        $"replaces your clipboard for {ttl} s · {keys} · any other key changes nothing",
-                        says);
-                    consent.NotePrompt();
-                    // The stated reason is kept with the entry for the rest of this window (#91), so the copy
-                    // line can name the reason for a copy whose call did not restate one. It is not a
-                    // permission and it decides nothing: the grant above is the decision.
-                    consent.NotePurpose(path, says);
-                    // The log line names a re-ask and says what it replaces: an answer that changes
-                    // an earlier one has to read as such in the window, not just in the prompt.
-                    var secs = (int)ReaderProtocol.ConsentPromptTimeout.TotalSeconds;
-                    var askNote = now.Length == 0
-                        ? $"waiting for your key in this window (up to {secs} s)"
-                        : $"re-ask: {now}; your key now replaces that (up to {secs} s)";
-                    ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard ask  : '{path}' — {askNote}", Tone.Muted);
-                    // A copy started before this question can reach its deadline DURING the question, and
-                    // nothing else runs while the window is parked here — so this is where that clear gets
-                    // noticed. Same Reap() the poll loop uses, not a second version of it (#85).
-                    var answer = ApproverConsole.ReadConsent(ui, ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout,
-                        onIdle: () => copies.Reap(ui));
-                    // Only a real key changes anything. Silence is NOT a second answer: a human who was
-                    // away from the window must not undo a decision they made in it, so an unanswered
-                    // re-ask leaves a no — or a spent permission — exactly as sticky as it was. The
-                    // prompt already promises this ("any other key changes nothing"); a timeout is that,
-                    // with no key at all.
-                    var answered = answer != ApproverConsole.Consent.NoAnswer;
-                    if (answered)
-                        consent.Set(path, answer switch
-                        {
-                            ApproverConsole.Consent.Once => CopyGrant.Once,
-                            ApproverConsole.Consent.Session => CopyGrant.Session,
-                            ApproverConsole.Consent.Denied => CopyGrant.Denied,
-                            _ => CopyGrant.None,
-                        });
-                    var grant = consent.Of(path);
-                    if (answered) consent.Record(ui, path, grant);
-                    // Logged apart from the allow line on purpose: nothing was allowed, and the record
-                    // has to show an unanswered question, not a decision.
-                    else ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard none : '{path}' — nobody answered: " +
-                        (existing == CopyGrant.None ? "nothing granted"
-                            : $"your earlier answer still stands ({consent.Describe(existing)})"), Tone.Warning);
-                    // "Nobody answered" is an answer to the question, not a failed request: the
-                    // tool has to be able to say which of the two the agent got. Prompted is true
-                    // either way — the question WAS put to the human; Answered is whether they gave a
-                    // key, which is the difference between a new decision and a missed question.
-                    return new ReaderResult
-                    {
-                        Id = cmd.Id,
-                        Ok = true,
-                        Output = ReaderProtocol.GrantName(grant),
-                        Prompted = true,
-                        Answered = answered,
-                    };
-                }
-                case "copy":
-                {
-                    // F6 — the value goes to the desktop inside keepassxc-cli's own process. It
-                    // never enters this protocol, and the result carries only the TTL applied.
-                    var path = CopyConsent.Key(cmd.Arg);
-                    if (!consent.Allowed(path))
-                    {
-                        // Refused here, in the window too: the human should be able to see that a
-                        // copy was attempted and not allowed. No prompt — no answer was asked for.
-                        var why = consent.Reason(path);
-                        ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard NO   : '{path}' — {why}", Tone.Warning);
-                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = "not allowed: " + why };
-                    }
-
-                    var ttl = cmd.TtlSeconds > 0 ? cmd.TtlSeconds : ReaderProtocol.DefaultClipboardTtlSeconds;
-                    copies.StopLive(ui); // one timer at a time: an older one would wipe this value early
-                    var child = cli.StartClipboardCopy(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ttl);
-
-                    // Do not await the timer (that would freeze the session for the whole TTL).
-                    // The child fails within ~100 ms if the entry is missing or no clipboard
-                    // exists; being alive past the confirm window means the value IS written.
-                    var deadline = DateTime.UtcNow + ReaderProtocol.ClipboardConfirmWindow;
-                    while (DateTime.UtcNow < deadline)
-                    {
-                        await Task.Delay(100, ct).ConfigureAwait(false);
-                        if (child.HasExited) break;
-                    }
-                    if (child.Failed)
-                    {
-                        var why = await child.FailureAsync().ConfigureAwait(false);
-                        child.DisposeQuietly();
-                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = Redact.Apply("keepassxc-cli clip: " + why, [password, .. cfg.KnownSecrets]) };
-                    }
-                    // The window's record of a copy says why it happened (#91): this call's stated reason if it
-                    // gave one, otherwise the reason the human was asked with, which is still the reason on
-                    // record. Nothing about that changes the permission — an unallowed copy never gets here.
-                    consent.NotePurpose(path, StatedPurpose(cmd, password, cfg));
-                    copies.Track(child, path, ttl, consent.StatedPurpose(path), ui);
-                    // Only a copy that really happened spends a permission.
-                    consent.Commit(path, ui);
-                    return new ReaderResult { Id = cmd.Id, Ok = true, Output = ttl.ToString() };
-                }
-                case "pipe-allow":
-                {
-                    // F13, gated exactly like a copy (INV-G): one entry, this session, one
-                    // keystroke, asked before the work starts. What differs is what the human is
-                    // deciding, so the prompt shows the EXACT command, and the permission is for
-                    // that entry WITH that command: "a" means *this* command may keep being run with
-                    // this password (that is what a rotation repeats), never "any command I like".
-                    var path = CopyConsent.Key(cmd.Arg);
-                    if (path.Length == 0)
-                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no entry path given" };
-                    if (string.IsNullOrWhiteSpace(cmd.Command) || cmd.Command.Any(char.IsControl))
-                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no command given — the human is asked about a specific command" };
-
-                    var pkey = ValuePipe.KeyOf(path, cmd.Command, cmd.Args);
-                    var shown = ValuePipe.Display(cmd.Command, cmd.Args);
-                    var existing = pipes.Of(pkey);
-                    // What the agent says this command is for (#91). For a pipe this is the whole gap the field
-                    // exists to close: `ssh host "bash /tmp/x.sh"` says which program starts, not which program
-                    // reads the value or what it does with it, and the human is the one deciding.
-                    var says = StatedPurpose(cmd, password, cfg);
-                    var revisit = cmd.Reask && existing is CopyGrant.Denied or CopyGrant.Used;
-                    if (existing != CopyGrant.None && !revisit)
-                    {
-                        // Drift is visibility only: the standing answer still applies to that entry with that
-                        // command (INV-G), and what the human could not otherwise notice is that the reason
-                        // they agreed to has changed underneath it.
-                        var drift = says.Length > 0 && !string.Equals(says, pipes.StatedPurpose(pkey), StringComparison.Ordinal);
-                        pipes.NotePurpose(pkey, path, shown, says);
-                        ui.Line($"{DateTime.Now:HH:mm:ss}  pipe check   : '{path}' → {shown} — {pipes.Describe(existing)}{(cmd.Reask ? " (asked again — your earlier answer stands)" : " (not asked again)")}" +
-                            (drift ? $" (the reason it says now: {says})" : ""), Tone.Muted);
-                        // Prompted stays false here, as in the clipboard ask above.
-                        return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(existing) };
-                    }
-
-                    var unknown = await UnknownEntryAsync(cmd, cfg, cli, password, path, ct).ConfigureAwait(false);
-                    if (unknown is not null) return unknown;
-
-                    var now = pipes.CurrentAnswer(existing);
-                    var keys = "y = just this one run · a = this command, whole session · n = " +
-                               (existing == CopyGrant.Denied ? "still no" : "no");
-                    var keysLine = $"[{keys} · any other key changes nothing]";
-                    var plain = $"\nRun a command with the password for '{path}' on its standard input?\n" +
-                                (says.Length == 0 ? "" : $"   agent says : {says}\n") +
-                                $"   command  : {shown}\n" +
-                                "   the password goes on that command's standard input only — never an argument,\n" +
-                                "   never its environment — and whatever it prints comes back to the agent masked\n" +
-                                (now.Length == 0 ? "" : $"   {now} — your answer now replaces that\n") +
-                                $"   {keysLine}: ";
-                    ui.PromptBox($"run a command with a password: '{path}' → {shown}",
-                        (now.Length == 0 ? "" : now + " — this answer replaces it · ") +
-                        $"stdin only, output masked · {keys} · any other key changes nothing",
-                        says);
-                    pipes.NotePrompt();
-                    // Kept with the grant for the rest of this window (#91), so a later run of the same command
-                    // still says why it is being run. Not part of the key: the decision above is the permission.
-                    pipes.NotePurpose(pkey, path, shown, says);
-                    var secs = (int)ReaderProtocol.ConsentPromptTimeout.TotalSeconds;
-                    var askNote = now.Length == 0
-                        ? $"waiting for your key in this window (up to {secs} s)"
-                        : $"re-ask: {now}; your key now replaces that (up to {secs} s)";
-                    ui.Line($"{DateTime.Now:HH:mm:ss}  pipe ask     : '{path}' → {shown} — {askNote}", Tone.Muted);
-                    // Same as the clipboard ask: a copy can be counting down while this question is open
-                    // (the agent copies a password, then asks to run a command with another), and the
-                    // window is parked here for the whole question. The clear belongs in the log when it
-                    // happens, whichever question was on screen (#85).
-                    var answer = ApproverConsole.ReadConsent(ui, ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout,
-                        onIdle: () => copies.Reap(ui));
-                    // Same rule as the clipboard ask: silence is not a second answer, so a question the
-                    // human never answered leaves their earlier decision standing, sticky as before.
-                    var answered = answer != ApproverConsole.Consent.NoAnswer;
-                    if (answered)
-                        pipes.Set(pkey, path, shown, answer switch
-                        {
-                            ApproverConsole.Consent.Once => CopyGrant.Once,
-                            ApproverConsole.Consent.Session => CopyGrant.Session,
-                            ApproverConsole.Consent.Denied => CopyGrant.Denied,
-                            _ => CopyGrant.None,
-                        });
-                    var grant = pipes.Of(pkey);
-                    if (answered) pipes.Record(ui, path, shown, grant);
-                    else ui.Line($"{DateTime.Now:HH:mm:ss}  pipe silent  : '{path}' → {shown} — nobody answered: " +
-                        (existing == CopyGrant.None ? "nothing granted"
-                            : $"your earlier answer still stands ({pipes.Describe(existing)})"), Tone.Warning);
-                    // Same contract as the clipboard ask: Prompted says the prompt reached the human,
-                    // Answered says whether they gave a key.
-                    return new ReaderResult
-                    {
-                        Id = cmd.Id,
-                        Ok = true,
-                        Output = ReaderProtocol.GrantName(grant),
-                        Prompted = true,
-                        Answered = answered,
-                    };
-                }
-                case "pipe":
-                {
-                    // F13 — the one outbound flow for a task with no paste target: the value becomes
-                    // the standard input of a command. It is read here, in the reader, because that
-                    // is the only process allowed to know it, and it is masked on the way out for the
-                    // same reason (INV-E: only the process that injected the value can mask it).
-                    var path = CopyConsent.Key(cmd.Arg);
-                    if (path.Length == 0)
-                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no entry path given" };
-                    var pkey = ValuePipe.KeyOf(path, cmd.Command, cmd.Args);
-                    var shown = ValuePipe.Display(cmd.Command, cmd.Args);
-                    if (!pipes.Allowed(pkey))
-                    {
-                        var why = pipes.Reason(path, shown, pkey);
-                        ui.Line($"{DateTime.Now:HH:mm:ss}  pipe NO      : '{path}' → {shown} — {why}", Tone.Warning);
-                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = "not allowed: " + why };
-                    }
-
-                    // The one clear-text value read in this program (see KeePassXCCli.ReadPasswordForPipeAsync):
-                    // the entry password, for this one call. It goes to the child's stdin and nowhere
-                    // else — not the file protocol, not the log, not the result. (Verified CLI
-                    // behaviour, SPEC.md: plain `show` masks it.)
-                    var value = await cli.ReadPasswordForPipeAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath,
-                        cmd.Arg, ct).ConfigureAwait(false);
-                    if (value.Length == 0)
-                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = $"'{path}' has no password to give — nothing was run" };
-                    if (value.Contains('\n', StringComparison.Ordinal))
-                        // Same contract as the file/pipe ingest (SPEC.md F2): one line, never a
-                        // silently truncated first line.
-                        return new ReaderResult { Id = cmd.Id, Ok = false, Error = "the entry's password is multi-line — this flow hands a command exactly one line" };
-
-                    var seconds = ReaderProtocol.PipeTimeoutSeconds(cmd.TimeoutSeconds);
-                    // The run's record says why it happened (#91): this call's stated reason if it gave one,
-                    // otherwise the reason the human was asked with. The permission was decided above by entry +
-                    // exact command, and nothing here is part of that decision.
-                    pipes.NotePurpose(pkey, path, shown, StatedPurpose(cmd, password, cfg));
-                    var forWhat = pipes.StatedPurpose(pkey);
-                    ui.Line($"{DateTime.Now:HH:mm:ss}  pipe run     : '{path}' → {shown} (up to {seconds} s · stdin only · output masked)" +
-                        (forWhat.Length == 0 ? "" : $" · for: {forWhat}"), Tone.Accent);
-                    var outcome = await ValuePipe.RunAsync(cmd.Command, cmd.Args, value,
-                        TimeSpan.FromSeconds(seconds), [password, .. cfg.KnownSecrets], ct).ConfigureAwait(false);
-                    value = string.Empty; // held for the run, not after it: this window keeps no copy
-
-                    if (outcome.TimedOut)
-                        ui.Line($"                  timed out after {seconds} s — the command and anything it started were stopped", Tone.Warning);
-                    else if (outcome.StdinError is not null)
-                        ui.Line($"                  {outcome.StdinError}", Tone.Warning);
-                    else if (outcome.ExitCode != 0)
-                        ui.Line($"                  exit {outcome.ExitCode}", Tone.Warning);
-                    else
-                        ui.Line($"                  exit 0", Tone.Muted);
-
-                    // A run spends the permission when the command actually took the value — that is
-                    // the exposure, whether or not the command then succeeded. A child that closed
-                    // stdin before reading it was never given anything, so its permission stands.
-                    if (outcome.StdinError is null) pipes.Commit(pkey, ui);
-
-                    return new ReaderResult
-                    {
-                        Id = cmd.Id,
-                        Ok = true,
-                        Output = JsonSerializer.Serialize(new PipeWire
-                        {
-                            ExitCode = outcome.ExitCode,
-                            StdOut = outcome.StdOut,
-                            StdErr = outcome.StdErr,
-                            TimedOut = outcome.TimedOut,
-                            StdinError = outcome.StdinError,
-                            TimeoutSeconds = seconds,
-                        }, ReaderProtocol.JsonOpts),
-                    };
-                }
-                default:
-                    return new ReaderResult { Id = cmd.Id, Ok = false, Error = $"unknown op '{cmd.Op}'" };
-            }
+                "search" => await SearchAsync(cfg, cli, password, cmd, ct).ConfigureAwait(false),
+                "get" => await GetAsync(cfg, cli, password, cmd, ct).ConfigureAwait(false),
+                "copy-allow" => await CopyAllowAsync(cfg, cli, password, cmd, copies, consent, ui, ct).ConfigureAwait(false),
+                "copy" => await CopyAsync(cfg, cli, password, cmd, copies, consent, ui, ct).ConfigureAwait(false),
+                "pipe-allow" => await PipeAllowAsync(cfg, cli, password, cmd, copies, pipes, ui, ct).ConfigureAwait(false),
+                "pipe" => await PipeAsync(cfg, cli, password, cmd, pipes, ui, ct).ConfigureAwait(false),
+                // An op this build does not know: the window answers, it does not stop. A newer agent server
+                // and an older window are two programs, and the older one says what it could not do.
+                _ => new ReaderResult { Id = cmd.Id, Ok = false, Error = $"unknown op '{cmd.Op}'" },
+            };
         }
         catch (KeePassXCCliException ex)
         {
             return new ReaderResult { Id = cmd.Id, Ok = false, Error = Redact.Apply(ex.Message, [password, .. cfg.KnownSecrets]) };
         }
+    }
+
+    /// <summary>F4 - the entry list for a term. Only the paths are returned, and a leading '/' is the CLI's
+    /// own, not part of a path a human or an agent would type.</summary>
+    private static async Task<ReaderResult> SearchAsync(VaultConfig cfg, KeePassXCCli cli, string password, ReaderCommand cmd, CancellationToken ct)
+    {
+        var search = await cli.SearchAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ct).ConfigureAwait(false);
+        var paths = search.StdOut
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(p => p.TrimStart('/'));
+        return Done(cmd, string.Join('\n', paths), password);
+    }
+
+    /// <summary>F4 - one entry, as keepassxc-cli prints it. The password field is PROTECTED in that output,
+    /// so this never carries a value (SPEC.md: plain `show` masks it).</summary>
+    private static async Task<ReaderResult> GetAsync(VaultConfig cfg, KeePassXCCli cli, string password, ReaderCommand cmd, CancellationToken ct)
+    {
+        var show = await cli.ShowAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ct: ct).ConfigureAwait(false);
+        return Done(cmd, show.StdOut, password);
+    }
+
+    /// <summary>F6 - the human's decision about ONE entry, asked with one keystroke in this window.
+    ///
+    /// INV-G - asking is the only flow that waits for a human, and the agent chooses when to ask, so it can
+    /// ask before it plans the paste instead of blocking in the middle of a task.</summary>
+    private static async Task<ReaderResult> CopyAllowAsync(VaultConfig cfg, KeePassXCCli cli, string password, ReaderCommand cmd,
+        ClipboardCopies copies, CopyConsent consent, ConsoleUi ui, CancellationToken ct)
+    {
+        // INV-G — the human's decision about ONE entry. Asking is the only flow that
+        // waits for a keystroke, and the agent chooses when to ask, so it can ask
+        // before it plans the paste instead of blocking in the middle of a task.
+        var path = CopyConsent.Key(cmd.Arg);
+        if (path.Length == 0)
+            return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no entry path given" };
+
+        var existing = consent.Of(path);
+        // What the agent says this is for (#91), in displayable shape. It is shown at the ask and
+        // logged with the copy; it is never part of the key above, so a reworded reason cannot
+        // mint a new ask or re-open a standing yes.
+        var says = StatedPurpose(cmd, password, cfg);
+        // INV-G: an answer that is STILL GOOD is never asked again. A yes — one copy, or
+        // the whole session — stands whether or not the agent passes again:true, because
+        // re-asking a human who already said yes could only interrupt them to widen or
+        // narrow a decision they made. What a deliberate re-ask CAN revisit is a no (the
+        // human reconsidering) and a spent one-time permission (a new copy is a new
+        // decision). Both still show up in the window, so the record stays complete.
+        var revisit = cmd.Reask && existing is CopyGrant.Denied or CopyGrant.Used;
+        if (existing != CopyGrant.None && !revisit)
+            return StandingCopyAnswer(cmd, path, existing, says, consent, ui);
+
+        // Do not ask about something that does not exist — a human should never be
+        // prompted to approve a typo, and the path they approve should be the real one.
+        // Same rule for the pipe ask (F13): see UnknownEntryAsync.
+        var unknown = await UnknownEntryAsync(cmd, cfg, cli, password, path, ct).ConfigureAwait(false);
+        if (unknown is not null) return unknown;
+
+        return AskCopyConsent(cmd, path, existing, says, consent, copies, ui);
+    }
+
+    /// <summary>The answer for an entry this session has already decided: no prompt either way.</summary>
+    private static ReaderResult StandingCopyAnswer(ReaderCommand cmd, string path, CopyGrant existing, string says,
+        CopyConsent consent, ConsoleUi ui)
+    {
+        // Checking, or asking again about an entry that is already allowed: no prompt
+        // either way. The window logs it, so "the agent asked twice" is still visible.
+        // If the stated reason has changed since the human answered, the line says so: the
+        // permission stands (that is INV-G), and what the human could not otherwise see is
+        // that the thing they agreed to is now being used for something else.
+        var drift = says.Length > 0 && !string.Equals(says, consent.StatedPurpose(path), StringComparison.Ordinal);
+        consent.NotePurpose(path, says);
+        ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard check: '{path}' — {CopyConsent.Describe(existing)}{(cmd.Reask ? " (asked again — your earlier answer stands)" : " (not asked again)")}" +
+            (drift ? $" (the reason it says now: {says})" : ""), Tone.Muted);
+        // Prompted stays false here, and that is the whole point of the flag: the tool
+        // may tell the agent "the human was not interrupted" only for this branch.
+        return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(existing) };
+    }
+
+    /// <summary>Puts the copy question in front of the human - the prompt box, its plain-text form for a
+    /// transcript, and the window line saying a question is open - and hands back the two strings the key
+    /// reader repeats. Nothing is decided here.</summary>
+    private static (string Plain, string KeysLine) ShowCopyAsk(string path, CopyGrant existing,
+        string says, CopyConsent consent, ConsoleUi ui)
+    {
+        var ttl = ReaderProtocol.DefaultClipboardTtlSeconds;
+        // Two states can be prompted a second time: a no, and a one-time permission that
+        // is already spent. The prompt names that state, so a human can see what their
+        // key replaces instead of reading every prompt as a fresh request. (A yes is
+        // never re-asked at all — see above.)
+        var now = CopyConsent.CurrentAnswer(existing);
+        // Three explicit keys, and nothing else answers. Enter, Esc or a stray letter must
+        // never record a refusal — a denial is sticky, so only y / a / n may decide. These
+        // words are the contract: the same on every surface (prompt, repeat hint, tool
+        // description, docs).
+        var keys = "y = just this one copy · a = this entry, whole session · n = " +
+                   (existing == CopyGrant.Denied ? "still no" : "no");
+        var keysLine = $"[{keys} · any other key changes nothing]";
+        var plain = $"\nCopy the password for '{path}'?\n" +
+                    (says.Length == 0 ? "" : $"   agent says : {says}\n") +
+                    (now.Length == 0 ? "" : $"   {now} — your answer now replaces that\n") +
+                    $"   this replaces what is on your clipboard now, and it clears itself in {ttl} s\n" +
+                    $"   {keysLine}: ";
+        ui.PromptBox($"copy to clipboard: '{path}'",
+            (now.Length == 0 ? "" : now + " — this answer replaces it · ") +
+            $"replaces your clipboard for {ttl} s · {keys} · any other key changes nothing",
+            says);
+        consent.NotePrompt();
+        // The stated reason is kept with the entry for the rest of this window (#91), so the copy
+        // line can name the reason for a copy whose call did not restate one. It is not a
+        // permission and it decides nothing: the grant above is the decision.
+        consent.NotePurpose(path, says);
+        // The log line names a re-ask and says what it replaces: an answer that changes
+        // an earlier one has to read as such in the window, not just in the prompt.
+        var secs = (int)ReaderProtocol.ConsentPromptTimeout.TotalSeconds;
+        var askNote = now.Length == 0
+            ? $"waiting for your key in this window (up to {secs} s)"
+            : $"re-ask: {now}; your key now replaces that (up to {secs} s)";
+        ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard ask  : '{path}' — {askNote}", Tone.Muted);
+        return (plain, keysLine);
+    }
+
+    /// <summary>Waits for one key at the copy question and records what it decided.</summary>
+    private static ReaderResult AskCopyConsent(ReaderCommand cmd, string path, CopyGrant existing,
+        string says, CopyConsent consent, ClipboardCopies copies, ConsoleUi ui)
+    {
+        var (plain, keysLine) = ShowCopyAsk(path, existing, says, consent, ui);
+        // A copy started before this question can reach its deadline DURING the question, and
+        // nothing else runs while the window is parked here — so this is where that clear gets
+        // noticed. Same Reap() the poll loop uses, not a second version of it (#85).
+        var answer = ApproverConsole.ReadConsent(ui, ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout,
+            onIdle: () => copies.Reap(ui));
+        // Only a real key changes anything. Silence is NOT a second answer: a human who was
+        // away from the window must not undo a decision they made in it, so an unanswered
+        // re-ask leaves a no — or a spent permission — exactly as sticky as it was. The
+        // prompt already promises this ("any other key changes nothing"); a timeout is that,
+        // with no key at all.
+        var answered = answer != ApproverConsole.Consent.NoAnswer;
+        if (answered)
+            consent.Set(path, answer switch
+            {
+                ApproverConsole.Consent.Once => CopyGrant.Once,
+                ApproverConsole.Consent.Session => CopyGrant.Session,
+                ApproverConsole.Consent.Denied => CopyGrant.Denied,
+                // Nobody answered: the grant stays what it was, which this call writes back unchanged.
+                ApproverConsole.Consent.NoAnswer => CopyGrant.None,
+                // A value outside the declared members is not an answer either.
+                _ => CopyGrant.None,
+            });
+        var grant = consent.Of(path);
+        if (answered) CopyConsent.Record(ui, path, grant);
+        // Logged apart from the allow line on purpose: nothing was allowed, and the record
+        // has to show an unanswered question, not a decision.
+        else ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard none : '{path}' — nobody answered: " +
+            (existing == CopyGrant.None ? "nothing granted"
+                : $"your earlier answer still stands ({CopyConsent.Describe(existing)})"), Tone.Warning);
+        // "Nobody answered" is an answer to the question, not a failed request: the
+        // tool has to be able to say which of the two the agent got. Prompted is true
+        // either way — the question WAS put to the human; Answered is whether they gave a
+        // key, which is the difference between a new decision and a missed question.
+        return new ReaderResult
+        {
+            Id = cmd.Id,
+            Ok = true,
+            Output = ReaderProtocol.GrantName(grant),
+            Prompted = true,
+            Answered = answered,
+        };
+    }
+
+    /// <summary>F6 - the copy itself. The value goes to the desktop inside keepassxc-cli's own process: it
+    /// never enters this protocol, and the result carries only the TTL that was applied.</summary>
+    private static async Task<ReaderResult> CopyAsync(VaultConfig cfg, KeePassXCCli cli, string password, ReaderCommand cmd,
+        ClipboardCopies copies, CopyConsent consent, ConsoleUi ui, CancellationToken ct)
+    {
+        // F6 — the value goes to the desktop inside keepassxc-cli's own process. It
+        // never enters this protocol, and the result carries only the TTL applied.
+        var path = CopyConsent.Key(cmd.Arg);
+        if (!consent.Allowed(path))
+        {
+            // Refused here, in the window too: the human should be able to see that a
+            // copy was attempted and not allowed. No prompt — no answer was asked for.
+            var why = consent.Reason(path);
+            ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard NO   : '{path}' — {why}", Tone.Warning);
+            return new ReaderResult { Id = cmd.Id, Ok = false, Error = "not allowed: " + why };
+        }
+
+        var ttl = cmd.TtlSeconds > 0 ? cmd.TtlSeconds : ReaderProtocol.DefaultClipboardTtlSeconds;
+        copies.StopLive(ui); // one timer at a time: an older one would wipe this value early
+        var child = cli.StartClipboardCopy(cfg.MainVaultPath, password, cfg.MainKeyfilePath, cmd.Arg, ttl);
+
+        // Do not await the timer (that would freeze the session for the whole TTL).
+        // The child fails within ~100 ms if the entry is missing or no clipboard
+        // exists; being alive past the confirm window means the value IS written.
+        var deadline = DateTime.UtcNow + ReaderProtocol.ClipboardConfirmWindow;
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, ct).ConfigureAwait(false);
+            if (child.HasExited) break;
+        }
+        if (child.Failed)
+        {
+            var why = await child.FailureAsync().ConfigureAwait(false);
+            child.DisposeQuietly();
+            return new ReaderResult { Id = cmd.Id, Ok = false, Error = Redact.Apply("keepassxc-cli clip: " + why, [password, .. cfg.KnownSecrets]) };
+        }
+        // The window's record of a copy says why it happened (#91): this call's stated reason if it
+        // gave one, otherwise the reason the human was asked with, which is still the reason on
+        // record. Nothing about that changes the permission — an unallowed copy never gets here.
+        consent.NotePurpose(path, StatedPurpose(cmd, password, cfg));
+        copies.Track(child, path, ttl, consent.StatedPurpose(path), ui);
+        // Only a copy that really happened spends a permission.
+        consent.Commit(path, ui);
+        return new ReaderResult { Id = cmd.Id, Ok = true, Output = ttl.ToString() };
+    }
+
+    /// <summary>F13 - the human's decision about ONE entry with ONE command, asked the same way a copy is
+    /// asked (INV-G). What differs is what the human is deciding, so the prompt shows the exact command, and
+    /// the permission is for that entry WITH that command: "a" means *this* command may keep being run with
+    /// this password (that is what a rotation repeats), never "any command I like".</summary>
+    private static async Task<ReaderResult> PipeAllowAsync(VaultConfig cfg, KeePassXCCli cli, string password, ReaderCommand cmd,
+        ClipboardCopies copies, PipeConsent pipes, ConsoleUi ui, CancellationToken ct)
+    {
+        // F13, gated exactly like a copy (INV-G): one entry, this session, one
+        // keystroke, asked before the work starts. What differs is what the human is
+        // deciding, so the prompt shows the EXACT command, and the permission is for
+        // that entry WITH that command: "a" means *this* command may keep being run with
+        // this password (that is what a rotation repeats), never "any command I like".
+        var path = CopyConsent.Key(cmd.Arg);
+        if (path.Length == 0)
+            return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no entry path given" };
+        if (string.IsNullOrWhiteSpace(cmd.Command) || cmd.Command.Any(char.IsControl))
+            return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no command given — the human is asked about a specific command" };
+
+        var pkey = ValuePipe.KeyOf(path, cmd.Command, cmd.Args);
+        var shown = ValuePipe.Display(cmd.Command, cmd.Args);
+        var existing = pipes.Of(pkey);
+        // What the agent says this command is for (#91). For a pipe this is the whole gap the field
+        // exists to close: `ssh host "bash /tmp/x.sh"` says which program starts, not which program
+        // reads the value or what it does with it, and the human is the one deciding.
+        var says = StatedPurpose(cmd, password, cfg);
+        var revisit = cmd.Reask && existing is CopyGrant.Denied or CopyGrant.Used;
+        if (existing != CopyGrant.None && !revisit)
+            return StandingPipeAnswer(cmd, path, pkey, shown, existing, says, pipes, ui);
+
+        var unknown = await UnknownEntryAsync(cmd, cfg, cli, password, path, ct).ConfigureAwait(false);
+        if (unknown is not null) return unknown;
+
+        return AskPipeConsent(cmd, path, pkey, shown, existing, says, pipes, copies, ui);
+    }
+
+    /// <summary>The answer for a command this session has already decided about this entry: no
+    /// prompt. Drift is visibility only - the decision is that entry with that exact command.</summary>
+    private static ReaderResult StandingPipeAnswer(ReaderCommand cmd, string path, string pkey, string shown, CopyGrant existing,
+        string says, PipeConsent pipes, ConsoleUi ui)
+    {
+        // Drift is visibility only: the standing answer still applies to that entry with that
+        // command (INV-G), and what the human could not otherwise notice is that the reason
+        // they agreed to has changed underneath it.
+        var drift = says.Length > 0 && !string.Equals(says, pipes.StatedPurpose(pkey), StringComparison.Ordinal);
+        pipes.NotePurpose(pkey, path, shown, says);
+        ui.Line($"{DateTime.Now:HH:mm:ss}  pipe check   : '{path}' → {shown} — {PipeConsent.Describe(existing)}{(cmd.Reask ? " (asked again — your earlier answer stands)" : " (not asked again)")}" +
+            (drift ? $" (the reason it says now: {says})" : ""), Tone.Muted);
+        // Prompted stays false here, as in the clipboard ask above.
+        return new ReaderResult { Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(existing) };
+    }
+
+    /// <summary>Puts the pipe question in front of the human. The command line is shown exactly as the
+    /// agent composed it - the human is deciding about that command, not about a kind of command.</summary>
+    private static (string Plain, string KeysLine) ShowPipeAsk(string path, string pkey, string shown,
+        CopyGrant existing, string says, PipeConsent pipes, ConsoleUi ui)
+    {
+        var now = PipeConsent.CurrentAnswer(existing);
+        var keys = "y = just this one run · a = this command, whole session · n = " +
+                   (existing == CopyGrant.Denied ? "still no" : "no");
+        var keysLine = $"[{keys} · any other key changes nothing]";
+        var plain = $"\nRun a command with the password for '{path}' on its standard input?\n" +
+                    (says.Length == 0 ? "" : $"   agent says : {says}\n") +
+                    $"   command  : {shown}\n" +
+                    "   the password goes on that command's standard input only — never an argument,\n" +
+                    "   never its environment — and whatever it prints comes back to the agent masked\n" +
+                    (now.Length == 0 ? "" : $"   {now} — your answer now replaces that\n") +
+                    $"   {keysLine}: ";
+        ui.PromptBox($"run a command with a password: '{path}' → {shown}",
+            (now.Length == 0 ? "" : now + " — this answer replaces it · ") +
+            $"stdin only, output masked · {keys} · any other key changes nothing",
+            says);
+        pipes.NotePrompt();
+        // Kept with the grant for the rest of this window (#91), so a later run of the same command
+        // still says why it is being run. Not part of the key: the decision above is the permission.
+        pipes.NotePurpose(pkey, path, shown, says);
+        var secs = (int)ReaderProtocol.ConsentPromptTimeout.TotalSeconds;
+        var askNote = now.Length == 0
+            ? $"waiting for your key in this window (up to {secs} s)"
+            : $"re-ask: {now}; your key now replaces that (up to {secs} s)";
+        ui.Line($"{DateTime.Now:HH:mm:ss}  pipe ask     : '{path}' → {shown} — {askNote}", Tone.Muted);
+        return (plain, keysLine);
+    }
+
+    /// <summary>Waits for one key at the pipe question and records what it decided, with the same rule
+    /// as the copy above: silence is not a second answer.</summary>
+    private static ReaderResult AskPipeConsent(ReaderCommand cmd, string path, string pkey, string shown,
+        CopyGrant existing, string says, PipeConsent pipes, ClipboardCopies copies, ConsoleUi ui)
+    {
+        var (plain, keysLine) = ShowPipeAsk(path, pkey, shown, existing, says, pipes, ui);
+        // Same as the clipboard ask: a copy can be counting down while this question is open
+        // (the agent copies a password, then asks to run a command with another), and the
+        // window is parked here for the whole question. The clear belongs in the log when it
+        // happens, whichever question was on screen (#85).
+        var answer = ApproverConsole.ReadConsent(ui, ui.Rich ? "" : plain, keysLine, ReaderProtocol.ConsentPromptTimeout,
+            onIdle: () => copies.Reap(ui));
+        // Same rule as the clipboard ask: silence is not a second answer, so a question the
+        // human never answered leaves their earlier decision standing, sticky as before.
+        var answered = answer != ApproverConsole.Consent.NoAnswer;
+        if (answered)
+            pipes.Set(pkey, path, shown, answer switch
+            {
+                ApproverConsole.Consent.Once => CopyGrant.Once,
+                ApproverConsole.Consent.Session => CopyGrant.Session,
+                ApproverConsole.Consent.Denied => CopyGrant.Denied,
+                // Nobody answered: the grant stays what it was, which this call writes back unchanged.
+                ApproverConsole.Consent.NoAnswer => CopyGrant.None,
+                // A value outside the declared members is not an answer either.
+                _ => CopyGrant.None,
+            });
+        var grant = pipes.Of(pkey);
+        if (answered) PipeConsent.Record(ui, path, shown, grant);
+        else ui.Line($"{DateTime.Now:HH:mm:ss}  pipe silent  : '{path}' → {shown} — nobody answered: " +
+            (existing == CopyGrant.None ? "nothing granted"
+                : $"your earlier answer still stands ({PipeConsent.Describe(existing)})"), Tone.Warning);
+        // Same contract as the clipboard ask: Prompted says the prompt reached the human,
+        // Answered says whether they gave a key.
+        return new ReaderResult
+        {
+            Id = cmd.Id,
+            Ok = true,
+            Output = ReaderProtocol.GrantName(grant),
+            Prompted = true,
+            Answered = answered,
+        };
+    }
+
+    /// <summary>F13 - run the allowed command with the entry's password on its standard input. The value is
+    /// read here, in the reader, because that is the only process allowed to know it, and it is masked on the
+    /// way out for the same reason (INV-E: only the process that injected the value can mask it).</summary>
+    private static async Task<ReaderResult> PipeAsync(VaultConfig cfg, KeePassXCCli cli, string password, ReaderCommand cmd,
+        PipeConsent pipes, ConsoleUi ui, CancellationToken ct)
+    {
+        // F13 — the one outbound flow for a task with no paste target: the value becomes
+        // the standard input of a command. It is read here, in the reader, because that
+        // is the only process allowed to know it, and it is masked on the way out for the
+        // same reason (INV-E: only the process that injected the value can mask it).
+        var path = CopyConsent.Key(cmd.Arg);
+        if (path.Length == 0)
+            return new ReaderResult { Id = cmd.Id, Ok = false, Error = "no entry path given" };
+        var pkey = ValuePipe.KeyOf(path, cmd.Command, cmd.Args);
+        var shown = ValuePipe.Display(cmd.Command, cmd.Args);
+        if (!pipes.Allowed(pkey))
+        {
+            var why = pipes.Reason(path, shown, pkey);
+            ui.Line($"{DateTime.Now:HH:mm:ss}  pipe NO      : '{path}' → {shown} — {why}", Tone.Warning);
+            return new ReaderResult { Id = cmd.Id, Ok = false, Error = "not allowed: " + why };
+        }
+
+        var (value, noValue) = await ReadPipeValueAsync(cfg, cli, password, cmd, path, ct).ConfigureAwait(false);
+        if (noValue is not null)
+            return new ReaderResult { Id = cmd.Id, Ok = false, Error = noValue };
+
+        var seconds = ReaderProtocol.PipeTimeoutSeconds(cmd.TimeoutSeconds);
+        // The run's record says why it happened (#91): this call's stated reason if it gave one,
+        // otherwise the reason the human was asked with. The permission was decided above by entry +
+        // exact command, and nothing here is part of that decision.
+        pipes.NotePurpose(pkey, path, shown, StatedPurpose(cmd, password, cfg));
+        var forWhat = pipes.StatedPurpose(pkey);
+        ui.Line($"{DateTime.Now:HH:mm:ss}  pipe run     : '{path}' → {shown} (up to {seconds} s · stdin only · output masked)" +
+            (forWhat.Length == 0 ? "" : $" · for: {forWhat}"), Tone.Accent);
+        var outcome = await ValuePipe.RunAsync(cmd.Command, cmd.Args, value,
+            TimeSpan.FromSeconds(seconds), [password, .. cfg.KnownSecrets], ct).ConfigureAwait(false);
+        // The value lived for this call only: ReadPipeValueAsync returns it to this method and nothing
+        // after the run reads it, so this window keeps no copy of a main-vault password.
+
+        ReportPipeRun(ui, outcome, seconds);
+
+        // A run spends the permission when the command actually took the value — that is
+        // the exposure, whether or not the command then succeeded. A child that closed
+        // stdin before reading it was never given anything, so its permission stands.
+        if (outcome.StdinError is null) pipes.Commit(pkey, ui);
+
+        return new ReaderResult
+        {
+            Id = cmd.Id,
+            Ok = true,
+            Output = JsonSerializer.Serialize(new PipeWire
+            {
+                ExitCode = outcome.ExitCode,
+                StdOut = outcome.StdOut,
+                StdErr = outcome.StdErr,
+                TimedOut = outcome.TimedOut,
+                StdinError = outcome.StdinError,
+                TimeoutSeconds = seconds,
+            }, ReaderProtocol.JsonOpts),
+        };
+    }
+
+    /// <summary>Returns the value to run with, or the reason there is nothing to give. Both of those are
+    /// answers to the agent, not a failure of this window: a run that never happened is a clean no.</summary>
+    private static async Task<(string Value, string? Error)> ReadPipeValueAsync(VaultConfig cfg, KeePassXCCli cli, string password,
+        ReaderCommand cmd, string path, CancellationToken ct)
+    {
+        // The one clear-text value read in this program (see KeePassXCCli.ReadPasswordForPipeAsync):
+        // the entry password, for this one call. It goes to the child's stdin and nowhere
+        // else — not the file protocol, not the log, not the result. (Verified CLI
+        // behaviour, SPEC.md: plain `show` masks it.)
+        var value = await cli.ReadPasswordForPipeAsync(cfg.MainVaultPath, password, cfg.MainKeyfilePath,
+            cmd.Arg, ct).ConfigureAwait(false);
+        if (value.Length == 0)
+            return ("", $"'{path}' has no password to give - nothing was run");
+        if (value.Contains('\n', StringComparison.Ordinal))
+            // Same contract as the file/pipe ingest (SPEC.md F2): one line, never a
+            // silently truncated first line.
+            return ("", "the entry's password is multi-line - this flow hands a command exactly one line");
+        return (value, null);
+    }
+
+    /// <summary>What the window says about one run, under the line that started it. Every outcome gets a
+    /// line, including success: a human who allowed a command to see a password should be able to see what
+    /// happened to it.</summary>
+    private static void ReportPipeRun(ConsoleUi ui, PipeOutcome outcome, int seconds)
+    {
+        if (outcome.TimedOut)
+            ui.Line($"                  timed out after {seconds} s — the command and anything it started were stopped", Tone.Warning);
+        else if (outcome.StdinError is not null)
+            ui.Line($"                  {outcome.StdinError}", Tone.Warning);
+        else if (outcome.ExitCode != 0)
+            ui.Line($"                  exit {outcome.ExitCode}", Tone.Warning);
+        else
+            ui.Line("                  exit 0", Tone.Muted);
     }
 
     /// <summary>The reason the agent says it is asking (#91), in the shape this window may show or log.
@@ -1200,12 +1329,11 @@ internal static class ReaderRunner
         if (text.Length == 0) return "";
         text = string.Concat(Redact.Apply(text, [password, .. cfg.KnownSecrets])
             .Select(c => char.IsControl(c) ? ' ' : c)).Trim();
-        return text.Length <= ReaderProtocol.PurposeLimit
-            ? text
-            // The cut is shown, not hidden — and the marker is ASCII on purpose: this line is written to
-            // whatever terminal a human happens to have, and a marker that degrades to a dot or a question
-            // mark hides the very thing it exists to say. The total stays at the limit.
-            : text[..(ReaderProtocol.PurposeLimit - 3)] + "...";
+        if (text.Length <= ReaderProtocol.PurposeLimit) return text;
+        // The cut is shown, not hidden — and the marker is ASCII on purpose: this line is written to
+        // whatever terminal a human happens to have, and a marker that degrades to a dot or a question
+        // mark hides the very thing it exists to say. The total stays at the limit.
+        return text[..(ReaderProtocol.PurposeLimit - 3)] + "...";
     }
 
     /// <summary>Does this entry path really exist? Asked before ANY prompt that names an entry —
@@ -1439,27 +1567,33 @@ internal static class ReaderRunner
             }
         }
 
-        public void Record(ConsoleUi ui, string path, CopyGrant grant) =>
+        public static void Record(ConsoleUi ui, string path, CopyGrant grant) =>
             ui.Line($"{DateTime.Now:HH:mm:ss}  clipboard allow: '{path}' — {Describe(grant)}",
                 grant is CopyGrant.Once or CopyGrant.Session ? Tone.Success : Tone.Warning);
 
-        public string Describe(CopyGrant grant) => grant switch
+        public static string Describe(CopyGrant grant) => grant switch
         {
             CopyGrant.Once => "allowed: this entry, one copy",
             CopyGrant.Session => "allowed: this entry, for the whole session",
             CopyGrant.Denied => "you refused this entry for this session",
             CopyGrant.Used => "its one copy was used",
-            _ => "no answer — nothing granted",
+            CopyGrant.None => "no answer - nothing granted",
+            _ => "no answer - nothing granted",
         };
 
         /// <summary>What the human has ALREADY answered, phrased for them to read in a prompt. Only
         /// reachable for the two states a re-ask may revisit — a no, and a one-time permission that
         /// is spent. A yes that still stands is answered without any prompt (see the copy-allow
         /// guard), so it never needs a sentence here.</summary>
-        public string CurrentAnswer(CopyGrant grant) => grant switch
+        public static string CurrentAnswer(CopyGrant grant) => grant switch
         {
             CopyGrant.Used => "the one copy you allowed for this entry has been used",
             CopyGrant.Denied => "you said no to this entry earlier in this session",
+            // Nothing to show: a question never asked, and a yes that is still good (that entry is
+            // copied without any prompt, so this prompt never runs for it).
+            CopyGrant.None or CopyGrant.Once or CopyGrant.Session => "",
+            // A value outside the declared members (a sidecar from a newer build): nothing to show, and
+            // the grant itself was already read as None by the caller.
             _ => "",
         };
 
@@ -1562,26 +1696,32 @@ internal static class ReaderRunner
             }
         }
 
-        public void Record(ConsoleUi ui, string path, string command, CopyGrant grant) =>
+        public static void Record(ConsoleUi ui, string path, string command, CopyGrant grant) =>
             ui.Line($"{DateTime.Now:HH:mm:ss}  pipe allow   : '{path}' → {command} — {Describe(grant)}",
                 grant is CopyGrant.Once or CopyGrant.Session ? Tone.Success : Tone.Warning);
 
-        public string Describe(CopyGrant grant) => grant switch
+        public static string Describe(CopyGrant grant) => grant switch
         {
             CopyGrant.Once => "allowed: this command, one run",
             CopyGrant.Session => "allowed: this command, for the whole session",
             CopyGrant.Denied => "you refused this command for this session",
             CopyGrant.Used => "its one run was used",
-            _ => "no answer — nothing granted",
+            CopyGrant.None => "no answer - nothing granted",
+            _ => "no answer - nothing granted",
         };
 
         /// <summary>What the human has ALREADY answered, phrased for them to read in a prompt. Only
         /// reachable for the two states a re-ask may revisit — a no, and a one-time permission whose
         /// run has happened.</summary>
-        public string CurrentAnswer(CopyGrant grant) => grant switch
+        public static string CurrentAnswer(CopyGrant grant) => grant switch
         {
             CopyGrant.Used => "the one run you allowed for this command has happened",
             CopyGrant.Denied => "you said no to this command earlier in this session",
+            // Nothing to show: a question never asked, and a yes that is still good (that command runs
+            // without any prompt, so this prompt never runs for it).
+            CopyGrant.None or CopyGrant.Once or CopyGrant.Session => "",
+            // A value outside the declared members (a sidecar from a newer build): nothing to show, and
+            // the grant itself was already read as None by the caller.
             _ => "",
         };
 
@@ -1626,7 +1766,7 @@ internal static class ReaderRunner
 
         public int Count => _rows.Count;
 
-        public IReadOnlyList<string> Shown() => _rows.Take(MaxShown).Select(r => r.Describe()).ToList();
+        public IReadOnlyList<string> Shown() => [.. _rows.Take(MaxShown).Select(r => r.Describe())];
 
         public int HiddenCount => Math.Max(0, _rows.Count - MaxShown);
 

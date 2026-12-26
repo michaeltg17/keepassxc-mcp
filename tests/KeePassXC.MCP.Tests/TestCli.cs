@@ -76,10 +76,10 @@ internal sealed partial class TestCli(string exePath)
             RedirectStandardInput = stdinLines is not null,
             UseShellExecute = false,
             CreateNoWindow = true,
-            StandardOutputEncoding = new UTF8Encoding(false),
-            StandardErrorEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
         };
-        if (stdinLines is not null) psi.StandardInputEncoding = new UTF8Encoding(false);
+        if (stdinLines is not null) psi.StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         foreach (var a in argv) psi.ArgumentList.Add(a);
 
         using var proc = Process.Start(psi)
@@ -128,7 +128,7 @@ internal sealed partial class TestCli(string exePath)
             current.Append(segment);
             var path = current.ToString();
             var result = await RunAsync(
-                WithKeyfile(["mkdir", "-q"], keyfilePath).Concat([dbPath, path]).ToList(),
+                [.. WithKeyfile(["mkdir", "-q"], keyfilePath), dbPath, path],
                 [password]).ConfigureAwait(false);
             if (!result.Success && !result.StdErr.Contains("already exists", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"mkdir {path}: {result.FailureSummary}");
@@ -137,7 +137,7 @@ internal sealed partial class TestCli(string exePath)
 
     /// <summary>`add -q --notes` — an entry with no password of its own.</summary>
     public Task<TestCliRun> AddEntryAsync(string dbPath, string password, string? keyfilePath, string entryPath, string notes)
-        => RunAsync(WithKeyfile(["add", "-q"], keyfilePath).Concat([dbPath, entryPath, "--notes", notes]).ToList(), [password]);
+        => RunAsync([.. WithKeyfile(["add", "-q"], keyfilePath), dbPath, entryPath, "--notes", notes], [password]);
 
     /// <summary>`add -q -p` — the entry's own value comes from stdin (db password, value, repeat),
     /// so it never appears in argv.</summary>
@@ -149,33 +149,33 @@ internal sealed partial class TestCli(string exePath)
         if (!string.IsNullOrEmpty(notes)) { args.Add("--notes"); args.Add(notes); }
         if (!string.IsNullOrEmpty(username)) { args.Add("-u"); args.Add(username); }
         if (!string.IsNullOrEmpty(url)) { args.Add("--url"); args.Add(url); }
-        return RunAsync(WithKeyfile(args, keyfilePath).Concat([dbPath, entryPath]).ToList(),
+        return RunAsync([.. WithKeyfile(args, keyfilePath), dbPath, entryPath],
             [password, entryValue, entryValue]);
     }
 
     /// <summary>`rm -q` — kdbx sends a deleted entry to the database's Recycle Bin.</summary>
     public Task<TestCliRun> RemoveEntryAsync(string dbPath, string password, string? keyfilePath, string entryPath)
-        => RunAsync(WithKeyfile(["rm", "-q"], keyfilePath).Concat([dbPath, entryPath]).ToList(), [password]);
+        => RunAsync([.. WithKeyfile(["rm", "-q"], keyfilePath), dbPath, entryPath], [password]);
 
     /// <summary>`rmdir -q` — removes a group with its entries.</summary>
     public Task<TestCliRun> RemoveGroupAsync(string dbPath, string password, string? keyfilePath, string group)
-        => RunAsync(WithKeyfile(["rmdir", "-q"], keyfilePath).Concat([dbPath, group]).ToList(), [password]);
+        => RunAsync([.. WithKeyfile(["rmdir", "-q"], keyfilePath), dbPath, group], [password]);
 
     /// <summary>`edit -q --notes`.</summary>
     public Task<TestCliRun> EditNotesAsync(string dbPath, string password, string? keyfilePath, string entryPath, string notes)
-        => RunAsync(WithKeyfile(["edit", "-q"], keyfilePath).Concat([dbPath, entryPath, "--notes", notes]).ToList(), [password]);
+        => RunAsync([.. WithKeyfile(["edit", "-q"], keyfilePath), dbPath, entryPath, "--notes", notes], [password]);
 
     /// <summary>`attachment-import -q -f`.</summary>
     public Task<TestCliRun> ImportAttachmentAsync(
         string dbPath, string password, string? keyfilePath, string entryPath, string attachmentName, string sourceFile)
-        => RunAsync(WithKeyfile(["attachment-import", "-q", "-f"], keyfilePath)
-            .Concat([dbPath, entryPath, attachmentName, sourceFile]).ToList(), [password]);
+        => RunAsync([.. WithKeyfile(["attachment-import", "-q", "-f"], keyfilePath)
+, dbPath, entryPath, attachmentName, sourceFile], [password]);
 
     /// <summary>`attachment-export -q` — writes the stored bytes to a file on disk.</summary>
     public Task<TestCliRun> ExportAttachmentAsync(
         string dbPath, string password, string? keyfilePath, string entryPath, string attachmentName, string outFile)
-        => RunAsync(WithKeyfile(["attachment-export", "-q"], keyfilePath)
-            .Concat([dbPath, entryPath, attachmentName, outFile]).ToList(), [password]);
+        => RunAsync([.. WithKeyfile(["attachment-export", "-q"], keyfilePath)
+, dbPath, entryPath, attachmentName, outFile], [password]);
 
     /// <summary>`show -q --show-attachments`. Throws on a non-zero exit: a caller asking to see an
     /// entry means to read it.</summary>
@@ -189,12 +189,12 @@ internal sealed partial class TestCli(string exePath)
 
     /// <summary>The same `show`, unanswered-for: "is this entry there?" is a question with a no.</summary>
     public Task<TestCliRun> ShowRawAsync(string dbPath, string password, string? keyfilePath, string entryPath)
-        => RunAsync(WithKeyfile(["show", "-q", "--show-attachments"], keyfilePath)
-            .Concat([dbPath, entryPath]).ToList(), [password]);
+        => RunAsync([.. WithKeyfile(["show", "-q", "--show-attachments"], keyfilePath)
+, dbPath, entryPath], [password]);
 
     /// <summary>`search -q` — one path per line, and no attribute values.</summary>
     public Task<TestCliRun> SearchAsync(string dbPath, string password, string? keyfilePath, string term)
-        => RunAsync(WithKeyfile(["search", "-q"], keyfilePath).Concat([dbPath, term]).ToList(), [password]);
+        => RunAsync([.. WithKeyfile(["search", "-q"], keyfilePath), dbPath, term], [password]);
 
     /// <summary>`merge` / `merge --dry-run`. The CLI asks for the target's password first and the
     /// source's second. No `-q`: the diff is what a person reviews in the promotion window.</summary>
@@ -218,12 +218,10 @@ internal sealed partial class TestCli(string exePath)
     public async Task<IReadOnlyList<string>> TreeLinesAsync(string dbPath, string password, string? keyfilePath)
     {
         var result = await RunAsync(
-            WithKeyfile(["ls", "-q", "-R", "-f"], keyfilePath).Concat([dbPath]).ToList(), [password]).ConfigureAwait(false);
+            [.. WithKeyfile(["ls", "-q", "-R", "-f"], keyfilePath), dbPath], [password]).ConfigureAwait(false);
         if (!result.Success)
             throw new InvalidOperationException($"ls {dbPath}: {result.FailureSummary}");
-        return result.StdOut
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
+        return [.. result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
     }
 
     /// <summary>The entry paths in that listing: not a group line, never an empty-group sentinel.
@@ -232,11 +230,10 @@ internal sealed partial class TestCli(string exePath)
     public async Task<IReadOnlyList<string>> EntryPathsAsync(string dbPath, string password, string? keyfilePath)
     {
         var lines = await TreeLinesAsync(dbPath, password, keyfilePath).ConfigureAwait(false);
-        return lines
+        return [.. lines
             .Where(line => !line.EndsWith('/', StringComparison.Ordinal)
                            && !string.Equals(line[(line.LastIndexOf('/', StringComparison.Ordinal) + 1)..], "[empty]",
-                               StringComparison.Ordinal))
-            .ToList();
+                               StringComparison.Ordinal))];
     }
 
     /// <summary>The attachment a vault really stores, hashed from the bytes the CLI writes out — the
@@ -266,11 +263,11 @@ internal sealed partial class TestCli(string exePath)
     // ---- reading `show` ---------------------------------------------------
 
     [GeneratedRegex(@"^  (?<name>.+) \((?<size>[\d.]+) (?<unit>B|KiB|MiB|GiB|TiB)\)$")]
-    private static partial Regex AttachmentLine();
+    private static partial Regex AttachmentLine { get; }
 
     // A field line ends a multi-line notes block.
     [GeneratedRegex(@"^(UserName|Password|URL|Uuid|Tags):")]
-    private static partial Regex FieldMarker();
+    private static partial Regex FieldMarker { get; }
 
     /// <summary>Reads one entry's `show` output: Title, UserName, URL, Notes and Uuid are printed as
     /// fields, Password prints as PROTECTED (so it is never in what this returns), and with
@@ -301,13 +298,13 @@ internal sealed partial class TestCli(string exePath)
             if (inNotes)
             {
                 // A field line ends the notes; anything else is another line of them.
-                if (FieldMarker().IsMatch(line)) { inNotes = false; continue; }
+                if (FieldMarker.IsMatch(line)) { inNotes = false; continue; }
                 notes += "\n" + line;
                 continue;
             }
             if (inAttachments)
             {
-                var m = AttachmentLine().Match(line);
+                var m = AttachmentLine.Match(line);
                 if (m.Success)
                     attachments.Add(new TestAttachment(m.Groups["name"].Value, ToBytes(m.Groups["size"].Value, m.Groups["unit"].Value)));
             }

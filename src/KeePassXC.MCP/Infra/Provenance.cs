@@ -68,7 +68,7 @@ internal sealed class ProvenanceStore
         }
         catch (JsonException e)
         {
-            throw new InvalidOperationException($"provenance.json could not be read as JSON ({e.Message}) — nothing was written to it.");
+            throw new InvalidOperationException($"provenance.json could not be read as JSON ({e.Message}) — nothing was written to it.", e);
         }
     }
 
@@ -132,5 +132,5 @@ internal sealed class ProvenanceStore
 
     public bool Remove(string entryPath) => Records.RemoveAll(r => string.Equals(r.Path, entryPath, StringComparison.Ordinal)) > 0;
 
-    public IReadOnlyList<ProvenanceRecord> Exposed => Records.Where(r => string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal)).ToList();
+    public IReadOnlyList<ProvenanceRecord> Exposed => [.. Records.Where(r => string.Equals(r.Origin, Origin.SeenByModel, StringComparison.Ordinal))];
 }

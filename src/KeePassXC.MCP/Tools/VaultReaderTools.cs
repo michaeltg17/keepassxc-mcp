@@ -90,7 +90,7 @@ internal static class VaultReaderTools
         var lines = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (lines.Length == 0)
             return "No entries match. (Paths only — search never returns values.)";
-        return $"{lines.Length} matching entries (paths only):\n" + string.Join("\n", lines.Select(p => "- " + p));
+        return $"{lines.Length} matching entries (paths only):\n" + string.Join('\n', lines.Select(p => "- " + p));
     }
 
     [McpServerTool(Name = "vault_get")]
@@ -130,6 +130,6 @@ internal static class VaultReaderTools
         lines.Add("The password value is intentionally absent — this tool cannot expose it. To place " +
                   "it on the user's clipboard for a paste, ask permission for THIS entry with " +
                   "vault_copy_allow, then call vault_copy.");
-        return string.Join("\n", lines);
+        return string.Join('\n', lines);
     }
 }

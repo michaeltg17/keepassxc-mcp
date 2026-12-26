@@ -20,7 +20,7 @@ namespace KeePassXC.MCP.Tests;
 ///
 /// A terminal has one screen, so everything the child writes comes back interleaved exactly as a human
 /// sees it. Assertions here therefore talk about what the window says, not about which stream said it.</summary>
-internal static class PtyTerminal
+internal static partial class PtyTerminal
 {
     // What the app prints before each prompt. A test waits for these before typing, exactly as a
     // person waits to see the question before answering it.
@@ -79,7 +79,7 @@ internal static class PtyTerminal
         var connection = await PtyProvider.SpawnAsync(new PtyOptions
         {
             App = VaultHarness.ServerExePath,
-            CommandLine = args.ToArray(),
+            CommandLine = [.. args],
             Cwd = Path.GetDirectoryName(Path.GetFullPath(configFile)) ?? Path.GetTempPath(),
             Cols = 200,   // wide on purpose: nothing a test asserts about gets soft-wrapped away
             Rows = 50,
@@ -211,7 +211,7 @@ internal static class PtyTerminal
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var a in windows ? new[] { "/T", "/F", "/PID", shellPid.ToString() } : new[] { "-KILL", "-" + shellPid })
+        foreach (var a in windows ? new[] { "/T", "/F", "/PID", shellPid.ToString() } : ["-KILL", "-" + shellPid])
             psi.ArgumentList.Add(a);
         try
         {
@@ -260,7 +260,7 @@ internal static class PtyTerminal
     internal sealed class Window : IDisposable
     {
         private readonly IPtyConnection _pty;
-        private readonly object _sync = new();
+        private readonly Lock _sync = new();
         private readonly StringBuilder _screen = new();
         private readonly Decoder _utf8 = Encoding.UTF8.GetDecoder();
         private string? _streamEnded;
@@ -272,7 +272,7 @@ internal static class PtyTerminal
             _ = Task.Run(DrainAsync); // the screen must be read continuously or the child blocks on it
         }
 
-        /// <summary>The pid of the process the pty started. For <see cref="StartAsync"/> that is
+        /// <summary>The pid of the process the pty started. For <see cref="StartAsync(string, string, Render, string[])"/> that is
         /// keepassxc-mcp itself; for <c>StartRedirectingAsync</c> it is the shell, and the mode runs as its
         /// child — which is why cleaning up a redirected run ends the whole tree, not this pid.</summary>
         public int Pid => _pty.Pid;
@@ -322,7 +322,7 @@ internal static class PtyTerminal
 
         /// <summary>Unlocks a read session the way a person at the window does: Enter at the gate, then
         /// the master password typed at the prompt, one key at a time.</summary>
-        public async Task OpenReaderSessionAsync(VaultHarness h, string? password = null)
+        public async Task OpenReaderSessionAsync(string? password = null)
         {
             await WaitUntilShownAsync(EnterGate, "the reader's Enter gate", 60).ConfigureAwait(false);
             await PressAsync("\r").ConfigureAwait(false);
@@ -337,7 +337,7 @@ internal static class PtyTerminal
         /// here is also what proves the diff came before it. Answers false when the window never asked that
         /// question at all (no pending request, a vault file that is not there), rather than waiting for a
         /// question that cannot come.</summary>
-        public async Task<bool> OpenPromoteSessionAsync(VaultHarness h, bool approve = true, string? password = null)
+        public async Task<bool> OpenPromoteSessionAsync(bool approve = true, string? password = null)
         {
             await WaitUntilShownAsync(EnterGate, "the review gate", 60).ConfigureAwait(false);
             await PressAsync("\r").ConfigureAwait(false);
@@ -365,7 +365,7 @@ internal static class PtyTerminal
             WaitUntilAsync(t => t.Contains(text, StringComparison.Ordinal), $"{what} (\"{text}\")", seconds);
 
         public Task<bool> WaitUntilShownOrEndAsync(string text, string what, double seconds = 30) =>
-            WaitUntilOrEndAsync(t => t.Contains(text, StringComparison.Ordinal), seconds);
+            WaitUntilCoreAsync(t => t.Contains(text, StringComparison.Ordinal), $"{what} (\"{text}\")", seconds, throwOnEnd: false, throwOnTimeout: false);
 
         private async Task<bool> WaitUntilCoreAsync(Func<string, bool> matches, string what, double seconds,
             bool throwOnEnd, bool throwOnTimeout)
@@ -449,8 +449,10 @@ internal static class PtyTerminal
     /// what a masked password entry printed.</summary>
     public static string Undrawn(string screen) => Ansi.Replace(screen, "");
 
-    private static readonly Regex Ansi = new("""\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(\u0007|\u001B\\)|\u001B[@-Z\\]""",
-        RegexOptions.Compiled);
+    // Compiled with the assembly: this runs on every chunk of a window's output, so the pattern is
+    // built once rather than interpreted per read.
+    [GeneratedRegex("""\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(\u0007|\u001B\\)|\u001B[@-Z\\]""")]
+    private static partial Regex Ansi { get; }
 }
 
 /// <summary>Gates a test that needs a real terminal window: keepassxc-cli for the vault work, and a

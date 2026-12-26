@@ -15,8 +15,8 @@ public class CliBehaviourTests
 
         //When a nested group and an entry with multi-line notes are created through
         // the CLI wrapper (password on stdin, never on the command line)
-        await h.Cli.EnsureGroupAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Nested");
-        var add = await h.Cli.AddEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Nested/Alpha", "line one\nline two");
+        await h.Cli.EnsureGroupAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/Nested");
+        var add = await h.Cli.AddEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/Nested/Alpha", "line one\nline two");
         Assert.True(add.Success, add.FailureSummary);
 
         //Then: the flat recursive listing finds it…
@@ -24,7 +24,7 @@ public class CliBehaviourTests
         entries.Should().Contain("Inbox/Nested/Alpha");
 
         // …and `show` round-trips: title exact, notes exactly as written, lines intact
-        var show = await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Nested/Alpha");
+        var show = await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/Nested/Alpha");
         var parsed = TestCli.ParseShow(show.StdOut);
         parsed.Title.Should().Be("Alpha");
         parsed.Notes.Should().Be("line one\nline two");
@@ -43,10 +43,10 @@ public class CliBehaviourTests
 
         //Then: the receipt states exactly the file that went in — name, size, and content hash
         entry.Should().Be("Inbox/WithFile");
-        var a = Assert.Single(attachments);
-        a.Name.Should().Be("report.bin");
-        a.Size.Should().Be(4096);
-        a.Sha256.Should().Be(sourceSha);
+        var (Name, Sha256, Size) = Assert.Single(attachments);
+        Name.Should().Be("report.bin");
+        Size.Should().Be(4096);
+        Sha256.Should().Be(sourceSha);
     }
 
     [RequiresCliFact]
@@ -58,7 +58,7 @@ public class CliBehaviourTests
         await h.StageAsync("Inbox", "ToMerge", "body", source);
 
         //When merge --dry-run is asked what it WOULD do
-        var dry = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword, null, h.StagingPath, VaultHarness.StagingPassword, dryRun: true);
+        var dry = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword, targetKeyfilePath: null, h.StagingPath, VaultHarness.StagingPassword, dryRun: true);
 
         //Then: the diff predicts the add (wording varies by CLI version)…
         Assert.True(dry.Success, dry.FailureSummary);
@@ -79,7 +79,8 @@ public class CliBehaviourTests
         var (entry, attachments) = await h.StageAsync("Reports/Q1", "Doc", "pdf body", source);
 
         //When the merge runs for real (the keyfile variant must work in one invocation)
-        var merge = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword, h.MainHasKeyfile ? h.KeyfilePath : null,
+        var merge = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword,
+            targetKeyfilePath: h.MainHasKeyfile ? h.KeyfilePath : null,
             h.StagingPath, VaultHarness.StagingPassword, dryRun: false);
         Assert.True(merge.Success, merge.FailureSummary);
 
@@ -101,7 +102,7 @@ public class CliBehaviourTests
         using var h = await VaultHarness.CreateAsync(mainWithKeyfile: true);
 
         //When it is opened with the password only (no -k)
-        var noKeyfile = await h.Cli.ShowRawAsync(h.MainPath, VaultHarness.MainPassword, null, "anything");
+        var noKeyfile = await h.Cli.ShowRawAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "anything");
 
         //Then: it cannot be opened
         noKeyfile.Success.Should().BeFalse();
@@ -121,13 +122,13 @@ public class CliBehaviourTests
         // prefixed "Group/[empty]" otherwise; neither is an entry. Regression: 0.3.0
         // beta parsed "Recycle Bin/[empty]" as a staged entry)
         using var h = await VaultHarness.CreateAsync();
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Keep");
-        var add = await h.Cli.AddEntryAsync(h.MainPath, VaultHarness.MainPassword, null, "Keep/Me", "note");
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Keep");
+        var add = await h.Cli.AddEntryAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Keep/Me", "note");
         Assert.True(add.Success, add.FailureSummary);
-        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "EmptyGroup");
+        await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "EmptyGroup");
 
         //When the flat recursive listing is parsed
-        var paths = await h.Cli.EntryPathsAsync(h.MainPath, VaultHarness.MainPassword, null);
+        var paths = await h.Cli.EntryPathsAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null);
 
         //Then: the real entry is there and no sentinel ever looks like an entry
         paths.Should().Contain("Keep/Me").And.NotContain(p => p.Contains("[empty]"));

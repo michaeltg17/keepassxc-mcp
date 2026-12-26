@@ -15,7 +15,7 @@ namespace KeePassXC.MCP.Tests;
 public class CopyConsentTests
 {
     [RequiresClipboardFact]
-    public async Task y_AtThePromptAllowsExactlyOneCopy()
+    public async Task Y_AtThePromptAllowsExactlyOneCopy()
     {
         //Given a main vault entry and a reader window whose prompt will be answered with one keystroke.
         using var h = await VaultHarness.CreateAsync();
@@ -53,7 +53,7 @@ public class CopyConsentTests
     }
 
     [RequiresClipboardFact]
-    public async Task a_AtThePromptAllowsThatEntryForTheWholeSession()
+    public async Task A_AtThePromptAllowsThatEntryForTheWholeSession()
     {
         //Given a main vault entry and a reader window that will be answered with `a` — this entry, for
         // the whole session.

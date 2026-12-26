@@ -37,7 +37,7 @@ public class ApproverWindowTests
 
             //Then: it refuses clearly, in the same window the banner was read in
             window.WaitForExit(30_000).Should().BeTrue();
-            window.ExitCode.Should().Be((int)WindowExit.Stopped);
+            window.ExitCode.Should().Be(WindowExit.Stopped);
             window.Text.Should().Contain("No pending promotion request");
         }
         finally { Directory.Delete(dir, recursive: true); }

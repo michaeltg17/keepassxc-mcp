@@ -25,13 +25,13 @@ internal static class McpCommand
         VaultContext.Init(cfg, paths);
 
         var builder = Host.CreateApplicationBuilder([]);
-        builder.Logging.ClearProviders();
-        builder.Logging.AddConsole(consoleLogOptions =>
+        _ = builder.Logging.ClearProviders();
+        _ = builder.Logging.AddConsole(consoleLogOptions =>
         {
             // ALL logging to stderr: stdout must carry only JSON-RPC frames.
             consoleLogOptions.LogToStandardErrorThreshold = LogLevel.Trace;
         });
-        builder.Services
+        _ = builder.Services
             .AddMcpServer()
             .WithStdioServerTransport()
             .WithToolsFromAssembly();

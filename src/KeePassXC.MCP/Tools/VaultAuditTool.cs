@@ -39,7 +39,7 @@ internal static class VaultAuditTool
                       "vault_rotate before promoting. The user may instead dismiss individual entries or delete the " +
                       "tracking file; security first: rotation is the default, dismissal needs their explicit choice.");
         }
-        return string.Join("\n", lines);
+        return string.Join('\n', lines);
     }
 
     [McpServerTool(Name = "vault_audit_dismiss")]
