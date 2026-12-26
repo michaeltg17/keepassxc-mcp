@@ -1,4 +1,3 @@
-using KeePassXC.MCP.Infra;
 
 namespace KeePassXC.MCP.Tests;
 
@@ -13,7 +12,7 @@ public class MergeUuidStabilityTests
         // it
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Inbox", "UuidCheck", "note body");
-        var stagingShow = ShowParser.Parse(
+        var stagingShow = TestCli.ParseShow(
             (await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/UuidCheck")).StdOut);
         stagingShow.Uuid.Should().NotBeEmpty();
 
@@ -29,7 +28,7 @@ public class MergeUuidStabilityTests
         // and the provenance sidecar's corroborating UUID key survives promote
         window.ExitCode.Should().Be(WindowExit.Merged);
 
-        var mainShow = ShowParser.Parse(await h.ShowMainAsync("Inbox/UuidCheck"));
+        var mainShow = TestCli.ParseShow(await h.ShowMainAsync("Inbox/UuidCheck"));
         mainShow.Uuid.Should().Be(stagingShow.Uuid);
     }
 }

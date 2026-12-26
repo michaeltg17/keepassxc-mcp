@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using KeePassXC.MCP.Infra;
 
 namespace KeePassXC.MCP.Tests;
 
@@ -28,10 +27,10 @@ public static class ClipboardProbe
         {
             Directory.CreateDirectory(dir);
             var db = Path.Combine(dir, "probe.kdbx");
-            var cli = new KeePassXCCli(CliProbe.Path);
+            var cli = new TestCli(CliProbe.Path);
             cli.DbCreateAsync(db, pw).GetAwaiter().GetResult();
             cli.EnsureGroupAsync(db, pw, null, "Probe").GetAwaiter().GetResult();
-            var add = cli.AddWithValueAsync(db, pw, null, "Probe/item", new Secret(value), "probe", null, null)
+            var add = cli.AddWithValueAsync(db, pw, null, "Probe/item", value, "probe", null, null)
                 .GetAwaiter().GetResult();
             if (!add.Success) return (false, "could not create the probe entry: " + add.FailureSummary);
 

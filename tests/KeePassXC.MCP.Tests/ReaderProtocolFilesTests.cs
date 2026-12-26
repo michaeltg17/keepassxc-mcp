@@ -60,7 +60,7 @@ public class ReaderProtocolFilesTests
         foreach (var name in new[] { "SecretAlpha", "SecretBeta", "SecretGamma" })
         {
             var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-                $"Inbox/{name}", new Secret(ProtocolSecret), "shared-value probe", null, null).ConfigureAwait(false);
+                $"Inbox/{name}", ProtocolSecret, "shared-value probe", null, null).ConfigureAwait(false);
             Assert.True(add.Success, add.FailureSummary);
         }
     }

@@ -69,12 +69,12 @@ public class StagedRemoveTests
         // asserted the opposite — the entry parked under 'Recycle Bin/RemoveMe'. That difference IS this
         // card: the CLI's `rm` parks a copy, and the flow now clears the bin after it, so recovery is no
         // longer a restore — stage or generate the entry again.
-        var raw = await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
+        var raw = await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
         raw.Should().NotContain("Inbox/RemoveMe")
             .And.NotContain(p => p.Contains("RemoveMe", StringComparison.OrdinalIgnoreCase));
 
         //Then: and this flow's own listing agrees — though its silence alone would prove nothing, since
-        // StagingMaintenance.ListEntryPathsAsync drops bin paths by design
+        // the harness's staged listing leaves bin copies out by design
         (await harness.StagedEntryPathsAsync()).Should().NotContain("Inbox/RemoveMe");
     }
 
@@ -253,7 +253,7 @@ public class StagedRemoveTests
         // clears the bin, and the matching case is RestageValue_After_StagedRemove_ClaimsNoSupersede.)
         (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/WgKey"))
             .Success.Should().BeTrue();
-        var parked = await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
+        var parked = await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
         parked.Should().Contain("Recycle Bin/WgKey");
 
         //When the same label is staged again with a new value
@@ -293,7 +293,7 @@ public class StagedRemoveTests
 
         //Then (the measurement this card is about): the RAW listing shows no copy at all — not the entry,
         // not a parked one
-        var raw = await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
+        var raw = await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
         raw.Should().NotContain("Inbox/HardDelete").And.NotContain("Recycle Bin/HardDelete");
 
         //When the same label is staged again
@@ -330,7 +330,7 @@ public class StagedRemoveTests
         //Then: the RAW listing holds neither the entry nor a parked copy of it — the discard cleared the bin,
         // so the root path is free. Proven at the root as well as at a grouped path, because at the root the
         // bin child is what would have blocked the create.
-        var raw = await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
+        var raw = await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
         raw.Should().NotContain("RootRestage").And.NotContain("Recycle Bin/RootRestage");
 
         //When the same root label is staged again
@@ -346,7 +346,7 @@ public class StagedRemoveTests
             .And.Contain("\"ReplacedRecycledCopy\": false").And.NotContain("superseded");
         (await harness.StagedEntryPathsAsync()).Should().Contain("RootRestage");
         (await harness.ReadStagedValueAsync("RootRestage")).Should().Be("after-root-value");
-        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+        (await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
             .Should().NotContain("Recycle Bin/RootRestage");
     }
 
@@ -365,7 +365,7 @@ public class StagedRemoveTests
         })).Should().Contain("Staged into sandbox");
         (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootClash"))
             .Success.Should().BeTrue();
-        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+        (await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
             .Should().Contain("Recycle Bin/RootClash");
 
         //When the same root label is staged again through the tool
@@ -385,7 +385,7 @@ public class StagedRemoveTests
         // is the bin one — mutated, which is the honest cost of the removed repair, and loud rather than a wrong
         // success (the F12b anomaly these checks were written for).
         (await harness.StagedEntryPathsAsync()).Should().NotContain("RootClash");
-        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+        (await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
             .Should().NotContain("RootClash").And.Contain("Recycle Bin/RootClash");
 
         //Then: the error names the path and never the value — same as every other value-flow answer
@@ -411,22 +411,24 @@ public class StagedRemoveTests
 
         //Then: the removed copy parks under 'Recycle Bin/<title>' — the group path is lost, and the live
         // listing hides it
-        var raw = await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
+        var raw = await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null);
         raw.Should().Contain("Recycle Bin/Pinned").And.NotContain("Inbox/Pinned");
         (await harness.StagedEntryPathsAsync()).Should().NotContain("Inbox/Pinned"); // the live listing hides it
 
         //When the original path is asked for anyway
-        Func<Task> showParked = async () => await harness.Cli.ShowAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Pinned").ConfigureAwait(false);
+        var parked = await harness.Cli.ShowRawAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Pinned");
 
-        //Then: it does not resolve the parked copy — show exits 1 (verified against the real CLI)
-        await Assert.ThrowsAsync<KeePassXCCliException>(showParked);
+        //Then: it does not resolve the parked copy — show exits 1 (verified against the real CLI), and the
+        // failure text does not pretend the path exists
+        parked.Success.Should().BeFalse("a copy in the bin is not the live entry at its old path");
+        parked.StdOut.Should().BeEmpty("nothing was printed, so nothing was read");
 
         //When `rm` runs on the BIN path
         var purge = await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "Recycle Bin/Pinned");
 
         //Then: that call succeeds, and the copy is deleted for good — no path containing "Pinned" is left
         purge.Success.Should().BeTrue();
-        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+        (await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
             .Should().NotContain("Pinned"); // purged for good
 
         //When the original path is created again
@@ -444,7 +446,7 @@ public class StagedRemoveTests
             .Success.Should().BeTrue();
         (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootPinned"))
             .Success.Should().BeTrue();
-        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+        (await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
             .Should().Contain("Recycle Bin/RootPinned");
 
         //Then: a single-segment create at that title IS refused, and the answer has exactly the shape the
@@ -488,7 +490,7 @@ public class StagedRemoveTests
             .Success.Should().BeTrue();
 
         //Then: the copy is really there (a filtered listing would hide it — that silence proves nothing)
-        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+        (await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
             .Should().Contain("Recycle Bin/Guarded");
 
         //When `add` is asked for the ORIGINAL path while that copy sits in the bin
@@ -504,7 +506,7 @@ public class StagedRemoveTests
         //Then: and the two coexist — the entry is live and listed, and the bin copy is untouched. Nothing
         // purged it, because nothing was asked to.
         (await harness.StagedEntryPathsAsync()).Should().Contain("Inbox/Guarded");
-        (await harness.Cli.ListEntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
+        (await harness.Cli.EntryPathsAsync(harness.StagingPath, VaultHarness.StagingPassword, null))
             .Should().Contain("Recycle Bin/Guarded");
 
         //When the same leaf name is created in ANOTHER group while that copy is still parked, and the group

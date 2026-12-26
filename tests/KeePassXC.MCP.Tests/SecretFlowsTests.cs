@@ -239,7 +239,7 @@ public class SecretFlowsTests
 
         //Then: it really is AT THE ROOT — the raw recursive listing holds that exact path, and no group was
         // created to hold it (a group would appear as another path ending in the same title)
-        var raw = await h.Cli.ListEntryPathsAsync(h.StagingPath, VaultHarness.StagingPassword, null);
+        var raw = await h.Cli.EntryPathsAsync(h.StagingPath, VaultHarness.StagingPassword, null);
         raw.Should().Contain("root token");
         raw.Should().NotContain(p => p != "root token" && p.Contains("root token", StringComparison.Ordinal));
         (await h.StagedEntryPathsAsync()).Should().Contain("root token");

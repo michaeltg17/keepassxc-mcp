@@ -7,7 +7,7 @@ namespace KeePassXC.MCP.Tests;
 /// itself — the witness the suite did not have: nothing else here can say what a vault actually
 /// holds after a merge.
 ///
-/// Deliberately NOT built on <see cref="KeePassXC.MCP.Infra.KeePassXCCli"/>. That class is where the
+/// Deliberately NOT built on the application's keepassxc-cli runner. That class is where the
 /// rule "no server-side process holds a decrypted password field" lives, so an assertion about a
 /// value crossing the merge must not be measured with it: a mistake in how that class reads an
 /// attribute would then sit on both sides of the comparison and cancel out. <see cref="CliProbe"/>

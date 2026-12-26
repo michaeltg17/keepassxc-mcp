@@ -123,7 +123,7 @@ public class GeneratedValueThroughPromoteTests
         //Then: before the merge, the record's UUID is the staged entry's UUID exactly as keepassxc-cli
         // prints it (braces included). Established first so the claim below cannot be about two strings
         // that merely happen to match.
-        var stagedUuid = ShowParser.Parse(
+        var stagedUuid = TestCli.ParseShow(
             (await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, null, path)).StdOut).Uuid;
         stagedUuid.Should().NotBeEmpty();
         var rec = Assert.Single(TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records);
@@ -141,7 +141,7 @@ public class GeneratedValueThroughPromoteTests
 
         //Then: the merged entry in the main vault carries that same UUID — the merge is a move, not a
         // recreate, so the entry a record points at is still the entry in the vault.
-        var mainUuid = ShowParser.Parse(await h.ShowMainAsync(path)).Uuid;
+        var mainUuid = TestCli.ParseShow(await h.ShowMainAsync(path)).Uuid;
         mainUuid.Should().NotBeEmpty();
 
         //Then: and the record still points at it afterwards, still tagged `piped`. Since #44 removed the

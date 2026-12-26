@@ -97,11 +97,10 @@ public class PromoteCliTests
         window.Should().MatchRegex("Added:|Creating missing").And.Contain("Contract");
         // merge happened, attachment present with matching hash:
         (await h.MainHasEntryAsync("Inbox/Legal/Contract")).Should().BeTrue();
-        var show = ShowParser.Parse(await h.ShowMainAsync("Inbox/Legal/Contract"));
+        var show = TestCli.ParseShow(await h.ShowMainAsync("Inbox/Legal/Contract"));
         var att = Assert.Single(show.Attachments);
         att.Name.Should().Be("contract.pdf");
-        var (sha, _) = await StagingOps.HashStoredAttachmentAsync(
-            h.Config, h.Cli, h.MainPath, VaultHarness.MainPassword, null, "Inbox/Legal/Contract", "contract.pdf");
+        var (sha, _) = await h.Cli.HashStoredAttachmentAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/Legal/Contract", "contract.pdf");
         sha.Should().Be(expectedSha);
 
         // …and the flow is finished honestly: staging flushed, request consumed, state
@@ -269,7 +268,7 @@ public class PromoteCliTests
         // entry name because the honest line just above says "Recycle Bin" itself, and a terminal
         // window has one screen to compare against, not two streams.
         window.Should().NotContain("Undone");
-        (await h.Cli.ListEntryPathsAsync(h.MainPath, VaultHarness.MainPassword, null))
+        (await h.Cli.EntryPathsAsync(h.MainPath, VaultHarness.MainPassword, null))
             .Should().NotContain(p => p.Split('/').Contains("Recycle Bin"));
     }
 
@@ -309,7 +308,7 @@ public class PromoteCliTests
 
         //Then: the main vault's own tree (groups included, which the entry-only listing cannot see)
         // holds neither the scaffold nor a bin.
-        var tree = await h.Cli.ListTreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
+        var tree = await h.Cli.TreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
         tree.Should().NotContain("Services/").And.NotContain("Services/infra/");
         tree.Should().NotContain(p => p.Contains("Recycle Bin", StringComparison.Ordinal));
         tree.Should().NotContain(p => p.EndsWith("Gone", StringComparison.Ordinal));
@@ -333,7 +332,7 @@ public class PromoteCliTests
 
         //Then: the entry is in main, under the groups it was staged in.
         (await h.MainHasEntryAsync("Svcs/Deep/Token")).Should().BeTrue();
-        var tree = await h.Cli.ListTreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
+        var tree = await h.Cli.TreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
         tree.Should().Contain("Svcs/").And.Contain("Svcs/Deep/");
 
         //Then: nothing was pruned, and the run says so by not claiming it did.
@@ -376,7 +375,7 @@ public class PromoteCliTests
         // no Recycle Bin was created in it. A no-op, not a move and not a delete.
         (await h.MainHasEntryAsync("Services/infra/First")).Should().BeTrue();
         (await h.MainHasEntryAsync("Inbox/Second")).Should().BeTrue();
-        var tree = await h.Cli.ListTreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
+        var tree = await h.Cli.TreeLinesAsync(h.MainPath, VaultHarness.MainPassword, null);
         tree.Should().Contain("Services/infra/");
         tree.Should().NotContain(p => p.Contains("Recycle Bin", StringComparison.Ordinal));
     }
@@ -660,7 +659,7 @@ public class PromoteCliTests
             .And.Contain("Staging was NOT flushed");
         (await h.MainHasEntryAsync("Inbox/Vanishing")).Should().BeFalse();
         TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();        // request kept
-        var raw = await h.Cli.ListEntryPathsAsync(h.StagingPath, VaultHarness.StagingPassword, null);
+        var raw = await h.Cli.EntryPathsAsync(h.StagingPath, VaultHarness.StagingPassword, null);
         raw.Should().Contain(p => p.Contains("Vanishing"));          // staging kept (entry sits parked)
     }
 
@@ -689,7 +688,7 @@ public class PromoteCliTests
         exit2.Should().Be(WindowExit.Merged);
 
         //Then: the merge is safe and BOTH survive — the GUI edit and the newly promoted entry
-        var show = ShowParser.Parse(await h.ShowMainAsync("Inbox/First"));
+        var show = TestCli.ParseShow(await h.ShowMainAsync("Inbox/First"));
         show.Notes.Should().Contain("edited in the GUI after promote");   // external edit survives the merge
         (await h.MainHasEntryAsync("Inbox/Second")).Should().BeTrue();    // and the new content landed
     }
@@ -843,8 +842,7 @@ public class PromoteCliTests
         //Then: the finding is real, not a reporting artifact — the bytes that reached the main vault are the
         // new ones, which is exactly why the recorded hash no longer matches. `merge` has already written,
         // so this failure cannot be rolled back; the contract is that everything else is kept.
-        var (mergedSha, mergedSize) = await StagingOps.HashStoredAttachmentAsync(
-            h.Config, h.Cli, h.MainPath, VaultHarness.MainPassword, null, "Inbox/Legal/Revised", recorded.Name);
+        var (mergedSha, mergedSize) = await h.Cli.HashStoredAttachmentAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox/Legal/Revised", recorded.Name);
         mergedSize.Should().Be(new FileInfo(replacement).Length);
         mergedSha.Should().NotBe(recorded.Sha256);
 
@@ -880,7 +878,7 @@ public class PromoteCliTests
         //Then: the entry did merge (it exists in main) and it has no attachment there — the human is told
         // about the difference instead of finding out later.
         (await h.MainHasEntryAsync("Inbox/Legal/Emptied")).Should().BeTrue();
-        ShowParser.Parse(await h.ShowMainAsync("Inbox/Legal/Emptied")).Attachments.Should().BeEmpty();
+        TestCli.ParseShow(await h.ShowMainAsync("Inbox/Legal/Emptied")).Attachments.Should().BeEmpty();
 
         //Then: and again, staging and the request survive the failed verification.
         (await h.StagedEntryPathsAsync()).Should().Contain("Inbox/Legal/Emptied");

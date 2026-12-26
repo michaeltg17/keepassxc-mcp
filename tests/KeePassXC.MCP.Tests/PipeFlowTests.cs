@@ -235,7 +235,7 @@ public class PipeFlowTests
         using var h = await VaultHarness.CreateAsync();
         var secret = "pipe-space-" + Guid.NewGuid().ToString("n");
         var added = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Docker UI", new Secret(secret), "root-level entry, spaced name", "svc-user", "https://example.test");
+            "Docker UI", secret, "root-level entry, spaced name", "svc-user", "https://example.test");
         Assert.True(added.Success, added.FailureSummary);
 
         using var reader = ClipboardHarness.StartReader(h, ["a"]);

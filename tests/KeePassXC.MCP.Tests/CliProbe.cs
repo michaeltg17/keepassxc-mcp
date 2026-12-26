@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using KeePassXC.MCP.Infra;
 
 namespace KeePassXC.MCP.Tests;
 
@@ -23,7 +22,7 @@ public static class CliProbe
         {
             try
             {
-                var result = new KeePassXCCli(candidate).RunAsync(["--version"]).GetAwaiter().GetResult();
+                var result = new TestCli(candidate).RunAsync(["--version"]).GetAwaiter().GetResult();
                 if (result.Success) return candidate;
             }
             catch (Exception)

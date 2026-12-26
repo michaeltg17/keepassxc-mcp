@@ -18,7 +18,7 @@ public class ReaderTests
         const string secret = "reader-entry-secret-42";
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
         var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Inbox/ReaderEntry", new Secret(secret), "reader notes", "svc-user", "https://example.test");
+            "Inbox/ReaderEntry", secret, "reader notes", "svc-user", "https://example.test");
         Assert.True(add.Success, add.FailureSummary);
 
         // and: a reader window, unlocked by the master password typed once at its prompt
@@ -83,7 +83,7 @@ public class ReaderTests
         const string secret = "reader-summary-secret-77";
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
         var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Inbox/SummaryEntry", new Secret(secret), "summary notes", "svc-user", "https://example.test");
+            "Inbox/SummaryEntry", secret, "summary notes", "svc-user", "https://example.test");
         Assert.True(add.Success, add.FailureSummary);
 
         using var window = await PtyTerminal.StartAsync(h, "reader", PtyTerminal.Render.Rich);
@@ -267,7 +267,7 @@ public class ReaderTests
         const string secret = "reader-interrupted-secret-11";
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
         var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Inbox/Interrupted", new Secret(secret), "reader notes", "svc-user", "https://example.test");
+            "Inbox/Interrupted", secret, "reader notes", "svc-user", "https://example.test");
         Assert.True(add.Success, add.FailureSummary);
 
         using var window = await PtyTerminal.StartReaderAsync(h);
@@ -697,7 +697,7 @@ public class ReaderTests
         const string secret = "fifth-attempt-secret-7";
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
         Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Inbox/FifthTry", new Secret(secret), "notes", "svc-user", null)).Success);
+            "Inbox/FifthTry", secret, "notes", "svc-user", null)).Success);
         var get = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/FifthTry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(get.Ok, get.Error);
         get.Output.Should().Contain("FifthTry").And.NotContain(secret);
@@ -719,7 +719,7 @@ public class ReaderTests
         const string secret = "killed-window-secret-3";
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
         Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Inbox/Gone", new Secret(secret), "notes", "svc-user", null)).Success);
+            "Inbox/Gone", secret, "notes", "svc-user", null)).Success);
 
         using var window = await PtyTerminal.StartReaderAsync(h);
         await window.OpenReaderSessionAsync(h);
@@ -777,7 +777,7 @@ public class ReaderTests
         const string secret = "idle-window-secret-11";
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
         Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
-            "Inbox/IdleEntry", new Secret(secret), "idle notes", "svc-user", null)).Success);
+            "Inbox/IdleEntry", secret, "idle notes", "svc-user", null)).Success);
         h.WriteConfigFile(h.Config with { ReaderIdleMinutes = configuredIdleMinutes });
 
         using var window = await PtyTerminal.StartReaderAsync(h);

@@ -4,9 +4,9 @@ using KeePassXC.MCP.Tools;
 
 namespace KeePassXC.MCP.Tests;
 
-/// <summary>KeePassXCCli wrapper integration tests against throwaway kdbx databases —
+/// <summary>The keepassxc-cli behaviour this whole suite stands on, measured against throwaway kdbxs —
 /// the spike's guarantees (stdin passwords, keyfile combo, attachment round-trip) as tests.</summary>
-public class KeePassXCCliTests
+public class CliBehaviourTests
 {
     [RequiresCliFact]
     public async Task DbCreate_Then_ListAndAddEntry_ShowRoundTrip()
@@ -17,7 +17,6 @@ public class KeePassXCCliTests
 
         //When a nested group and an entry with multi-line notes are created through
         // the CLI wrapper (password on stdin, never on the command line)
-        await h.Staging.EnsureStagingAsync();
         await h.Cli.EnsureGroupAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Nested");
         var add = await h.Cli.AddEntryAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Nested/Alpha", "line one\nline two");
         Assert.True(add.Success, add.FailureSummary);
@@ -28,7 +27,7 @@ public class KeePassXCCliTests
 
         // …and `show` round-trips: title exact, notes exactly as written, lines intact
         var show = await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, null, "Inbox/Nested/Alpha");
-        var parsed = ShowParser.Parse(show.StdOut);
+        var parsed = TestCli.ParseShow(show.StdOut);
         parsed.Title.Should().Be("Alpha");
         parsed.Notes.Should().Be("line one\nline two");
     }
@@ -89,11 +88,10 @@ public class KeePassXCCliTests
         //Then: main holds the entry, its attachment is intact — exactly one, right name —
         // and re-hashing what is STORED in main matches the hash staged promised
         (await h.MainHasEntryAsync(entry)).Should().BeTrue();
-        var show = ShowParser.Parse(await h.ShowMainAsync(entry));
+        var show = TestCli.ParseShow(await h.ShowMainAsync(entry));
         var stored = Assert.Single(show.Attachments);
         stored.Name.Should().Be("doc.pdf");
-        var (sha, size) = await StagingOps.HashStoredAttachmentAsync(
-            h.Config, h.Cli, h.MainPath, VaultHarness.MainPassword, h.MainHasKeyfile ? h.KeyfilePath : null, entry, "doc.pdf");
+        var (sha, size) = await h.Cli.HashStoredAttachmentAsync(h.MainPath, VaultHarness.MainPassword, h.MainHasKeyfile ? h.KeyfilePath : null, entry, "doc.pdf");
         sha.Should().Be(attachments[0].Sha256);
         size.Should().Be(2048);
     }
@@ -111,7 +109,7 @@ public class KeePassXCCliTests
         noKeyfile.Success.Should().BeFalse();
 
         //When both credentials arrive in ONE invocation
-        var ls = await h.Cli.ListEntryPathsAsync(h.MainPath, VaultHarness.MainPassword, h.KeyfilePath);
+        var ls = await h.Cli.EntryPathsAsync(h.MainPath, VaultHarness.MainPassword, h.KeyfilePath);
 
         //Then: it opens — the empty listing succeeds and really is empty
         ls.Should().BeEmpty();
@@ -131,7 +129,7 @@ public class KeePassXCCliTests
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "EmptyGroup");
 
         //When the flat recursive listing is parsed
-        var paths = await h.Cli.ListEntryPathsAsync(h.MainPath, VaultHarness.MainPassword, null);
+        var paths = await h.Cli.EntryPathsAsync(h.MainPath, VaultHarness.MainPassword, null);
 
         //Then: the real entry is there and no sentinel ever looks like an entry
         paths.Should().Contain("Keep/Me").And.NotContain(p => p.Contains("[empty]"));
@@ -157,7 +155,7 @@ public class KeePassXCCliTests
             """;
 
         //When it is parsed
-        var parsed = ShowParser.Parse(raw);
+        var parsed = TestCli.ParseShow(raw);
 
         //Then: the title is exact, the notes keep their lines and indentation, and both attachments
         // survive in order with their sizes

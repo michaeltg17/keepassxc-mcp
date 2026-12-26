@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using KeePassXC.MCP.Infra;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 

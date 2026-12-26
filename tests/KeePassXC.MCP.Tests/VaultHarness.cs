@@ -25,8 +25,13 @@ internal sealed class VaultHarness : IDisposable
     // is closing.
     internal TestFiles Paths { get; }
     public VaultConfig Config { get; }
-    public KeePassXCCli Cli { get; }
-    public StagingMaintenance Staging { get; }
+
+    /// <summary>keepassxc-cli as a child THIS project starts, with its argv spelled out in
+    /// <see cref="TestCli"/> — the fixtures and the witnesses of the suite go through here, never through
+    /// the application's own CLI runner (#95). A test reading a vault after a merge with the class that
+    /// performs merges would cancel out its own mistakes.</summary>
+    public TestCli Cli { get; }
+
     public string AttachmentsSourceDir { get; }
 
     public static async Task<VaultHarness> CreateAsync(bool mainWithKeyfile = false)
@@ -50,13 +55,22 @@ internal sealed class VaultHarness : IDisposable
         AttachmentsSourceDir = Path.Combine(dir, "files");
         Directory.CreateDirectory(AttachmentsSourceDir);
         Paths = new TestFiles(dir);
-        Cli = new KeePassXCCli(CliProbe.Path);
-        Staging = new StagingMaintenance(Cli, ConfigPlaceholder);
+        Cli = new TestCli(CliProbe.Path);
+        ProductCli = new KeePassXCCli(CliProbe.Path);
+        ProductStaging = new StagingMaintenance(ProductCli, ConfigPlaceholder);
         Config = ConfigPlaceholder;
         if (MainHasKeyfile) File.WriteAllText(KeyfilePath, GenerateXmlKeyfileContents());
     }
 
     public bool MainHasKeyfile { get; }
+
+    /// <summary>The last two places this project calls the application's keepassxc-cli runner and staging
+    /// helpers: <see cref="StageAsync"/> and <see cref="RecordPromotionRequestAsync"/> below. "Stage an entry"
+    /// is one add-vs-collision decision and a snapshot of a kdbx, neither of which this project should
+    /// re-implement; #95's next commit replaces both with the tool call an agent makes, after which nothing
+    /// in the test project names a type inside the application.</summary>
+    private KeePassXCCli ProductCli { get; }
+    private StagingMaintenance ProductStaging { get; }
 
     private VaultConfig ConfigPlaceholder => new(
         MainVaultPath: MainPath,
@@ -82,7 +96,7 @@ internal sealed class VaultHarness : IDisposable
 
     public async Task<(string EntryPath, List<(string Name, string Sha256, long Size)> Attachments)> StageAsync(string group, string title, string notes, params string[] attachmentSourcePaths)
     {
-        var receipt = await StagingOps.StageEntryAsync(Config, Cli, Staging, group, title, notes, attachmentSourcePaths).ConfigureAwait(false);
+        var receipt = await StagingOps.StageEntryAsync(Config, ProductCli, ProductStaging, group, title, notes, attachmentSourcePaths).ConfigureAwait(false);
         return (receipt.Entry, receipt.Attachments.Select(a => (a.Name, a.Sha256, a.Bytes)).ToList());
     }
 
@@ -96,7 +110,7 @@ internal sealed class VaultHarness : IDisposable
     /// real server process is the next step of #95.</summary>
     public async Task<TestProtocol.TestPendingRequest> RecordPromotionRequestAsync()
     {
-        var snapshot = await StagingOps.SnapshotStagingAsync(Config, Cli, Staging).ConfigureAwait(false);
+        var snapshot = await StagingOps.SnapshotStagingAsync(Config, ProductCli, ProductStaging).ConfigureAwait(false);
         TestProtocol.WriteJson(Paths.PendingFile, new TestProtocol.TestPendingRequest
         {
             Version = 1,
@@ -192,7 +206,25 @@ internal sealed class VaultHarness : IDisposable
     public async Task<bool> MainHasEntryAsync(string entryPath) =>
         (await Cli.ShowRawAsync(MainPath, MainPassword, MainHasKeyfile ? KeyfilePath : null, entryPath).ConfigureAwait(false)).Success;
 
-    public async Task<IReadOnlyList<string>> StagedEntryPathsAsync() => await Staging.ListEntryPathsAsync().ConfigureAwait(false);
+    /// <summary>The entries a staging file holds — every entry except the ones its Recycle Bin parks. That
+    /// exclusion is the application's rule about what "staged" means (a discarded entry is not staged, and a
+    /// merge never delivers it), and the cases that pin that rule drive <c>vault_list_staged</c> and the
+    /// discard flow. The harness repeats it here so that a test asking "is it still staged?" asks about the
+    /// live listing; <see cref="StagedEntryPathsIncludingBinAsync"/> is the raw view for the cases that need it.</summary>
+    public async Task<IReadOnlyList<string>> StagedEntryPathsAsync()
+    {
+        var all = await Cli.EntryPathsAsync(StagingPath, StagingPassword, null).ConfigureAwait(false);
+        return all.Where(p => !IsRecycled(p)).ToList();
+    }
+
+    /// <summary>The same listing with the Recycle Bin's copies left in.</summary>
+    public Task<IReadOnlyList<string>> StagedEntryPathsIncludingBinAsync() =>
+        Cli.EntryPathsAsync(StagingPath, StagingPassword, null);
+
+    /// <summary>A path inside the staging database's Recycle Bin. keepassxc-cli names that group this; the
+    /// listing shows no group UUID, so the name is the only thing to compare.</summary>
+    private static bool IsRecycled(string path) =>
+        path.StartsWith("Recycle Bin/", StringComparison.OrdinalIgnoreCase);
 
     public static string ServerExePath => Path.Combine(
         AppContext.BaseDirectory, "serverapp",
