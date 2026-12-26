@@ -44,14 +44,15 @@ tar -C "$SRC" --exclude=./.git --exclude=./wiki --exclude=./TestResults -cf - . 
 # into a Linux build is exactly the "silently tested a stale binary" trap, and `find` states the
 # intent without depending on how this tar version matches exclude patterns.
 find "$WORK" -type d \( -name bin -o -name obj \) -prune -exec rm -rf {} +
-# A Linux checkout of this repo is LF — the blobs are LF (`git ls-files --eol` reports i/lf) and a Linux
-# runner has no autocrlf — while a local run mounts the Windows working tree, which is CRLF (this repo is
-# worked on with core.autocrlf=true). So without this, the copy above hands a Linux compiler a tree no CI
-# leg ever builds, and #61 made that visible: the formatter compares the line break it finds in a comment's
-# trivia with Environment.NewLine, so a comment at the end of a line inside a multi-line construct is an
-# IDE0055 finding on a CRLF copy in a Linux build and clean on both gate legs. Measured: 10 such sites
-# (ClipboardHarness.cs, StatusModeTests.cs), same bytes otherwise — after stripping the CRs the same tree
-# builds with 0 errors. This is what a Linux checkout would do, and on CI it matches nothing.
+# A Linux checkout of this repo is LF, and since the `.gitattributes` default (`* text=auto eol=lf`, #94)
+# so is a Windows one — for any clone made from that commit on. A working tree older than it, or one a tool
+# rewrote with CRLF, still arrives here with CR bytes, and then the copy above hands a Linux compiler a tree
+# no CI leg builds: the formatter compares the line break it finds in a comment's trivia with
+# Environment.NewLine, so a comment at the end of a line inside a multi-line construct is an IDE0055 finding
+# on a CRLF copy in a Linux build and clean on both gate legs. Measured: 10 such sites (ClipboardHarness.cs,
+# StatusModeTests.cs), same bytes otherwise — after stripping the CRs the same tree builds with 0 errors. This
+# is what a Linux checkout does; on CI it matches nothing, and from a fresh clone it matches nothing locally
+# either, which is the point of the attribute rather than this line.
 find "$WORK" -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.props' -o -name '*.slnx' \) \
     -exec sed -i 's/\r$//' {} +
 

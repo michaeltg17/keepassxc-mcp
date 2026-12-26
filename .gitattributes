@@ -1,5 +1,33 @@
-# Shell scripts stay LF in the working tree, not just in the blob. This repo is worked on from
-# Windows (core.autocrlf=true), and `ci/Dockerfile.test` COPIES the working-tree
-# ci/test-in-container.sh into the image: a CRLF shebang there fails to exec inside Linux with
-# an error that says nothing about line endings. install.sh is the same hazard for users.
-*.sh text eol=lf
+# Line endings are a decision of this repository, not of the machine that cloned it (specs/git.md §1):
+# the blobs are LF and the checkout is LF too, on Windows included. `core.autocrlf` is a per-machine
+# setting, and depending on it is what let a Windows working tree put CRLF in front of a Linux compiler.
+# That combination produced the ten IDE0055 findings #61 chased — reported only by a local container run,
+# where the bind-mounted tree carried its Windows endings while the compiler expected its own — and #61
+# wrote it down as a property of the leg. It is not: it is a property of the clone, and this line is
+# where the repository stops delegating that to whoever ran `git clone`.
+
+* text=auto eol=lf
+
+# The member-level hunk headers are worth one line, and this is that line — measured on git 2.54.0 in a
+# scratch repo, editing a line inside a method: with only the default above, `git diff` labels the hunk
+# `@@ -11 +11 @@ internal sealed class Greeter`; with this line, `@@ -11 +11 @@ public string Greet()`. So
+# the C# driver is not selected by pathname on its own (`git check-attr diff -- Greeter.cs` reports
+# `unspecified` until the line exists), which is worth knowing because specs/git.md describes these drivers
+# as built in and needing no configuration — the driver is built in, the selection is not. Pushed back
+# upstream: https://github.com/michaeltg17/specs/issues/1
+*.cs text diff=csharp
+
+# The default covers the hazard this file used to carry its own line for: `install.sh` and
+# `ci/test-in-container.sh` leave this repository inside a Linux container, where a CRLF shebang fails to
+# exec with an error that never mentions line endings. Under `eol=lf` that `*.sh` pin became a no-op, and
+# git.md asks for only the lines that change the default — so the line is gone and this comment is what
+# keeps the reason.
+
+# Deliberately not pinned, with the reason so the next reader does not "fix" it:
+#   *.slnx — git.md pins `.sln` because Visual Studio rewrites that format with fixed endings. Nothing
+#     rewrites `KeePassXC.MCP.slnx` on a schedule, and under `text=auto` either spelling normalizes to
+#     the same LF blob, so a pin there trades one flip for another — the same reasoning git.md gives for
+#     not pinning `.csproj`.
+#   binary — no binary file is committed here (`git ls-files --eol` reports no `i/-text` path), and git.md
+#     says a catalogue of formats the repository does not contain is unenforceable: add the entry when the
+#     format appears.

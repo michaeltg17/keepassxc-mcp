@@ -49,13 +49,18 @@ one, say why where the next reader will hit it.
   test harness) is for. Formatting drift is not hand-edited: `dotnet format whitespace KeePassXC.MCP.slnx`
   settles it, and the case-block indentation this repo asked for is what makes that command settle instead of
   churning 341 findings.
-  One trap here is about the *legs*, not the code, and it will look like ten defects: the formatter compares a
-  line break it finds inside multi-line trivia with its own `Environment.NewLine`, so a trailing comment
-  continued on the next line is an `IDE0055` error **only** when the file's endings and the compiler's
-  disagree — which is only ever a local container run, because it bind-mounts a CRLF working tree in front of a
-  Linux compiler while every CI checkout is LF (`git ls-files --eol` reports `i/lf`). The container normalizes
-  its own copy for exactly that reason (`ci/test-in-container.sh`); do not "fix" those sites and do not add an
-  exemption for them.
+  One trap here is about the *tree*, not the code, and it looks like ten defects: the formatter compares a
+  line break it finds inside multi-line trivia with the line ending it believes the file uses, so a trailing
+  comment continued on the next line is an `IDE0055` error whenever those two disagree — **in either
+  direction**. #61 met one direction (a bind-mounted CRLF working tree in front of a Linux compiler, exactly
+  10 sites, which is why `ci/test-in-container.sh` normalizes its copy); #94 measured the other one, and it
+  is the reason the tree now decides its own endings: with `.gitattributes` (`* text=auto eol=lf`) a fresh
+  Windows clone is LF like every other checkout, and an LF tree in front of a Windows compiler reported
+  those same 10 sites — 20 log lines — until `.editorconfig` said `end_of_line = lf`. With that line the
+  same build reports 0. Do not "fix" those sites and do not add an exemption for them; the answer is the
+  pair, and both halves are in the tree. One cost, so it is not a surprise: a working tree older than that
+  `.gitattributes` commit is still CRLF and hits the same 20 lines until it is re-checked out — the
+  checkout asking to be converged, not a defect.
 - Merging a PR that bumps `<Version>` in `src/KeePassXC.MCP/KeePassXC.MCP.csproj`
   publishes the GitHub Release automatically. **Only bump the version when a real
   release is intended** — it changes shipped binaries, not workflow files.

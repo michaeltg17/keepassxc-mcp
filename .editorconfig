@@ -1,5 +1,11 @@
 root = true
 
+# The line endings this repository uses, stated where a tool can read them. `.gitattributes` decides what
+# the checkout contains (#94, specs/git.md §1); this line is the only way to tell the compiler the same
+# thing, and the IDE0055 note further down is what it costs to leave it untold.
+[*]
+end_of_line = lf
+
 # #57 (parent #51): the analyzer wave, on purpose. Directory.Build.props turns the analyzers on; this
 # file says what each finding is worth. Two rules this file lives by:
 #
@@ -66,13 +72,28 @@ csharp_indent_case_contents_when_block = false
 # One more thing this rule taught the people who turned the gate on (#61), recorded here because it looked
 # like 10 new defects in the tree and is none: a comment at the end of a line inside a multi-line construct
 # — a trailing comment continued on the next line, or one sitting between the arguments of a call or the
-# links of an assertion chain — is an IDE0055 finding when the file's line endings and the compiler's
-# disagree, because the formatter compares that break with its own `Environment.NewLine`. That combination
-# only occurs in a local Linux container run: the blobs in this repo are LF (`git ls-files --eol` reports
-# i/lf), each CI leg checks out its own endings, and only a bind-mounted Windows working tree (CRLF,
-# core.autocrlf=true) puts CRLF in front of a Linux compiler. Measured: exactly 10 sites, the same build
-# with the copy's CRs stripped reports 0 errors. The container now normalizes its copy the way a Linux
-# checkout does — the step and its reason are in ci/test-in-container.sh — so this needs no exemption.
+# links of an assertion chain — is an IDE0055 finding when the file's line endings and the line ending the
+# formatter expects disagree, because it compares that break with the one it believes the file uses.
+#
+# #61 met one direction of it: a bind-mounted CRLF working tree in front of a Linux compiler. Exactly 10
+# sites (ClipboardHarness.cs, StatusModeTests.cs), and 0 with the CRs stripped — which is why
+# ci/test-in-container.sh normalizes its copy.
+#
+# The other direction is what `end_of_line = lf` at the top of this file is for, and it was measured before
+# that line was written, not assumed: once `.gitattributes` decides the checkout instead of each machine's
+# `core.autocrlf` (#94), a Windows clone is LF like every other one, and an LF tree in front of a Windows
+# compiler reports those same 10 sites — 20 log lines, `ClipboardHarness.cs` 108/109/138/139/203/204/205 and
+# `StatusModeTests.cs` 131/132/133, the same sites #61 measured on the Linux side — in a cold release build
+# in a fresh clone of the commit. With `end_of_line = lf` present that same build reports 0. Neither spelling
+# is a defect; the formatter has to be told which one this repository uses, and `end_of_line` is the only
+# place it can be told. git.md is right that this line changes nothing about what git stores or checks out —
+# the attribute does that, and a tree with only this line is still per-machine — which is exactly why both
+# are present: one decides the file, this one informs the compiler.
+#
+# The one cost, stated where it will be hit: a working tree older than that `.gitattributes` commit is still
+# CRLF, and it now meets the same 20 lines (measured: CR bytes put back into 96 `.cs` files, same build,
+# exit 1). That is the file asking to be re-checked out, not a defect in the code — `git checkout -- .` after
+# the tracked files are removed is enough, and a fresh clone never sees it.
 
 # A guard that returns is written as `if (…) return …;`, not as a ternary. This is the shape the exit-code
 # contracts are written in — PromotionRun.cs and Reader.cs both say in their own doc comments that every way
