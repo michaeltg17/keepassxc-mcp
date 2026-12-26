@@ -27,7 +27,7 @@ public class MergeUuidStabilityTests
 
         //Then: the merged entry in MAIN keeps the exact same UUID — SPEC.md open question 1 confirmed,
         // and the provenance sidecar's corroborating UUID key survives promote
-        window.ExitCode.Should().Be((int)Promoter.Exit.Ok);
+        window.ExitCode.Should().Be(WindowExit.Merged);
 
         var mainShow = ShowParser.Parse(await h.ShowMainAsync("Inbox/UuidCheck"));
         mainShow.Uuid.Should().Be(stagingShow.Uuid);

@@ -37,10 +37,10 @@ public class SecretFlowsTests
         //Then: provenance records it as generated and names the entry by path and UUID only. It used to
         // store sha256 of this exact value, which proved nothing to anyone who could not re-read the
         // vault; identity and origin are what the audit actually acts on.
-        var prov = ProvenanceStore.Load(h.Paths);
+        var prov = TestProtocol.ReadProvenance(h.Paths.ProvenanceFile);
         var rec = Assert.Single(prov.Records);
         rec.Path.Should().Be("Svcs/generated");
-        rec.Origin.Should().Be(Origin.Generated);
+        rec.Origin.Should().Be("generated");
         rec.Uuid.Should().NotBeNullOrEmpty();
 
         //Then: the main vault is untouched — staging is the only thing this verb writes
@@ -85,9 +85,9 @@ public class SecretFlowsTests
         //Then: provenance tags the flow honestly as `piped` — no rotation prompt needed, because no
         // model ever saw it. The tag is the finding; the record keeps no hash of the value to check
         // against later.
-        var prov = ProvenanceStore.Load(h.Paths);
+        var prov = TestProtocol.ReadProvenance(h.Paths.ProvenanceFile);
         var rec = Assert.Single(prov.Records);
-        rec.Origin.Should().Be(Origin.Piped);
+        rec.Origin.Should().Be("piped");
         rec.Uuid.Should().NotBeNullOrEmpty();
     }
 
@@ -171,9 +171,9 @@ public class SecretFlowsTests
             //Then: provenance tags the honest channel — and the user's file is left exactly as it was.
             // This is the channel where a length in the receipt used to be REAL (the other two echoed the
             // caller's own argument), so its absence is asserted on the output above, not here.
-            var prov = ProvenanceStore.Load(h.Paths);
+            var prov = TestProtocol.ReadProvenance(h.Paths.ProvenanceFile);
             var rec = Assert.Single(prov.Records);
-            rec.Origin.Should().Be(Origin.Imported);
+            rec.Origin.Should().Be("imported-from-file");
             rec.Uuid.Should().NotBeNullOrEmpty();
             (await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be(value + "\n");
         }
@@ -201,7 +201,7 @@ public class SecretFlowsTests
 
             //Then: no half-written state — nothing staged, no provenance record
             (await h.StagedEntryPathsAsync()).Should().BeEmpty();
-            ProvenanceStore.Load(h.Paths).Records.Should().BeEmpty();
+            TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records.Should().BeEmpty();
         }
         finally { File.Delete(multi); }
     }
@@ -216,7 +216,7 @@ public class SecretFlowsTests
         //Then: exit 1 with a clear reason — and an empty provenance store, not a half-written record
         exit.Should().Be(1);
         stderr.Should().Contain("Empty stdin");
-        ProvenanceStore.Load(h.Paths).Records.Should().BeEmpty();
+        TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records.Should().BeEmpty();
     }
 
     [RequiresCliFact]
@@ -260,9 +260,7 @@ public class SecretFlowsTests
         (await RunVerbAsync(h, null, "generate", "--label", "Svcs/one")).Exit.Should().Be(0);
         (await RunVerbAsync(h, "v\n", "stage", "--label", "Svcs/two")).Exit.Should().Be(0);
 
-        var prov = ProvenanceStore.Load(h.Paths);
-        prov.Upsert("Svcs/exposed", null, Origin.SeenByModel);
-        prov.Save(h.Paths);
+        TestProtocol.SeedProvenance(h.Paths, ("Svcs/exposed", null, "seen-by-model"));
 
         //When `audit` is run
         var (exit, stdout, _) = await RunVerbAsync(h, null, "audit");
@@ -313,20 +311,21 @@ public class SecretFlowsTests
         stdout.Should().Contain("Old/from-before").And.Contain("seen-by-model")
             .And.Contain("exposed to a model: 1");
 
-        //When any later flow writes the ledger again — Upsert-by-path + Save is what every ingest
-        // flow does, so this is the ordinary next write, not a special repair path
-        var store = ProvenanceStore.Load(h.Paths);
-        store.Upsert("Old/from-before", "11111111-2222-4333-8444-555555555555", Origin.Generated);
-        store.Save(h.Paths);
+        //When the ordinary next flow writes the ledger for that very entry — `generate` is what an agent or a
+        // person uses, and it records an origin of its own, so this is the real next write and not a repair path
+        (await RunVerbAsync(h, null, "generate", "--label", "Old/from-before")).Exit.Should().Be(0);
 
-        //Then: still one record for that path, its identity and its original creation time intact —
-        // an upsert that could not read the old file would have written a fresh row and lost the history
-        var rec = Assert.Single(ProvenanceStore.Load(h.Paths).Records);
+        //Then: still one record for that path, and its original creation time intact — an upsert that could not
+        // read the old file would have written a fresh row and lost the whole history of it.
+        var rec = Assert.Single(TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records);
         rec.Path.Should().Be("Old/from-before");
-        rec.Origin.Should().Be(Origin.Generated, "the rotation is the tag change; nothing else records it");
-        rec.Uuid.Should().Be("11111111-2222-4333-8444-555555555555");
+        rec.Origin.Should().Be("generated", "the new flow is the tag change; nothing else records it");
         rec.CreatedAtUtc.Should().Be(new DateTimeOffset(2026, 1, 5, 9, 0, 0, TimeSpan.Zero),
             "the timestamps an older version wrote are still read back");
+        // The uuid is deliberately not pinned by this case: `generate` wrote a new entry into the vault, so the
+        // row now carries that entry's identity. Requiring the old uuid here would claim a merge-style identity
+        // that no flow promises; the uuid-to-entry agreement is what MergeUuidStabilityTests measures.
+        rec.Uuid.Should().NotBeNullOrWhiteSpace("a tracked record names the entry it describes");
 
         //Then: the value hashes are gone from the file — ignored on load, simply not written again
         var raw = await File.ReadAllTextAsync(h.Paths.ProvenanceFile, TestContext.Current.CancellationToken);

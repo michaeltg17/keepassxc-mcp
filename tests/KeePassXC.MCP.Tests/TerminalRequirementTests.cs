@@ -82,7 +82,7 @@ public class TerminalRequirementTests
             //Given a bare config and no vault: this is a preflight question, and it is asked before any
             // vault is opened, so reaching it is proof that no vault was needed.
             var (dir, configFile) = BareConfig();
-            var paths = new ConfigPaths(dir, configFile);
+            var paths = new TestFiles(dir);
 
             //When the mode is started as a shell starts it for someone who typed `2>log.txt` — that real
             // terminal in front of it (a pty: the human is genuinely there and could answer), its narration

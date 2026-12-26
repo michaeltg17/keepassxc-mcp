@@ -272,9 +272,7 @@ public class ConsoleUiTests
     {
         //Given one seen-by-model record (the audit's reason to exist)
         using var h = await VaultHarness.CreateAsync();
-        var prov = ProvenanceStore.Load(h.Paths);
-        prov.Upsert("Svcs/Exposed", null, Origin.SeenByModel);
-        prov.Save(h.Paths);
+        TestProtocol.SeedProvenance(h.Paths, ("Svcs/Exposed", null, "seen-by-model"));
 
         //When `audit` runs forced-rich
         var (exit, stdout, _) = await RunAsync(h, rich: true, "audit");
@@ -283,7 +281,7 @@ public class ConsoleUiTests
         // and the remedy wording — content-level only, never secret values.
         exit.Should().Be(0);
         Content(stdout).Should().Contain("tracked secrets: 1")
-            .And.Contain("Svcs/Exposed").And.Contain(Origin.SeenByModel).And.Contain("rotate or dismiss");
+            .And.Contain("Svcs/Exposed").And.Contain("seen-by-model").And.Contain("rotate or dismiss");
     }
 
     [RequiresPtyFact]
@@ -302,7 +300,7 @@ public class ConsoleUiTests
 
         //Then: the merge still works end to end
         window.WaitForExit(120_000).Should().BeTrue();
-        window.ExitCode.Should().Be((int)Promoter.Exit.Ok);
+        window.ExitCode.Should().Be(WindowExit.Merged);
         (await h.MainHasEntryAsync("Inbox/ThemedPromote")).Should().BeTrue();
         (await h.StagedEntryPathsAsync()).Should().BeEmpty();
 

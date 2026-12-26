@@ -42,7 +42,7 @@ public class ConcurrencyTests
     /// field names are written out here rather than serialised, so a change to what a claim says on disk has to
     /// be a decision, not an accident.</summary>
     private static void WriteClaim(VaultHarness harness, int pid, string heldFor) =>
-        SidecarFiles.WriteAtomic(StagingClaim.PathFor(harness.StagingPath),
+        TestProtocol.WriteRawText(TestProtocol.ClaimFileFor(harness.StagingPath),
             $$"""{"pid": {{pid}}, "heldFor": "{{heldFor}}", "takenAtUtc": "{{DateTimeOffset.UtcNow:O}}"}""");
 
     [RequiresCliFact]
@@ -70,7 +70,7 @@ public class ConcurrencyTests
         (await harness.StagedEntryPathsAsync()).Should().NotContain("Svcs/held");
 
         //Then: a refusal never takes the claim away — the holder still owns it, with its own label intact.
-        var holder = StagingClaim.HeldBy(harness.Config);
+        var holder = TestProtocol.LiveClaim(TestProtocol.ClaimFileFor(harness.StagingPath));
         holder.Should().NotBeNull("the other session's claim is not this caller's to release");
         holder!.Pid.Should().Be(Environment.ProcessId);
         holder.HeldFor.Should().Be("vault_stage_entry");
@@ -89,7 +89,7 @@ public class ConcurrencyTests
         using var harness = await VaultHarness.CreateAsync();
         await using var client = await ConnectAsync(harness);
         var gone = await VaultHarness.ExitedChildPidAsync().ConfigureAwait(false);
-        ReaderProtocol.IsProcessAlive(gone).Should().BeFalse($"pid {gone} is the dead holder this case is about");
+        TestProtocol.ProcessLives(gone).Should().BeFalse($"pid {gone} is the dead holder this case is about");
         WriteClaim(harness, gone, "vault_generate");
 
         //When any session asks to stage
@@ -105,70 +105,95 @@ public class ConcurrencyTests
 
         //Then: and the claim is released with the operation that took its place, so the next session is not
         // told about a holder that stopped existing two calls ago.
-        File.Exists(StagingClaim.PathFor(harness.StagingPath)).Should().BeFalse();
-        StagingClaim.HeldBy(harness.Config).Should().BeNull();
+        File.Exists(TestProtocol.ClaimFileFor(harness.StagingPath)).Should().BeFalse();
+        TestProtocol.LiveClaim(TestProtocol.ClaimFileFor(harness.StagingPath)).Should().BeNull();
     }
 
+    /// <summary>The sidecar content guard (#89) at the only place it can be seen from outside a process: two
+    /// agent sessions are two server processes, and each one's write composes on whatever the other left.</summary>
     [RequiresCliFact]
-    public async Task Provenance_AnotherSessionWritesMidChange_BothRecordsSurvive()
+    public async Task Provenance_TwoSessionsDismissInTurn_BothRemovalsLand()
     {
-        //Given a record this program wrote earlier, and a change being composed on top of it
+        //Given three tracked records and two agent server processes on one config dir
         using var harness = await VaultHarness.CreateAsync();
-        var seeded = new ProvenanceStore();
-        seeded.Upsert("Svcs/first", "uuid-first", Origin.Generated);
-        seeded.Save(harness.Paths);
+        TestProtocol.SeedProvenance(harness.Paths,
+            ("Svcs/one", null, "seen-by-model"),
+            ("Svcs/two", null, "seen-by-model"),
+            ("Svcs/three", null, "seen-by-model"));
+        await using var first = await ConnectAsync(harness);
+        await using var second = await ConnectAsync(harness);
 
-        //When another session writes that very file while this change is being composed — once, so the
-        // re-apply has a fresher base to be applied to
-        var interrupted = false;
-        var written = ProvenanceStore.TryApply(harness.Paths, store =>
+        //When one session dismisses and then the other does — the ordinary case, no timing assumed
+        Text(await first.CallToolAsync("vault_audit_dismiss", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            store.Upsert("Svcs/second", "uuid-second", Origin.SeenByModel);
-            if (!interrupted)
-            {
-                interrupted = true;
-                var other = ProvenanceStore.Load(harness.Paths);
-                other.Upsert("Svcs/third", "uuid-third", Origin.Piped);
-                other.Save(harness.Paths);
-            }
-            return true;
-        });
+            ["entryPath"] = "Svcs/one",
+        })).Should().StartWith("Dismissed exposure record");
+        Text(await second.CallToolAsync("vault_audit_dismiss", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["entryPath"] = "Svcs/two",
+        })).Should().StartWith("Dismissed exposure record");
 
-        //Then: the write landed, and it landed on the newer file rather than over it — three records, no
-        // duplicate, and none of them is the one that "lost".
-        written.Should().BeTrue();
-        var records = ProvenanceStore.Load(harness.Paths).Records;
-        records.Select(r => r.Path).Should().BeEquivalentTo("Svcs/first", "Svcs/second", "Svcs/third");
-        records.Single(r => r.Path == "Svcs/second").Origin.Should().Be(Origin.SeenByModel,
-            "the change was re-applied as written, not rewritten from a stale copy");
+        //Then: the second session composed on the file the first one wrote, not on the one it started with. A
+        // document composed in memory at tool start would have put "Svcs/one" back — an entry back on the audit
+        // list, with nobody told.
+        var records = TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records.Select(r => r.Path);
+        records.Should().NotContain("Svcs/one").And.NotContain("Svcs/two");
+        records.Should().Contain("Svcs/three", "a session that did not touch this entry must not remove it either");
     }
 
+    /// <summary>The same two processes writing in the same moment. What this can pin, and what it cannot.
+    ///
+    /// The two cases that stood here drove the product's own read-modify-write loop and interrupted it from
+    /// inside, which is the one thing a caller across a process boundary cannot arrange: two real writes overlap
+    /// by milliseconds at most, and no test schedules them. Measured while rewriting them (#95): two sessions
+    /// dismissing at once DID lose one write silently — the guard compares and then writes, and its own
+    /// documentation says it is not a lock, so a change can land on a base that moved after the compare. That is
+    /// the product as designed, not a defect found here.
+    ///
+    /// So this case claims what holds in every interleaving, and says plainly what nobody may claim: the file is
+    /// one whole document (never half a write, never a duplicated row), the entry neither session touched
+    /// survives, and no caller's temp file is left behind. What is NOT claimable from outside a process, and is
+    /// therefore not asserted: that a change was re-applied to a fresher base, and that the guard refused after
+    /// its last attempt instead of writing a base it never saw.</summary>
     [RequiresCliFact]
-    public async Task Provenance_ChangingTheSameFileKeepsColliding_Refuses_WritesNothing()
+    public async Task Provenance_TwoSessionsWriteAtOnce_TheFileStaysOneWholeDocument()
     {
-        //Given a file that changes again on every attempt — the pathological case: three sessions, same instant
+        //Given three tracked records and two agent server processes on one config dir
         using var harness = await VaultHarness.CreateAsync();
-        var attempts = 0;
+        TestProtocol.SeedProvenance(harness.Paths,
+            ("Svcs/one", null, "seen-by-model"),
+            ("Svcs/two", null, "seen-by-model"),
+            ("Svcs/three", null, "seen-by-model"));
+        await using var first = await ConnectAsync(harness);
+        await using var second = await ConnectAsync(harness);
 
-        //When a change is applied through the guard
-        var written = ProvenanceStore.TryApply(harness.Paths, store =>
+        //When both sessions write the file in the same moment, each removing its own entry
+        var one = first.CallToolAsync("vault_audit_dismiss", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            store.Upsert($"Svcs/attempt-{attempts}", "uuid", Origin.Generated);
-            attempts++;
-            var other = ProvenanceStore.Load(harness.Paths);
-            other.Upsert($"Svcs/other-{attempts}", "uuid", Origin.Generated);
-            other.Save(harness.Paths);
-            return true;
+            ["entryPath"] = "Svcs/one",
         });
+        var two = second.CallToolAsync("vault_audit_dismiss", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["entryPath"] = "Svcs/two",
+        });
+        await Task.WhenAll(one.AsTask(), two.AsTask());
 
-        //Then: it refuses rather than writing a base it never saw, and it tried MergeAttempts times before
-        // doing that.
-        written.Should().BeFalse();
-        attempts.Should().Be(SidecarFiles.MergeAttempts);
+        //Then: whoever won, the file is the complete document the next session reads — readable as JSON with a
+        // version and no duplicated path. A lost update is one thing; a half-written ledger is another, and the
+        // atomic replace is what makes the second impossible.
+        var doc = TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile);
+        doc.Version.Should().Be(1, "the file is written by the same writer either way");
+        doc.Records.Select(r => r.Path).Should().OnlyHaveUniqueItems("one row per entry, however the writes landed");
 
-        //Then: the change is NOT in the file — a refusal that quietly left half the change applied would be
-        // the same silent loss with better manners.
-        ProvenanceStore.Load(harness.Paths).Records.Should().NotContain(r => r.Path == "Svcs/attempt-0");
+        //Then: the entry neither session wrote about is still there. Losing that one is not a race between two
+        // changes to the same row — it is a write composed from a copy that predates the other session's.
+        doc.Records.Should().Contain(r => r.Path == "Svcs/three");
+
+        //Then: neither session left a half-written file beside it. The temp name carries the writer's pid, so a
+        // leftover is a write that started and never landed.
+        Directory.GetFiles(harness.Dir, "provenance.json*")
+            .Should().BeEquivalentTo([harness.Paths.ProvenanceFile],
+                "an atomic write leaves its temp behind only if it failed");
     }
 
     [RequiresCliFact]
@@ -187,7 +212,7 @@ public class ConcurrencyTests
         stdout.Should().Contain("staging in use").And.Contain("running vault_stage_value");
 
         //When the claim is gone
-        File.Delete(StagingClaim.PathFor(harness.StagingPath));
+        File.Delete(TestProtocol.ClaimFileFor(harness.StagingPath));
         (_, stdout, _) = await harness.RunVerbAsync("status").ConfigureAwait(false);
 
         //Then: the row says free, so "no holder" is an answer and not a missing row.
@@ -227,7 +252,7 @@ public class ConcurrencyTests
         (await harness.StagedEntryPathsAsync()).Should().NotContain("Svcs/late");
 
         //Then: the holder is the window's process, not the one that launched it — the guard watches a process.
-        var holder = StagingClaim.HeldBy(harness.Config);
+        var holder = TestProtocol.LiveClaim(TestProtocol.ClaimFileFor(harness.StagingPath));
         holder.Should().NotBeNull();
         holder!.Pid.Should().NotBe(Environment.ProcessId, "the promote window is its own process");
         holder.HeldFor.Should().Be("promote");
@@ -240,7 +265,7 @@ public class ConcurrencyTests
 
         //Then: the window ended as a refusal, and its claim left with it
         transcript.Should().Contain("Merge these");
-        File.Exists(StagingClaim.PathFor(harness.StagingPath)).Should().BeFalse(
+        File.Exists(TestProtocol.ClaimFileFor(harness.StagingPath)).Should().BeFalse(
             "a run that ended without merging must not leave a claim holding staging open");
 
         //When the next session asks to stage

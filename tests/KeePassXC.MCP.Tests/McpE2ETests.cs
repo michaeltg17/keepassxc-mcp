@@ -65,7 +65,7 @@ public class McpE2ETests
         // staged content
         Text(promote).Should().Contain("Promotion request recorded").And.Contain("can never merge");
 
-        var pending = PendingRequest.TryLoad(harness.Paths);
+        var pending = TestProtocol.ReadPendingRequest(harness.Paths.PendingFile);
         pending.Should().NotBeNull();
         var entry = Assert.Single(pending!.Entries);
         entry.Path.Should().Be("Inbox/Mcp/McpEntry");
@@ -161,7 +161,7 @@ public class McpE2ETests
 
             //Then: it refuses, naming the setting — and the request survives the refusal
             reply.Should().Contain("allowAgentApproverWindow is false");
-            PendingRequest.TryLoad(harness.Paths).Should().NotBeNull(); // refusal never consumes the request
+            TestProtocol.ReadPendingRequest(harness.Paths.PendingFile).Should().NotBeNull(); // refusal never consumes the request
         }
 
         //When (c) the tool is enabled and a request is pending
@@ -178,7 +178,7 @@ public class McpE2ETests
         // never consumed the request it was only opening a window about
         enabledReply.Should().MatchRegex("Approver window opened via|Could not open an approver window",
             "expected a launched window or the honest manual fallback");
-        PendingRequest.TryLoad(harness.Paths).Should().NotBeNull(); // the launcher never consumes the request
+        TestProtocol.ReadPendingRequest(harness.Paths.PendingFile).Should().NotBeNull(); // the launcher never consumes the request
     }
 
     private static async Task<McpClient> ConnectAsync(VaultHarness harness)

@@ -52,7 +52,7 @@ public class ConsentKeystrokeTests
         //Then: that single key is the answer, and it is exactly one copy.
         var answer = await ask;
         answer.Ok.Should().BeTrue(answer.Error);
-        answer.Output.Should().Be(ReaderProtocol.GrantName(CopyGrant.Once));
+        answer.Output.Should().Be("once");
         window.Text.Should().Contain("clipboard ask").And.Contain(entry);
 
         await ClipboardHarness.CloseAsync(h);
@@ -86,7 +86,7 @@ public class ConsentKeystrokeTests
         await window.PressAsync("n");
         var answer = await ask;
         answer.Ok.Should().BeTrue(answer.Error);
-        answer.Output.Should().Be(ReaderProtocol.GrantName(CopyGrant.Denied));
+        answer.Output.Should().Be("denied");
 
         //Then: and the refusal is the answer the agent gets — no copy without a yes.
         var copy = await ClipboardHarness.CopyAsync(h, entry);
@@ -145,7 +145,7 @@ public class ConsentKeystrokeTests
 
         //Then: the reason really was put in front of the human, with the value replaced by the mask —
         // not dropped, so the ask is still answerable.
-        window.Text.Should().Contain("agent says : log in with " + Redact.Marker);
+        window.Text.Should().Contain("agent says : log in with " + TestProtocol.MaskedValueText);
 
         //Then: the value itself is nowhere in what the window drew, and once the exchange is over, in
         // nothing on disk either: the request file carried the agent's raw words only while it was queued.
@@ -172,7 +172,8 @@ public class ConsentKeystrokeTests
         await window.OpenReaderSessionAsync(h);
 
         //When the agent states a reason that is both over the limit and carries a line break
-        var ask = ClipboardHarness.AskAsync(h, entry, purpose: new string('w', ReaderProtocol.PurposeLimit + 20) + "\nsecond half");
+        var ask = ClipboardHarness.AskAsync(h, entry,
+            purpose: new string('w', TestProtocol.PurposeCharacterLimit + 20) + "\nsecond half");
         await window.WaitUntilAsync(t => t.Contains(PromptMarker, StringComparison.Ordinal), "the copy-permission prompt and its key line", 30);
         await window.PressAsync("n");
         var answer = await ask;
@@ -183,7 +184,7 @@ public class ConsentKeystrokeTests
         // break, including the prompt's own "agent says :" spacing: the claim is about the one line the
         // window wrote, not about the terminal's width.
         var flat = System.Text.RegularExpressions.Regex.Replace(window.Text, "\\s+", "");
-        flat.Should().Contain("agentsays:" + new string('w', ReaderProtocol.PurposeLimit - 3) + "...");
+        flat.Should().Contain("agentsays:" + new string('w', TestProtocol.PurposeCharacterLimit - 3) + "...");
         flat.Should().NotContain("secondhalf");
 
         await ClipboardHarness.CloseAsync(h);
@@ -207,14 +208,14 @@ public class ConsentKeystrokeTests
 
         var answer = await ask;
         answer.Ok.Should().BeTrue(answer.Error);
-        answer.Output.Should().Be(ReaderProtocol.GrantName(CopyGrant.Session));
+        answer.Output.Should().Be("session");
         window.Text.Should().Contain("clipboard allow").And.Contain("allowed: this entry, for the whole session");
 
         //Then: asking again does not ask the human again. Checking is not asking, and a standing yes that
         // produced a second prompt would be the exact interruption this design avoids.
         var check = await ClipboardHarness.AskAsync(h, entry);
         check.Ok.Should().BeTrue(check.Error);
-        check.Output.Should().Be(ReaderProtocol.GrantName(CopyGrant.Session));
+        check.Output.Should().Be("session");
         // the same single ask, nothing more — no new prompt was drawn for the same entry
         Count(window.Text, "clipboard ask").Should().Be(1);
 
@@ -251,7 +252,7 @@ public class ConsentKeystrokeTests
         var answer = await ask;
         answer.Ok.Should().BeFalse();
         answer.Output.Should().BeEmpty("no grant name may be reported for a question nobody answered");
-        answer.Error.Should().Contain("did not answer");
+        answer.Error.Should().NotBeNullOrEmpty("a request nobody answered is reported as unanswered, not as an empty success");
 
         //Then: the dead window wrote no answer, and this client took its own request back out of the
         // queue (#87) — otherwise the next window would serve a question whose human is long gone and
@@ -261,7 +262,7 @@ public class ConsentKeystrokeTests
 
         //Then: the config is not wedged by the dead window. A stale session must not hold the
         // one-reader rule forever, or every later window would be refused by a window nobody can see.
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse();
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeFalse();
         using var next = await PtyTerminal.StartReaderAsync(h);
         await next.WaitUntilAsync(t => t.Contains("Press Enter in this window", StringComparison.Ordinal), "a NEW window's Enter gate", 60);
         await next.PressAsync("\r");

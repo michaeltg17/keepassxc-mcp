@@ -106,9 +106,9 @@ public class McpSecretToolsTests
 
         //Then: provenance records it as generated, with the entry's UUID — identity is what keeps a
         // renamed or promoted entry findable, and it is the only content-free fact the record keeps
-        var rec = Assert.Single(ProvenanceStore.Load(harness.Paths).Records);
+        var rec = Assert.Single(TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records);
         rec.Path.Should().Be("Svcs/toolgen");
-        rec.Origin.Should().Be(Origin.Generated);
+        rec.Origin.Should().Be("generated");
         var uuidAfterGen = rec.Uuid;
         uuidAfterGen.Should().NotBeNullOrEmpty();
 
@@ -129,9 +129,9 @@ public class McpSecretToolsTests
         //Then: provenance still says "generated" and left ONE record for that path — updated in place,
         // not a second row. The record holds no value hash to retire, so what a rotation IS here is
         // that origin tag plus the entry's unchanged UUID: the same entry, with a value no model saw.
-        rec = Assert.Single(ProvenanceStore.Load(harness.Paths).Records);
+        rec = Assert.Single(TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records);
         rec.Path.Should().Be("Svcs/toolgen");
-        rec.Origin.Should().Be(Origin.Generated);
+        rec.Origin.Should().Be("generated");
         rec.Uuid.Should().Be(uuidAfterGen,
             "the rotation changed a field, not the entry; the UUID is how the record survives a rename or promote");
 
@@ -222,10 +222,10 @@ public class McpSecretToolsTests
 
             //Then: provenance records the honest channel, and keeps identity while dropping
             // everything value-derived: path and UUID survive, the file holds no hash of the value.
-            var prov = ProvenanceStore.Load(harness.Paths);
+            var prov = TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile);
             var rec = Assert.Single(prov.Records);
             rec.Path.Should().Be("Net/server-key");
-            rec.Origin.Should().Be(Origin.Imported);
+            rec.Origin.Should().Be("imported-from-file");
             rec.Uuid.Should().NotBeNullOrEmpty("the UUID is how a renamed or promoted entry stays findable");
 
             var sidecar = await File.ReadAllTextAsync(harness.Paths.ProvenanceFile, TestContext.Current.CancellationToken);
@@ -285,7 +285,7 @@ public class McpSecretToolsTests
 
         //Then: nothing was staged and no half-written provenance record exists
         (await harness.StagedEntryPathsAsync()).Should().BeEmpty();
-        ProvenanceStore.Load(harness.Paths).Records.Should().BeEmpty();
+        TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records.Should().BeEmpty();
     }
 
     [RequiresCliFact]
@@ -295,10 +295,9 @@ public class McpSecretToolsTests
         using var harness = await VaultHarness.CreateAsync();
         await using var client = await ConnectAsync(harness);
 
-        var prov = ProvenanceStore.Load(harness.Paths);
-        prov.Upsert("A/one", null, Origin.SeenByModel);
-        prov.Upsert("A/two", null, Origin.SeenByModel);
-        prov.Save(harness.Paths);
+        TestProtocol.SeedProvenance(harness.Paths,
+            ("A/one", null, "seen-by-model"),
+            ("A/two", null, "seen-by-model"));
 
         //When one entry is dismissed
         var one = Text(await client.CallToolAsync("vault_audit_dismiss", new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -308,14 +307,14 @@ public class McpSecretToolsTests
 
         //Then: exactly that record is gone
         one.Should().Contain("Dismissed");
-        ProvenanceStore.Load(harness.Paths).Records.Should().ContainSingle();
+        TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records.Should().ContainSingle();
 
         //When dismiss-all runs
         var all = Text(await client.CallToolAsync("vault_audit_dismiss", new Dictionary<string, object?>(StringComparer.Ordinal)));
 
         //Then: the sidecar is empty — an honest zero, not a guess
         all.Should().Contain("discarded");
-        ProvenanceStore.Load(harness.Paths).Records.Should().BeEmpty();
+        TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records.Should().BeEmpty();
     }
 
     [RequiresCliFact]

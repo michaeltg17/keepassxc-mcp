@@ -24,10 +24,10 @@ public class PromoteCliTests
     /// Every prompt is waited for before it is answered, because that is what a person does and what
     /// the app requires: the review gate swallows every key but Enter, and a password typed early would be
     /// typed into a question that is not standing.</summary>
-    private static Task<(Promoter.Exit Exit, string Window)> RunPromoteAsync(VaultHarness harness, params string[] passwordAnswers) =>
+    private static Task<(int Exit, string Window)> RunPromoteAsync(VaultHarness harness, params string[] passwordAnswers) =>
         RunPromoteAsync(harness, passwordAnswers, mergeKey: null);
 
-    private static async Task<(Promoter.Exit Exit, string Window)> RunPromoteAsync(
+    private static async Task<(int Exit, string Window)> RunPromoteAsync(
         VaultHarness harness, string[] passwordAnswers, string? mergeKey)
     {
         using var window = await PtyTerminal.StartAsync(harness, "promote").ConfigureAwait(false);
@@ -59,7 +59,7 @@ public class PromoteCliTests
         // screen is long: the tail is where a stuck prompt would be.
         window.WaitForExit(0).Should().BeTrue("the approver window ends when its work is done. " +
             "last words of the window: " + Tail(text));
-        return ((Promoter.Exit)window.ExitCode, text);
+        return (window.ExitCode, text);
     }
 
     /// <summary>The last part of a window's words — long enough to see a prompt and what came after
@@ -92,7 +92,7 @@ public class PromoteCliTests
 
         //Then: success — the dry-run diff was printed for review (the human's actual
         // review surface), the entry and attachment are in MAIN with a matching hash…
-        exit.Should().Be(Promoter.Exit.Ok);
+        exit.Should().Be(WindowExit.Merged);
         // the dry-run diff names the entry on the one screen the human reads:
         window.Should().MatchRegex("Added:|Creating missing").And.Contain("Contract");
         // merge happened, attachment present with matching hash:
@@ -107,8 +107,8 @@ public class PromoteCliTests
         // …and the flow is finished honestly: staging flushed, request consumed, state
         // recorded for the next promote's staleness check.
         (await h.StagedEntryPathsAsync()).Should().BeEmpty();
-        PendingRequest.TryLoad(h.Paths).Should().BeNull();
-        var state = PromoterState.Load(h.Paths);
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().BeNull();
+        var state = TestProtocol.ReadState(h.Paths.StateFile);
         state.LastPromotedUtc.Should().NotBeNull();
         state.LastMainMtimeUtc.Should().NotBeNull();
 
@@ -153,7 +153,7 @@ public class PromoteCliTests
 
         //Then: the approver succeeded — without this the value claim below would be about a vault the
         // human never agreed to write to.
-        exit.Should().Be(Promoter.Exit.Ok);
+        exit.Should().Be(WindowExit.Merged);
 
         //Then: the MAIN vault holds exactly the bytes the staging vault held. Nothing in the suite asserted
         // this before: a merged entry's existence, notes and attachment hash were checked, never the field
@@ -200,7 +200,7 @@ public class PromoteCliTests
             //Then: the merge really went through, so a diff really was computed and printed — the assertions
             // below are about where it went, not about whether it existed.
             window.WaitForExit(0).Should().BeTrue("the approver window ends when its work is done");
-            ((Promoter.Exit)window.ExitCode).Should().Be(Promoter.Exit.Ok);
+            window.ExitCode.Should().Be(WindowExit.Merged);
 
             //Then: the window carried the review and every question a person answers.
             screen.Should().Contain(PtyTerminal.EnterGate).And.Contain("ChannelProof")
@@ -254,7 +254,7 @@ public class PromoteCliTests
         Assert.Single(request.Entries).Path.Should().Be("Inbox/Keeper");
 
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
-        exit.Should().Be(Promoter.Exit.Ok);
+        exit.Should().Be(WindowExit.Merged);
         (await h.MainHasEntryAsync("Inbox/Keeper")).Should().BeTrue();
         (await h.MainHasEntryAsync("Inbox/Undone")).Should().BeFalse(); // parked entry never merges
         (await h.MainHasEntryAsync("Recycle Bin/Undone")).Should().BeFalse(); // nor under its bin path
@@ -294,7 +294,7 @@ public class PromoteCliTests
 
         //When the human approves in a real window.
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
-        exit.Should().Be(Promoter.Exit.Ok);
+        exit.Should().Be(WindowExit.Merged);
 
         //Then: the entry lands, and nothing that holds no entry comes with it.
         (await h.MainHasEntryAsync("Inbox/Kept")).Should().BeTrue();
@@ -329,7 +329,7 @@ public class PromoteCliTests
 
         //When…
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
-        exit.Should().Be(Promoter.Exit.Ok);
+        exit.Should().Be(WindowExit.Merged);
 
         //Then: the entry is in main, under the groups it was staged in.
         (await h.MainHasEntryAsync("Svcs/Deep/Token")).Should().BeTrue();
@@ -367,7 +367,7 @@ public class PromoteCliTests
 
         //When…
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
-        exit.Should().Be(Promoter.Exit.Ok);
+        exit.Should().Be(WindowExit.Merged);
 
         //Then: the scaffold was pruned from the copy…
         window.Should().Contain("Excluded 1 folder(s) left by discarded staged entries");
@@ -394,7 +394,7 @@ public class PromoteCliTests
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
 
         //Then: the merge works with the combined credentials, and the flow completes
-        exit.Should().Be(Promoter.Exit.Ok);
+        exit.Should().Be(WindowExit.Merged);
         window.Should().MatchRegex("Added:|Creating missing");
         (await h.MainHasEntryAsync("Inbox/WithKeyfile")).Should().BeTrue();
         (await h.StagedEntryPathsAsync()).Should().BeEmpty();
@@ -413,11 +413,11 @@ public class PromoteCliTests
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "n");
 
         //Then: a pure no-op — nothing moved anywhere, the request survives for a later retry
-        exit.Should().Be(Promoter.Exit.Denied);
+        exit.Should().Be(WindowExit.HumanSaidNo);
         window.Should().Contain("Denied");
         (await h.MainHasEntryAsync("Inbox/DeniedEntry")).Should().BeFalse();
         (await h.StagedEntryPathsAsync()).Should().ContainSingle(); // staging untouched
-        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();        // request kept
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();        // request kept
 
         //Then: the "no" came AFTER the diff it is a decision about (#67). The window showed the live
         // dry-run keepassxc-cli computed for this merge, so the refusal was an answer rather than a guess
@@ -443,7 +443,7 @@ public class PromoteCliTests
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
 
         //Then: it refuses clearly instead of prompting into a void
-        exit.Should().Be(Promoter.Exit.Error);
+        exit.Should().Be(WindowExit.Stopped);
         window.Should().Contain("No pending promotion request");
     }
 
@@ -481,11 +481,11 @@ public class PromoteCliTests
 
         //Then: a clean no-op abort with an honest explanation; everything stays put
         window.WaitForExit(30_000).Should().BeTrue("a window whose human gave up ends");
-        window.ExitCode.Should().Be((int)Promoter.Exit.Cancelled);
+        window.ExitCode.Should().Be(WindowExit.CtrlC);
         (await window.LogAtExitAsync()).Should().Contain("Attempt failed").And.Contain("Aborted (Ctrl+C)");
         (await h.MainHasEntryAsync("Inbox/Protected")).Should().BeFalse();
         (await h.StagedEntryPathsAsync()).Should().ContainSingle();
-        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();
     }
 
     [RequiresPtyFact]
@@ -518,12 +518,12 @@ public class PromoteCliTests
         //Then: the same no-op contract as a refusal, because nothing had been written yet: the diff was a
         // read-only dry-run, so giving up after it changes nothing anywhere.
         window.WaitForExit(30_000).Should().BeTrue("a window whose human gave up ends");
-        window.ExitCode.Should().Be((int)Promoter.Exit.Cancelled);
+        window.ExitCode.Should().Be(WindowExit.CtrlC);
         var screen = await window.LogAtExitAsync();
         screen.Should().Contain("merge --dry-run").And.Contain("Aborted (Ctrl+C)");
         (await h.MainHasEntryAsync("Inbox/SecondThoughts")).Should().BeFalse();
         (await h.StagedEntryPathsAsync()).Should().ContainSingle();
-        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();
 
         //Then: the run was interrupted at the question, not past it - the window never reported a merge.
         screen.Should().NotContain("entries promoted").And.NotContain("merge failed:");
@@ -543,7 +543,7 @@ public class PromoteCliTests
 
         //Then: it asks until a password matches. Nothing ended the run at the third try: the right
         // answer is the sixth, and it merged.
-        exit.Should().Be(Promoter.Exit.Ok);
+        exit.Should().Be(WindowExit.Merged);
         AdmittedPasswordAnswers(window).Should().Be(5, "every wrong or empty answer is reported, and none of them is the last one");
         window.Should().Contain("Empty password");
 
@@ -567,7 +567,7 @@ public class PromoteCliTests
         window.Should().MatchRegex("Added:|Creating missing");
         (await h.MainHasEntryAsync("Inbox/Retryable")).Should().BeTrue();
         (await h.StagedEntryPathsAsync()).Should().BeEmpty();
-        PendingRequest.TryLoad(h.Paths).Should().BeNull();
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().BeNull();
     }
 
     [RequiresPtyFact]
@@ -601,7 +601,7 @@ public class PromoteCliTests
             Assert.Skip("this host's pty does not deliver a closed input to the child: the window was still waiting at its prompt");
 
         //Then: a clean no-op with the documented exit, said in words, not a crash and not a retry loop
-        window.ExitCode.Should().Be((int)Promoter.Exit.Denied);
+        window.ExitCode.Should().Be(WindowExit.HumanSaidNo);
         var text = await window.LogAtExitAsync();
         text.Should().Contain("went away at the password prompt").And.Contain("Nothing changed");
         text.Should().NotMatchRegex(@"attempt \d+/\d+");
@@ -612,7 +612,7 @@ public class PromoteCliTests
         AdmittedPasswordAnswers(text).Should().Be(2, "both wrong passwords were answered, and neither ended the run");
         (await h.MainHasEntryAsync("Inbox/Guarded")).Should().BeFalse();
         (await h.StagedEntryPathsAsync()).Should().ContainSingle(); // staging kept
-        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();        // request kept
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();        // request kept
     }
 
     [RequiresPtyFact]
@@ -621,7 +621,8 @@ public class PromoteCliTests
         //Given a previous promote that recorded an older mtime, then the main vault
         // file changed outside the flow — the next merge might miss someone else's edits
         using var h = await VaultHarness.CreateAsync();
-        new PromoterState { LastPromotedUtc = DateTimeOffset.UtcNow.AddDays(-1), LastMainMtimeUtc = new DateTimeOffset(File.GetLastWriteTimeUtc(h.MainPath).AddMinutes(-30), TimeSpan.Zero) }.Save(h.Paths);
+        TestProtocol.SeedState(h.Paths, DateTimeOffset.UtcNow.AddDays(-1),
+            new DateTimeOffset(File.GetLastWriteTimeUtc(h.MainPath).AddMinutes(-30), TimeSpan.Zero));
         File.SetLastWriteTimeUtc(h.MainPath, DateTime.UtcNow.AddMinutes(5));
 
         await h.StageAsync("Inbox", "MtimeEntry", "body");
@@ -653,12 +654,12 @@ public class PromoteCliTests
 
         //Then: post-merge verification CATCHES the gap — and staging + request stay exactly as
         // they are, so the flow can be re-run after the surprise is understood
-        exit.Should().Be(Promoter.Exit.Error);
+        exit.Should().Be(WindowExit.Stopped);
         window.Should().Contain("verification FAILED")
             .And.Contain("entry not found after merge: Inbox/Vanishing")
             .And.Contain("Staging was NOT flushed");
         (await h.MainHasEntryAsync("Inbox/Vanishing")).Should().BeFalse();
-        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();        // request kept
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();        // request kept
         var raw = await h.Cli.ListEntryPathsAsync(h.StagingPath, VaultHarness.StagingPassword, null);
         raw.Should().Contain(p => p.Contains("Vanishing"));          // staging kept (entry sits parked)
     }
@@ -671,7 +672,7 @@ public class PromoteCliTests
         await h.StageAsync("Inbox", "First", "original");
         await h.RecordPromotionRequestAsync();
         var (exit1, window1) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
-        exit1.Should().Be(Promoter.Exit.Ok);
+        exit1.Should().Be(WindowExit.Merged);
         window1.Should().Contain("no previous promote is recorded");
 
         //When the user then edits that entry in the main vault, outside this flow ("in the GUI")
@@ -685,7 +686,7 @@ public class PromoteCliTests
 
         //Then: the approver is warned that the main vault changed outside the flow
         window2.Should().Contain("main vault file changed since the last promote");
-        exit2.Should().Be(Promoter.Exit.Ok);
+        exit2.Should().Be(WindowExit.Merged);
 
         //Then: the merge is safe and BOTH survive — the GUI edit and the newly promoted entry
         var show = ShowParser.Parse(await h.ShowMainAsync("Inbox/First"));
@@ -710,7 +711,7 @@ public class PromoteCliTests
         //Then: the window names the file it could not open and stops. It does not ask for the master
         // password, show a diff or ask whether to merge: a yes here would be a decision about a file that
         // is not there, and no keystroke of the human's is spent on a run that cannot work.
-        exit.Should().Be(Promoter.Exit.Error);
+        exit.Should().Be(WindowExit.Stopped);
         window.Should().Contain($"Main vault not found at {h.MainPath}").And.Contain("Nothing changed");
         window.Should().NotContain("Merge these").And.NotContain("merge --dry-run")
             .And.NotContain(PtyTerminal.PasswordPrompt);
@@ -718,7 +719,7 @@ public class PromoteCliTests
         //Then: the work is where it was — the entry is still staged and the request is still pending, so
         // once the file is back the review is the same one, not a rebuilt guess.
         (await h.StagedEntryPathsAsync()).Should().Contain("Inbox/Stranded");
-        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();
 
         //Then: nothing was left beside staging. The merge source is a copy of a file that was never read
         // here, and no path through promote leaves it behind (#56: the filesystem was never inspected).
@@ -741,13 +742,13 @@ public class PromoteCliTests
 
         //Then: the window says which file is missing, and says what happens to the request — the wording
         // differs from the main-vault case on purpose, because here there IS a request to keep.
-        exit.Should().Be(Promoter.Exit.Error);
+        exit.Should().Be(WindowExit.Stopped);
         window.Should().Contain($"Staging database not found at {h.StagingPath}")
             .And.Contain("the request is kept");
         window.Should().NotContain("Merge these");
 
         //Then: the request really is kept, and the main vault was not opened, written, or created.
-        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();
         (await h.MainHasEntryAsync("Inbox/Homeless")).Should().BeFalse();
         new FileInfo(h.MainPath).LastWriteTimeUtc.Should().Be(mainBefore);
 
@@ -785,7 +786,7 @@ public class PromoteCliTests
 
             //Then: the review came first, exactly as it does on the success path — the human saw the diff
             // that was about to be written, then the failure.
-            exit.Should().Be(Promoter.Exit.Error);
+            exit.Should().Be(WindowExit.Stopped);
             window.Should().Contain("merge --dry-run").And.MatchRegex("Added:|Creating missing");
 
             //Then: the failure is named as a merge failure, with what the CLI said, and the claim that
@@ -800,7 +801,7 @@ public class PromoteCliTests
             //Then: a failed merge is a no-op on both sides: staging still holds the entry, the request is
             // still pending, and the throwaway copy is gone anyway.
             (await h.StagedEntryPathsAsync()).Should().Contain("Inbox/Blocked");
-            PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+            TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();
             File.Exists(h.StagingPath + ".merge-source").Should().BeFalse();
         }
         finally
@@ -833,7 +834,7 @@ public class PromoteCliTests
 
         //Then: verification compares the merged entry against the RECORDED bytes and reports the mismatch,
         // naming the attachment, the entry, and the size it actually found.
-        exit.Should().Be(Promoter.Exit.Error);
+        exit.Should().Be(WindowExit.Stopped);
         window.Should().Contain("verification FAILED")
             .And.Contain($"attachment hash/size mismatch: {recorded.Name} on Inbox/Legal/Revised")
             .And.Contain($"got {new FileInfo(replacement).Length} B")
@@ -850,7 +851,7 @@ public class PromoteCliTests
         //Then: staging is not flushed and the request is kept, so the review can be re-run after the
         // surprise is understood.
         (await h.StagedEntryPathsAsync()).Should().Contain("Inbox/Legal/Revised");
-        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();
     }
 
     [RequiresPtyFact]
@@ -870,7 +871,7 @@ public class PromoteCliTests
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
 
         //Then: the absence is named as an absence — not as a hash mismatch, and not missed.
-        exit.Should().Be(Promoter.Exit.Error);
+        exit.Should().Be(WindowExit.Stopped);
         window.Should().Contain("verification FAILED")
             .And.Contain($"attachment missing after merge: {recorded.Name} on Inbox/Legal/Emptied");
         window.Should().NotContain("hash/size mismatch")
@@ -883,7 +884,7 @@ public class PromoteCliTests
 
         //Then: and again, staging and the request survive the failed verification.
         (await h.StagedEntryPathsAsync()).Should().Contain("Inbox/Legal/Emptied");
-        PendingRequest.TryLoad(h.Paths).Should().NotBeNull();
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull();
     }
 
     /// <summary>Does this host still let the current user WRITE a file whose read-only bit is set? This

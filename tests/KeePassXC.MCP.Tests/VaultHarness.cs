@@ -6,8 +6,12 @@ using KeePassXC.MCP.Tools;
 namespace KeePassXC.MCP.Tests;
 
 /// <summary>Throwaway main+staging kdbx pair in a temp dir with a fake config — the plan's
-/// integration harness. Cover both main variants: password-only and password+keyfile.</summary>
-public sealed class VaultHarness : IDisposable
+/// integration harness. Cover both main variants: password-only and password+keyfile.
+///
+/// internal, like every other helper in this project: nothing outside this assembly constructs one. What the
+/// runner needs public is the test classes themselves (measured: an internal class with [Fact]s is not
+/// discovered at all), and a harness is not one of those.</summary>
+internal sealed class VaultHarness : IDisposable
 {
     public const string MainPassword = "test-main-pw-123";
     public const string StagingPassword = "test-staging-pw-123";
@@ -16,7 +20,10 @@ public sealed class VaultHarness : IDisposable
     public string MainPath { get; }
     public string StagingPath { get; }
     public string KeyfilePath { get; }
-    public ConfigPaths Paths { get; }
+    // internal on purpose: this is the test project's own view of the file names, and the only readers are
+    // in this assembly — a public property whose type is internal would be a hole in the same rule the flip
+    // is closing.
+    internal TestFiles Paths { get; }
     public VaultConfig Config { get; }
     public KeePassXCCli Cli { get; }
     public StagingMaintenance Staging { get; }
@@ -42,7 +49,7 @@ public sealed class VaultHarness : IDisposable
         KeyfilePath = Path.Combine(dir, "main.key");
         AttachmentsSourceDir = Path.Combine(dir, "files");
         Directory.CreateDirectory(AttachmentsSourceDir);
-        Paths = new ConfigPaths(dir, Path.Combine(dir, "config.json"));
+        Paths = new TestFiles(dir);
         Cli = new KeePassXCCli(CliProbe.Path);
         Staging = new StagingMaintenance(Cli, ConfigPlaceholder);
         Config = ConfigPlaceholder;
@@ -79,19 +86,32 @@ public sealed class VaultHarness : IDisposable
         return (receipt.Entry, receipt.Attachments.Select(a => (a.Name, a.Sha256, a.Bytes)).ToList());
     }
 
-    /// <summary>Records a PendingRequest from current staging (what vault_promote does).</summary>
-    public async Task<PendingRequest> RecordPromotionRequestAsync()
+    /// <summary>Records a promotion request for current staging — the manifest <c>vault_promote</c> writes —
+    /// and hands back what the approver's window will read: the document in pending-request.json, read back from
+    /// disk. A test that set up "a request exists" from an in-memory object was arranging something the window
+    /// never sees; this way the setup and the thing under review are the same file.
+    ///
+    /// The snapshot itself is still taken by the product (it is kdbx work, and this repo holds no kdbx code), so
+    /// what is asserted here is the manifest's content as it lands. Moving this call to the tool itself over a
+    /// real server process is the next step of #95.</summary>
+    public async Task<TestProtocol.TestPendingRequest> RecordPromotionRequestAsync()
     {
         var snapshot = await StagingOps.SnapshotStagingAsync(Config, Cli, Staging).ConfigureAwait(false);
-        var request = new PendingRequest
+        TestProtocol.WriteJson(Paths.PendingFile, new TestProtocol.TestPendingRequest
         {
+            Version = 1,
             RequestedAtUtc = snapshot.SnapshotAtUtc,
             MainVaultPath = Config.MainVaultPath,
-            Entries = snapshot.Entries.Select(e => new StagedEntryInfo(e.Path, e.Group, e.Title, e.Notes)).ToList(),
-            Attachments = snapshot.Entries.SelectMany(e => e.Attachments).ToList(),
-        };
-        PendingRequest.Save(Paths, request);
-        return request;
+            Entries = snapshot.Entries.Select(e => new TestProtocol.TestStagedEntry(e.Path, e.Group, e.Title, e.Notes)).ToList(),
+            Attachments = snapshot.Entries.SelectMany(e => e.Attachments)
+                .Select(a => new TestProtocol.TestStagedAttachment(a.EntryPath, a.Name, a.SizeBytes, a.Sha256)).ToList(),
+        });
+
+        var recorded = TestProtocol.ReadPendingRequest(Paths.PendingFile);
+        if (recorded is null)
+            throw new InvalidOperationException(
+                $"no promotion request could be read back from {Paths.PendingFile} — the window would find nothing to approve");
+        return recorded;
     }
 
     /// <summary>Runs one CLI verb as a real child process against THIS config and hands back what a

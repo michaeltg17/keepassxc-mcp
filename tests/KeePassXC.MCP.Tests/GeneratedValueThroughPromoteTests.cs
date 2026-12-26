@@ -72,9 +72,9 @@ public class GeneratedValueThroughPromoteTests
         //Then: the ledger agrees that the value now in that entry is one no model ever saw — that tag
         // is what keeps it out of the audit list, and it is the only statement the record can make
         // about the value since #44 removed the hash.
-        var rec = Assert.Single(ProvenanceStore.Load(h.Paths).Records);
+        var rec = Assert.Single(TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records);
         rec.Path.Should().Be(path);
-        rec.Origin.Should().Be(Origin.Generated);
+        rec.Origin.Should().Be("generated");
 
         await h.RecordPromotionRequestAsync();
 
@@ -84,7 +84,7 @@ public class GeneratedValueThroughPromoteTests
             .Should().BeTrue("the window reaches the merge question and the password prompt");
         var log = await window.LogAtExitAsync();
         window.HasExited.Should().BeTrue("the approver window ends when its work is done");
-        window.ExitCode.Should().Be((int)Promoter.Exit.Ok);
+        window.ExitCode.Should().Be(WindowExit.Merged);
 
         //Then: the MAIN vault holds the value keepassxc-cli generated, byte for byte, and not the one
         // this test wrote. This is the strongest statement available that the server never holds a value
@@ -126,9 +126,9 @@ public class GeneratedValueThroughPromoteTests
         var stagedUuid = ShowParser.Parse(
             (await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, null, path)).StdOut).Uuid;
         stagedUuid.Should().NotBeEmpty();
-        var rec = Assert.Single(ProvenanceStore.Load(h.Paths).Records);
+        var rec = Assert.Single(TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records);
         rec.Path.Should().Be(path);
-        rec.Origin.Should().Be(Origin.Piped);
+        rec.Origin.Should().Be("piped");
         rec.Uuid.Should().Be(stagedUuid);
 
         //When a human approves the merge in a real window
@@ -136,7 +136,7 @@ public class GeneratedValueThroughPromoteTests
         (await window.OpenPromoteSessionAsync(h, approve: true))
             .Should().BeTrue("the window reaches the merge question and the password prompt");
         window.WaitForExit(120_000).Should().BeTrue("the approver window ends when its work is done");
-        window.ExitCode.Should().Be((int)Promoter.Exit.Ok);
+        window.ExitCode.Should().Be(WindowExit.Merged);
         (await h.MainHasEntryAsync(path)).Should().BeTrue();
 
         //Then: the merged entry in the main vault carries that same UUID — the merge is a move, not a
@@ -149,8 +149,8 @@ public class GeneratedValueThroughPromoteTests
         // looks provenance up by path OR UUID: a record that stopped matching would disappear from the
         // audit and from `vault_get` silently, with no test and no error to show for it. The origin tag
         // survives because moving a value does not change where it came from.
-        rec = Assert.Single(ProvenanceStore.Load(h.Paths).Records);
+        rec = Assert.Single(TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records);
         rec.Uuid.Should().Be(mainUuid).And.Be(stagedUuid);
-        rec.Origin.Should().Be(Origin.Piped, "a merge moves a value, it does not change its origin");
+        rec.Origin.Should().Be("piped", "a merge moves a value, it does not change its origin");
     }
 }

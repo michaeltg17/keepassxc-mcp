@@ -68,7 +68,7 @@ public class PipeFlowTests
         //Then: the child received the value (its echo proves it) and the
         // masking caught it — the receipt shows an output section with the value replaced.
         ran.Should().Contain("exited with code 0")
-           .And.Contain("stdout").And.Contain(Redact.Marker)
+           .And.Contain("stdout").And.Contain(TestProtocol.MaskedValueText)
            .And.NotContain(secret);
 
         //Then: the protocol files, which carry the whole exchange including the child's output,
@@ -253,7 +253,7 @@ public class PipeFlowTests
         var ran = Text(await client.CallToolAsync("vault_pipe", Args(path, StdinEchoProbe.Command, StdinEchoProbe.Args)));
 
         //Then: the child runs, its output is masked, and the value reaches neither receipt
-        ran.Should().Contain("exited with code 0").And.Contain(Redact.Marker).And.NotContain(secret);
+        ran.Should().Contain("exited with code 0").And.Contain(TestProtocol.MaskedValueText).And.NotContain(secret);
 
         //Then: the entry was found by that name — a missing entry answers as a missing entry, and this
         // did not — and no protocol file carries the value either
@@ -276,8 +276,8 @@ public class PipeFlowTests
 
         //When the human grants a pipe to a program that does not exist anywhere
         const string missing = "definitely-not-a-command-anywhere";
-        var allow = await ReaderClient.SendAsync(h.Paths, "pipe-allow", "Inbox/PipeMissing",
-            ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30),
+        var allow = await TestProtocol.AskAsync(h.Paths, "pipe-allow", "Inbox/PipeMissing",
+            TimeSpan.FromMinutes(4),
             TestContext.Current.CancellationToken, command: missing);
 
         //Then: the ask itself is answered normally
@@ -285,15 +285,16 @@ public class PipeFlowTests
         Assert.Equal("once", allow.Output);
 
         //When the pipe runs anyway
-        var ran = await ReaderClient.SendAsync(h.Paths, "pipe", "Inbox/PipeMissing",
-            ReaderProtocol.PipeResultWindow(0), TestContext.Current.CancellationToken, command: missing);
+        // Waited past the child's own limit (30 s by default) plus the round trip, so a slow answer cannot be
+        // mistaken for the missing program this case is about.
+        var ran = await TestProtocol.AskAsync(h.Paths, "pipe", "Inbox/PipeMissing",
+            TimeSpan.FromSeconds(30 + 20), TestContext.Current.CancellationToken, command: missing);
 
         //Then: a missing program is an ordinary answer, not a crash — the protocol replies, the child
         // exit code is nonzero, stderr names the command that could not start, and the value is not in
         // any of it, so the agent can read it and fix the name.
         Assert.True(ran.Ok, ran.Error ?? "the run failed"); // the protocol answered; the command did not exist
-        var wire = System.Text.Json.JsonSerializer.Deserialize<PipeWire>(ran.Output,
-            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var wire = TestProtocol.ReadPipeResult(ran.Output);
         Assert.NotEqual(0, wire.ExitCode);
         wire.StdErr.Should().Contain("could not start").And.Contain(missing).And.NotContain(secret);
 
@@ -339,7 +340,7 @@ public class PipeFlowTests
         //Then: the child really received the value and one line feed — not the platform's line break
         outcome.Ran.Should().BeTrue(outcome.StdinError ?? "the child took the value");
         outcome.ExitCode.Should().Be(0);
-        outcome.StdOut.Should().Be(Redact.Marker + "\n");
+        outcome.StdOut.Should().Be(TestProtocol.MaskedValueText + "\n");
         outcome.StdErr.Should().BeEmpty();
     }
 }

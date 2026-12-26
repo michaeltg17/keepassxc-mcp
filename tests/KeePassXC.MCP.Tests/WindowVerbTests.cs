@@ -60,7 +60,7 @@ public class WindowVerbTests
         //Then: neither outcome touched the request or staging. This verb only opens a window; the yes and
         // the master password are given in that window, so the request must still be waiting for the
         // flow that actually consumes it.
-        PendingRequest.TryLoad(h.Paths).Should().NotBeNull("opening a window is not an answer");
+        TestProtocol.ReadPendingRequest(h.Paths.PendingFile).Should().NotBeNull("opening a window is not an answer");
         (await h.StagedEntryPathsAsync()).Should().ContainSingle();
     }
 
@@ -69,7 +69,7 @@ public class WindowVerbTests
     {
         //Given a real config with a real main vault, and no reader open
         using var h = await VaultHarness.CreateAsync();
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse();
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeFalse();
 
         int? verbPid = null;
         try
@@ -92,7 +92,7 @@ public class WindowVerbTests
 
         //Then: a window nobody typed a password into is not a read session — no session file is left for
         // the agent to mistake for one, and the one-reader-per-config rule must not be blocked by a ghost.
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse();
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeFalse();
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse("no password was ever typed");
 
         //Then: the human-facing view agrees (a stale file and a lying status line would be the same bug

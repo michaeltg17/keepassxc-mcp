@@ -438,7 +438,7 @@ public class CopyConsentTests
         copy.Error.Should().Contain("no permission");
 
         //When the session is used again afterwards
-        var still = await ReaderClient.SendAsync(h.Paths, "search", "Unanswered",
+        var still = await TestProtocol.AskAsync(h.Paths, "search", "Unanswered",
             TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
 
         //Then: an unanswered question did not damage the session

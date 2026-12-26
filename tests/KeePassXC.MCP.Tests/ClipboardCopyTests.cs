@@ -45,9 +45,12 @@ public class ClipboardCopyTests
             ["purpose"] = "the login page is open",
         }));
 
-        //Then: the receipt explains the flow and its deadline — and never contains the value.
+        //Then: the receipt explains the flow and its deadline - and never contains the value.
+        // The deadline is the window's own clipboard TTL: 10 seconds is the number its receipt prints, the
+        // same default keepassxc-cli uses, and the block below waits that out to prove the timer ends it.
+        const int clipboardClearsAfterSeconds = 10;
         reply.Should().Contain("on the user's clipboard")
-            .And.Contain(ReaderProtocol.DefaultClipboardTtlSeconds.ToString())
+            .And.Contain(clipboardClearsAfterSeconds.ToString())
             .And.NotContain(secret);
 
         //Then: the value really landed on the desktop — and the reader protocol files, which
@@ -57,7 +60,7 @@ public class ClipboardCopyTests
         ReaderProtocolFilesTests.AssertNoSecretBytes(h.Paths, secret);
 
         //Then: the timer really ends it — the hygiene guarantee, asserted, not documented.
-        await Task.Delay(TimeSpan.FromSeconds(ReaderProtocol.DefaultClipboardTtlSeconds + 3), TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromSeconds(clipboardClearsAfterSeconds + 3), TestContext.Current.CancellationToken);
         ClipboardProbe.ReadTextOrNull().Should().NotBe(secret);
 
         //Then: close it and read the window's own log. It shows what happened to the desktop
@@ -191,7 +194,7 @@ public class ClipboardCopyTests
 
         //When a copy starts with the product's own deadline, and a re-ask then opens while that timer is
         //still running and nobody is at the window.
-        var copy = await ClipboardHarness.CopyAsync(h, "Inbox/ClearDuringPrompt", ReaderProtocol.DefaultClipboardTtlSeconds);
+        var copy = await ClipboardHarness.CopyAsync(h, "Inbox/ClearDuringPrompt", 10);
         Assert.True(copy.Ok, copy.Error);
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal),
             "the copy that is counting down", 5);
@@ -209,7 +212,7 @@ public class ClipboardCopyTests
         // stays stopped until the question ends on its own 120 s timeout, so nothing here can print the
         // line in time. (A wait shorter than the TTL measures nothing — that is how the first draft of
         // this test passed with the bug in place.)
-        var wait = ReaderProtocol.DefaultClipboardTtlSeconds + 10;
+        var wait = 10 + 10;
         await reader.Terminal.WaitUntilAsync(t => t.Contains("clipboard clear", StringComparison.Ordinal),
             "the copy's clear line, while the question is still open", wait);
 
@@ -230,7 +233,7 @@ public class ClipboardCopyTests
         answered.Answered.Should().BeTrue();
 
         //Then: and the session carries on.
-        var still = await ReaderClient.SendAsync(h.Paths, "search", "ClearDuringPrompt",
+        var still = await TestProtocol.AskAsync(h.Paths, "search", "ClearDuringPrompt",
             TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(still.Ok, still.Error);
         still.Output.Should().Contain("Inbox/ClearDuringPrompt");
@@ -277,7 +280,7 @@ public class ClipboardCopyTests
         string.IsNullOrEmpty(missing.Error).Should().BeFalse("an error with no reason is not a real failure");
 
         // …and the session is unharmed for the next request.
-        var still = await ReaderClient.SendAsync(h.Paths, "search", "CopyTarget",
+        var still = await TestProtocol.AskAsync(h.Paths, "search", "CopyTarget",
             TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(still.Ok, still.Error);
         still.Output.Should().Contain("Inbox/CopyTarget");
@@ -346,8 +349,8 @@ public class ClipboardCopyTests
         var tooLong = ClipboardHarness.Text(await client.CallToolAsync("vault_copy_allow", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["entryPath"] = "Inbox/Whatever",
-            ["purpose"] = new string('x', ReaderProtocol.PurposeLimit + 1),
+            ["purpose"] = new string('x', TestProtocol.PurposeCharacterLimit + 1),
         }));
-        tooLong.Should().StartWith("Error:").And.Contain(ReaderProtocol.PurposeLimit.ToString());
+        tooLong.Should().StartWith("Error:").And.Contain(TestProtocol.PurposeCharacterLimit.ToString());
     }
 }

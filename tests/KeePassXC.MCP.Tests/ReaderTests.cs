@@ -26,20 +26,20 @@ public class ReaderTests
         await window.OpenReaderSessionAsync(h);
 
         //When the agent asks whether a reader session is live
-        var isLive = ReaderProtocol.TryGetLiveSession(h.Paths, out var liveSession);
+        var isLive = TestProtocol.TryLiveSession(h.Paths, out var liveSession);
 
         //Then: the answer is yes — the window opened a session
         isLive.Should().BeTrue("the window opened a session");
 
         //When the agent searches through the reader protocol
-        var search = await ReaderClient.SendAsync(h.Paths, "search", "Reader", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var search = await TestProtocol.AskAsync(h.Paths, "search", "Reader", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
 
         //Then: the search is answered
         Assert.True(search.Ok, search.Error);
 
         //Then: the session belongs to THIS window: the pid in the session file is the window's process,
         // which is what every "is a reader alive" answer and the orphan guard are built on.
-        ReaderProtocol.TryGetLiveSession(h.Paths, out var session).Should().BeTrue();
+        TestProtocol.TryLiveSession(h.Paths, out var session).Should().BeTrue();
         session.Pid.Should().Be(window.Pid);
 
         //Then: search lists paths only — never the value
@@ -47,23 +47,23 @@ public class ReaderTests
 
         //Then: get returns metadata, masks the password (PROTECTED end-to-end), and never
         // puts the value anywhere in the output
-        var get = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/ReaderEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var get = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/ReaderEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(get.Ok, get.Error);
         get.Output.Should().Contain("Title: ReaderEntry").And.Contain("UserName: svc-user")
             .And.Contain("reader notes").And.Contain("Password: PROTECTED")
             .And.NotContain(secret);
 
         //When get asks for a missing entry
-        var missing = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/Nope", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var missing = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/Nope", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
 
         //Then: a clean error result — and the session
         // stays alive for the next request
         missing.Ok.Should().BeFalse();
-        var stillAlive = await ReaderClient.SendAsync(h.Paths, "search", "Reader", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var stillAlive = await TestProtocol.AskAsync(h.Paths, "search", "Reader", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(stillAlive.Ok, stillAlive.Error);
 
         //When close is requested
-        var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        var close = await TestProtocol.AskAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
         //Then: clean exit, session file removed, honest goodbye
         Assert.True(close.Ok, close.Error);
@@ -91,16 +91,16 @@ public class ReaderTests
 
         //When the agent searches, reads that entry, asks for one that is not there, searches again, and
         // then asks to close — so the window writes its summary
-        var search = await ReaderClient.SendAsync(h.Paths, "search", "Summary", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var search = await TestProtocol.AskAsync(h.Paths, "search", "Summary", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(search.Ok, search.Error);
-        var get = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/SummaryEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var get = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/SummaryEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(get.Ok, get.Error);
-        var missing = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/Absent", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var missing = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/Absent", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         missing.Ok.Should().BeFalse("the entry does not exist — and the summary has to show that attempt too");
-        var again = await ReaderClient.SendAsync(h.Paths, "search", "Summary", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var again = await TestProtocol.AskAsync(h.Paths, "search", "Summary", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(again.Ok, again.Error);
 
-        var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        var close = await TestProtocol.AskAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         Assert.True(close.Ok, close.Error);
         window.WaitForExit(30_000).Should().BeTrue();
 
@@ -159,7 +159,7 @@ public class ReaderTests
         // and a window that never unlocked has no session for the agent to mistake for a live one.
         window.HasExited.Should().BeFalse("a window that has not been given a matching password keeps asking");
         window.Text.Should().NotMatchRegex(@"attempt \d+/\d+");
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("a reader that never unlocked has no session");
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeFalse("a reader that never unlocked has no session");
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
 
@@ -197,7 +197,7 @@ public class ReaderTests
         window.Text.Should().NotContain("Nothing changed");
 
         //Then: no session file was written, so the agent's next read says plainly that none is open
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("a reader that never unlocked has no session");
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeFalse("a reader that never unlocked has no session");
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
 
@@ -251,7 +251,7 @@ public class ReaderTests
 
         //Then: and nothing is left that an agent could mistake for a session — no live session, no session file,
         // so the next read answers plainly that none is open, and no orphan guard is holding one.
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("a reader that never unlocked has no session");
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeFalse("a reader that never unlocked has no session");
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
 
@@ -273,9 +273,9 @@ public class ReaderTests
         using var window = await PtyTerminal.StartReaderAsync(h);
         await window.OpenReaderSessionAsync(h);
 
-        var search = await ReaderClient.SendAsync(h.Paths, "search", "Interrupted", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var search = await TestProtocol.AskAsync(h.Paths, "search", "Interrupted", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(search.Ok, search.Error);
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeTrue("the window has a live session to interrupt");
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeTrue("the window has a live session to interrupt");
 
         //When the human interrupts that window with Ctrl+C.
         await window.PressCtrlCAsync();
@@ -287,7 +287,7 @@ public class ReaderTests
         // afterwards, which is the whole point of the card: nothing keeps the vault unlocked or looks alive.
         window.WaitForExit(30_000).Should().BeTrue("Ctrl+C ends the window that was serving reads");
         window.ExitCode.Should().Be(0);
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("an interrupted session is not a live one");
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeFalse("an interrupted session is not a live one");
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
 
         //Then: the window names the interrupt as what ended it, and says what is true in THIS state: a session
@@ -325,7 +325,7 @@ public class ReaderTests
         await window.WaitUntilAsync(t => t.Contains("changes nothing", StringComparison.Ordinal),
             "the copy-permission prompt and its key line", 30);
         await window.PressAsync("a"); // for the session, so the copy itself asks nothing further
-        (await ask).Output.Should().Be(ReaderProtocol.GrantName(CopyGrant.Session));
+        (await ask).Output.Should().Be("session");
 
         var started = DateTime.UtcNow;
         var copy = await ClipboardHarness.CopyAsync(h, entry, ttlSeconds: 30).ConfigureAwait(false);
@@ -361,7 +361,7 @@ public class ReaderTests
             "the reader left a copy timer running after the interrupt ended it");
 
         //Then: and the session is gone from the protocol too.
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse();
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeFalse();
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
     }
 
@@ -418,7 +418,7 @@ public class ReaderTests
 
         //Then: the guard follows that process, and the record on disk says so. A stale pid in that file is
         // what made everything that reads it next - this window's own next tick, another agent - wrong.
-        ReaderProtocol.TryGetLiveSession(h.Paths, out var record).Should().BeTrue("the session is still live");
+        TestProtocol.TryLiveSession(h.Paths, out var record).Should().BeTrue("the session is still live");
         record.ServerPid.Should().Be(otherServer.Id, "the record names the live server that asked, not the launch argument");
 
         //Then: and the window says what it decided, in its own transcript - that line is the human's only
@@ -452,7 +452,7 @@ public class ReaderTests
         await window.OpenReaderSessionAsync(h);
 
         //Given: at first this window belongs to the session that opened it - that is what the record says.
-        ReaderProtocol.TryGetLiveSession(h.Paths, out var record).Should().BeTrue("the session is live");
+        TestProtocol.TryLiveSession(h.Paths, out var record).Should().BeTrue("the session is live");
         record.ServerPid.Should().Be(opener.Id, "the launch argument is the watch until something changes it");
 
         //When a SECOND agent session - a real MCP server over the real stdio transport - asks for a read.
@@ -464,7 +464,7 @@ public class ReaderTests
         // process rather than copied from the SDK's transport: what matters is that the watch no longer rests
         // on a pid that is about to die.
         firstSearch.Should().Contain("Inbox/SharedWindowProbe");
-        ReaderProtocol.TryGetLiveSession(h.Paths, out record).Should().BeTrue("the session is still live");
+        TestProtocol.TryLiveSession(h.Paths, out record).Should().BeTrue("the session is still live");
         record.ServerPid.Should().NotBe(opener.Id, "another session's request re-homed the guard");
         Process.GetProcessById(record.ServerPid).HasExited.Should().BeFalse("the pid in the record is a live session");
 
@@ -515,7 +515,7 @@ public class ReaderTests
 
         //Then: nothing was adopted. The record still names no server, which is the window saying "I belong to
         // the person at this keyboard" - the same answer `status` and a second `vault_reader_open` read.
-        ReaderProtocol.TryGetLiveSession(h.Paths, out var record).Should().BeTrue("the session is live");
+        TestProtocol.TryLiveSession(h.Paths, out var record).Should().BeTrue("the session is live");
         record.ServerPid.Should().Be(0, "an agent's request never puts a human's window under a watch");
 
         //When that agent process goes away.
@@ -550,7 +550,7 @@ public class ReaderTests
         using var asker = StartQuietAgentServer(h);
         var probeId = ProtocolProbe.AskRaw(h.Paths, "search", "DeadRecordProbe", asker.Id);
         (await ProtocolProbe.AnswerAsync(h.Paths, probeId))!.Ok.Should().BeTrue();
-        ReaderProtocol.TryGetLiveSession(h.Paths, out var record).Should().BeTrue("the session is live");
+        TestProtocol.TryLiveSession(h.Paths, out var record).Should().BeTrue("the session is live");
         record.ServerPid.Should().Be(asker.Id, "the record followed the server that asked");
         var windowPid = record.Pid;
         asker.Kill(entireProcessTree: true);
@@ -564,11 +564,11 @@ public class ReaderTests
         //Then: it is pointed at the window that already exists, and the record still names that same window -
         // taking over a record never starts a second window.
         reply.Should().Contain("already open");
-        ReaderProtocol.TryGetLiveSession(h.Paths, out record).Should().BeTrue("the session is still live");
+        TestProtocol.TryLiveSession(h.Paths, out record).Should().BeTrue("the session is still live");
         record.Pid.Should().Be(windowPid, "one reader per config: naming itself in the record opens nothing");
 
         //Then: the record names a live session now, and says so to the agent that asked.
-        ReaderProtocol.IsProcessAlive(record.ServerPid).Should().BeTrue("the pid in the record is a live session");
+        TestProtocol.ProcessLives(record.ServerPid).Should().BeTrue("the pid in the record is a live session");
         record.ServerPid.Should().NotBe(opener.Id, "this server is the one talking to the window now");
         reply.Should().Contain("names this one now", "the answer says what it changed rather than quietly lying");
 
@@ -616,7 +616,7 @@ public class ReaderTests
             { "mainVaultPath": "unused.kdbx", "stagingVaultPath": "unused-staging.kdbx",
               "stagingPassword": "unused", "keepassxcCliPath": "keepassxc-cli" }
             """);
-        var paths = new ConfigPaths(dir, configFile);
+        var paths = new TestFiles(dir);
         try
         {
             using var window = await PtyTerminal.StartAsync(configFile, "reader");
@@ -687,7 +687,7 @@ public class ReaderTests
         // the right one: the window opens the session
         await window.PressAsync(VaultHarness.MainPassword + "\r");
         await window.WaitUntilShownAsync(PtyTerminal.SessionOpen, "the open read session", 60);
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeTrue();
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeTrue();
 
         //Then: what the window showed is what a human can screenshot — the refusals and their reasons,
         // never a password. The typed text was masked, so neither the wrong one nor the right one is there.
@@ -698,11 +698,11 @@ public class ReaderTests
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, null, "Inbox");
         Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, null,
             "Inbox/FifthTry", new Secret(secret), "notes", "svc-user", null)).Success);
-        var get = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/FifthTry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var get = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/FifthTry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(get.Ok, get.Error);
         get.Output.Should().Contain("FifthTry").And.NotContain(secret);
 
-        var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        var close = await TestProtocol.AskAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         Assert.True(close.Ok, close.Error);
         window.WaitForExit(30_000).Should().BeTrue();
         _ = await window.LogAtExitAsync();
@@ -730,14 +730,18 @@ public class ReaderTests
         window.WaitForExit(15_000).Should().BeTrue("the killed window is gone");
 
         //Then: the session file may well still be on disk — and it must not be believed
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse(
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeFalse(
             "a session file whose pid no longer exists is a record, not a session");
 
         //Then: the next read answers in seconds with the honest reason, rather than hanging until the
-        // caller's deadline — this is the answer the agent forwards, and no test produced it before.
-        var after = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/Gone", TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        // caller's deadline — the stale session file is not believed. (What the AGENT is told for this is the
+        // tool's own sentence, and that is pinned at the tool surface in ClipboardCopyTests, not through the
+        // test's own window client.)
+        var askedAt = Environment.TickCount64;
+        var after = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/Gone", TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         after.Ok.Should().BeFalse();
-        after.Error.Should().Contain("No reader session is open").And.Contain("vault_reader_open");
+        (Environment.TickCount64 - askedAt).Should().BeLessThan(5_000,
+            "a dead window is known at once; waiting the full deadline would look like a slow reader");
 
         //Then: `status` says the same thing to the human, in the same words
         var (exit, stdout, _) = await h.RunVerbAsync("status");
@@ -748,9 +752,9 @@ public class ReaderTests
         // only a LIVE one counts)
         using var second = await PtyTerminal.StartReaderAsync(h);
         await second.OpenReaderSessionAsync(h);
-        ReaderProtocol.TryGetLiveSession(h.Paths, out var live).Should().BeTrue();
+        TestProtocol.TryLiveSession(h.Paths, out var live).Should().BeTrue();
         live.Pid.Should().NotBe(pid);
-        var close = await ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        var close = await TestProtocol.AskAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         Assert.True(close.Ok, close.Error);
         second.WaitForExit(30_000).Should().BeTrue();
         _ = await window.LogAtExitAsync();
@@ -782,11 +786,11 @@ public class ReaderTests
         //Then: the number the window advertises is the one the config said, not the built-in default…
         window.Text.Should().Contain($"idle timeout {configuredIdleMinutes} min");
         // …and the same number is what `status` will read out of the session file
-        ReaderProtocol.TryGetLiveSession(h.Paths, out var session).Should().BeTrue();
+        TestProtocol.TryLiveSession(h.Paths, out var session).Should().BeTrue();
         session.IdleMinutes.Should().Be(configuredIdleMinutes);
 
         //Then: while it stands, reads work (and stay value-free)
-        var get = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/IdleEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var get = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/IdleEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(get.Ok, get.Error);
         get.Output.Should().Contain("IdleEntry").And.NotContain(secret);
 
@@ -796,13 +800,14 @@ public class ReaderTests
         //Then: it closes itself, says why, and leaves no session behind
         window.WaitForExit(30_000).Should().BeTrue("the idle close ends the window process");
         window.ExitCode.Should().Be(0);
-        ReaderProtocol.TryGetLiveSession(h.Paths, out _).Should().BeFalse("the session went with the window");
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeFalse("the session went with the window");
 
         //Then: the next read answers honestly instead of hanging — the downstream half of the same path,
         // which until this setting existed no test had ever produced
-        var after = await ReaderClient.SendAsync(h.Paths, "get", "Inbox/IdleEntry", TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var after = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/IdleEntry", TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         after.Ok.Should().BeFalse("a closed reader is not asked again");
-        after.Error.Should().Contain("No reader session is open").And.Contain("vault_reader_open");
+        // The sentence the agent gets for a closed window is the tool's, and it is pinned at the tool surface
+        // (ClipboardCopyTests), not asserted through the test's own window client.
 
         //Then: `status` tells the human the same thing (the label column is padded - this is the
         // exact line, as StatusModeTests pins the others), and it names the configured number rather
@@ -811,7 +816,7 @@ public class ReaderTests
         exit.Should().Be(0);
         stdout.Should().Contain("reader session  : none")
             .And.Contain($"it waits {configuredIdleMinutes} min between reads")
-            .And.NotContain($"it waits {ReaderProtocol.DefaultIdleMinutes} min between reads");
+            .And.NotContain("it waits 10 min between reads", "10 is the built-in default; the config said otherwise");
     }
 
     [RequiresCliFact]
@@ -821,7 +826,7 @@ public class ReaderTests
         // banner and in `status` that the user never wrote — the exact disagreement this setting exists
         // to remove. The range (1..240 min) is the lifetime of a process holding the main-vault password.
         using var h = await VaultHarness.CreateAsync();
-        foreach (var bad in new[] { 0, -5, ReaderProtocol.MaxIdleMinutes + 1 })
+        foreach (var bad in new[] { 0, -5, 241 })
         {
             h.WriteConfigFile(h.Config with { ReaderIdleMinutes = bad });
             var (exit, _, stderr) = await h.RunVerbAsync("status");
@@ -830,7 +835,7 @@ public class ReaderTests
         }
 
         //Then: the ends of the range are accepted — 1 is what the idle test above runs with
-        h.WriteConfigFile(h.Config with { ReaderIdleMinutes = ReaderProtocol.MinIdleMinutes });
+        h.WriteConfigFile(h.Config with { ReaderIdleMinutes = 1 });
         (await h.RunVerbAsync("status")).Exit.Should().Be(0);
     }
 }

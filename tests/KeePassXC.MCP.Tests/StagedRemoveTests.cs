@@ -59,10 +59,10 @@ public class StagedRemoveTests
         // provenance
         var list = Text(await client.CallToolAsync("vault_list_staged", new Dictionary<string, object?>(StringComparer.Ordinal)));
         list.Should().NotContain("Inbox/RemoveMe");
-        var pending = PendingRequest.TryLoad(harness.Paths);
+        var pending = TestProtocol.ReadPendingRequest(harness.Paths.PendingFile);
         pending.Should().NotBeNull();
         pending!.Entries.Should().NotContain(e => e.Path == "Inbox/RemoveMe");
-        ProvenanceStore.Load(harness.Paths).Records.Should().NotContain(r => r.Path == "Inbox/RemoveMe");
+        TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records.Should().NotContain(r => r.Path == "Inbox/RemoveMe");
 
         //Then: the delete is proven RAW, not through our own filtered view of the file: the real recursive
         // listing (`ls -R`, Recycle Bin included) holds no copy of that title anywhere. Before #64 this
@@ -84,9 +84,7 @@ public class StagedRemoveTests
         //Given a staged entry with a provenance record, and a connected MCP client
         using var harness = await VaultHarness.CreateAsync();
         await harness.StageAsync("Inbox", "KeepMe", "notes");
-        var prov = ProvenanceStore.Load(harness.Paths);
-        prov.Upsert("Inbox/KeepMe", null, Origin.SeenByModel);
-        prov.Save(harness.Paths);
+        TestProtocol.SeedProvenance(harness.Paths, ("Inbox/KeepMe", null, "seen-by-model"));
         await using var client = await ConnectAsync(harness);
 
         //When the confirm text does not equal the entry path
@@ -100,7 +98,7 @@ public class StagedRemoveTests
         reply.Should().Contain("Error").And.Contain("confirmation does not match");
 
         (await harness.StagedEntryPathsAsync()).Should().Contain("Inbox/KeepMe");
-        ProvenanceStore.Load(harness.Paths).Records.Should().Contain(r => r.Path == "Inbox/KeepMe");
+        TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records.Should().Contain(r => r.Path == "Inbox/KeepMe");
     }
 
     [RequiresCliFact]
@@ -142,7 +140,7 @@ public class StagedRemoveTests
             ["confirm"] = "Inbox/ReStaged",
         }));
         remove.Should().Contain("DELETED");
-        ProvenanceStore.Load(harness.Paths).Records.Should().BeEmpty();
+        TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records.Should().BeEmpty();
 
         //When the SAME path is staged again with a new value
         var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -158,10 +156,10 @@ public class StagedRemoveTests
         // brand new in the only way the record can now say so: created and last changed in the same
         // instant, with no earlier value's history attached to it. (It used to be proved by the
         // fingerprint not matching the first value and matching the second; the ledger holds neither.)
-        var prov = ProvenanceStore.Load(harness.Paths);
+        var prov = TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile);
         var rec = Assert.Single(prov.Records);
         rec.Path.Should().Be("Inbox/ReStaged");
-        rec.Origin.Should().Be(Origin.SeenByModel);
+        rec.Origin.Should().Be("seen-by-model");
         rec.CreatedAtUtc.Should().Be(rec.LastChangedUtc,
             "a record reused from the discarded entry would carry its earlier CreatedAtUtc");
 

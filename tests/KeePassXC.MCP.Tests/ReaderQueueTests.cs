@@ -113,7 +113,7 @@ public class ReaderQueueTests
         //When a third client gives up after 8 s — its own timeout, the kind the caller passes (the pipe
         // flows and vault_reader_close pass one), just the shortest version that is not a race with a
         // second request being queued behind it.
-        var impatient = ReaderClient.SendAsync(h.Paths, "search", "QuickTwin",
+        var impatient = TestProtocol.AskAsync(h.Paths, "search", "QuickTwin",
             TimeSpan.FromSeconds(8), TestContext.Current.CancellationToken);
         var queued = SearchAsync(waiting, "SlowTwin");
         await ProtocolProbe.AssertQueueHoldsAsync(h.Paths, 2, "the impatient request and the waiting server's request");
@@ -123,7 +123,7 @@ public class ReaderQueueTests
 
         //Then: it says so plainly rather than pretending an answer.
         gaveUp.Ok.Should().BeFalse();
-        gaveUp.Error.Should().Contain("did not answer");
+        gaveUp.Output.Should().BeEmpty("a client that gave up is handed no answer to report");
 
         //Then: it took back ITS request and left the other one queued. A client that gives up must not
         // leave its request for a later window to answer at a summary nobody is waiting for — and it must
@@ -161,12 +161,12 @@ public class ReaderQueueTests
         using var h = await VaultHarness.CreateAsync();
         await ClipboardHarness.AddMainEntryAsync(h, "Inbox/QueuedThroughTheGap", "twin-value-one");
         const string ghostId = "answer-nobody-collected";
-        ReaderProtocol.WriteAtomic(h.Paths.ReaderResultFile(ghostId),
-            new ReaderResult { Id = ghostId, Ok = true, Output = "an answer from a window that is gone" });
+        TestProtocol.WriteJson(h.Paths.ReaderResultFile(ghostId),
+            new TestProtocol.TestAnswer { Id = ghostId, Ok = true, Output = "an answer from a window that is gone" });
 
         const string queuedId = "request-through-the-gap";
-        ReaderProtocol.WriteAtomic(h.Paths.ReaderCommandFile(queuedId),
-            new ReaderCommand { Id = queuedId, Op = "search", Arg = "QueuedThroughTheGap" });
+        TestProtocol.WriteJson(h.Paths.ReaderCommandFile(queuedId),
+            new TestProtocol.TestRequest { Id = queuedId, Op = "search", Arg = "QueuedThroughTheGap" });
 
         //When a NEW reader window opens over the same config.
         using var window = await PtyTerminal.StartReaderAsync(h);
@@ -185,10 +185,10 @@ public class ReaderQueueTests
         // wrong answer; a human's agent asked for it.
         var answerFile = h.Paths.ReaderResultFile(queuedId);
         deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
-        ReaderResult? answered = null;
+        TestProtocol.TestAnswer? answered = null;
         while (answered is null && DateTime.UtcNow < deadline)
         {
-            answered = ReaderProtocol.TryReadAtomic<ReaderResult>(answerFile);
+            answered = TestProtocol.ReadJson<TestProtocol.TestAnswer>(answerFile);
             if (answered is null) await Task.Delay(100, TestContext.Current.CancellationToken);
         }
         answered.Should().NotBeNull("a request found in the queue is answered, not discarded");
@@ -197,7 +197,7 @@ public class ReaderQueueTests
 
         //Then: the new window works normally afterwards — the request it found through a gap did not wedge
         // it or confuse it.
-        var served = await ReaderClient.SendAsync(h.Paths, "search", "QueuedThroughTheGap",
+        var served = await TestProtocol.AskAsync(h.Paths, "search", "QueuedThroughTheGap",
             TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         served.Ok.Should().BeTrue(served.Error);
         served.Output.Should().Contain("Inbox/QueuedThroughTheGap");

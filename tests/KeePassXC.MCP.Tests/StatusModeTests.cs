@@ -132,7 +132,7 @@ public class StatusModeTests
             .And.Contain("pending request : 1 entries")
             // What a reader window WILL do is stated next to the fact that none is open: the number in
             // the banner when it starts is this number, so status is not quoting a built-in default.
-            .And.Contain("it waits " + ReaderProtocol.DefaultIdleMinutes + " min between reads").And.Contain("[REDACTED");
+            .And.Contain("it waits " + 10 + " min between reads").And.Contain("[REDACTED");
         // …and the one password that must never exist anywhere in this flow: the main
         // vault password is not part of config at all, so status cannot even see it.
         stdout.Should().NotContain(VaultHarness.StagingPassword);

@@ -173,9 +173,9 @@ internal static class ClipboardHarness
     public static async Task WaitSessionOpenAsync(VaultHarness h)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (!ReaderProtocol.TryGetLiveSession(h.Paths, out _) && DateTime.UtcNow < deadline)
+        while (!TestProtocol.TryLiveSession(h.Paths, out _) && DateTime.UtcNow < deadline)
             await Task.Delay(200, TestContext.Current.CancellationToken).ConfigureAwait(false);
-        Assert.True(ReaderProtocol.TryGetLiveSession(h.Paths, out _), "reader session never opened");
+        Assert.True(TestProtocol.TryLiveSession(h.Paths, out _), "reader session never opened");
     }
 
     public static async Task AddMainEntryAsync(VaultHarness h, string path, string value)
@@ -193,17 +193,19 @@ internal static class ClipboardHarness
     /// <paramref name="purpose"/> is what the agent says the copy is for (#91). The tool requires it;
     /// the protocol does not, and "" means nothing was stated, which is the shape every prompt test here
     /// was written against — so leaving it out must not change what the window draws.</summary>
-    public static Task<ReaderResult> AskAsync(VaultHarness h, string path, bool reask = false, string purpose = "") =>
-        ReaderClient.SendAsync(h.Paths, "copy-allow", path,
-            ReaderProtocol.ConsentPromptTimeout + TimeSpan.FromSeconds(30),
+    public static Task<TestProtocol.TestAnswer> AskAsync(VaultHarness h, string path, bool reask = false, string purpose = "") =>
+        TestProtocol.AskAsync(h.Paths, "copy-allow", path,
+            // The window's own consent prompt closes unanswered after 2 minutes; this request has to still be
+            // listening when that happens, so it waits a little past the product's timeout, never short of it.
+            TimeSpan.FromSeconds(150),
             TestContext.Current.CancellationToken, reask: reask, purpose: purpose);
 
-    public static Task<ReaderResult> CopyAsync(VaultHarness h, string path, int ttlSeconds = 0) =>
-        ReaderClient.SendAsync(h.Paths, "copy", path, TimeSpan.FromSeconds(60),
+    public static Task<TestProtocol.TestAnswer> CopyAsync(VaultHarness h, string path, int ttlSeconds = 0) =>
+        TestProtocol.AskAsync(h.Paths, "copy", path, TimeSpan.FromSeconds(60),
             TestContext.Current.CancellationToken, ttlSeconds);
 
-    public static Task<ReaderResult> CloseAsync(VaultHarness h) =>
-        ReaderClient.SendAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+    public static Task<TestProtocol.TestAnswer> CloseAsync(VaultHarness h) =>
+        TestProtocol.AskAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
     /// <summary>Waits until the OS clipboard satisfies <paramref name="matches"/>. Reading the
     /// clipboard is a test-only capability (ClipboardProbe) — the product never reads it.</summary>
@@ -277,7 +279,7 @@ internal static class ClipboardHarness
     {
         // Before anything is killed: what counts as "started by this test".
         var since = reader.StartedUtc;
-        if (ReaderProtocol.TryGetLiveSession(h.Paths, out _))
+        if (TestProtocol.TryLiveSession(h.Paths, out _))
             await CloseAsync(h).ConfigureAwait(false);
         try { await reader.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
