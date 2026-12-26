@@ -99,7 +99,7 @@ internal static class ClipboardHarness
             {
                 ct.ThrowIfCancellationRequested();
                 await Task.Delay(200, CancellationToken.None).ConfigureAwait(false); // the wait itself is not cancelled:
-                                                               // the window must be re-polled, not abandoned.
+                                                                                     // the window must be re-polled, not abandoned.
             }
             ThrowIfFaulted();
         }

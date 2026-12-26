@@ -31,7 +31,10 @@ internal static class VaultGenerateTool
         {
             var profile = new GenProfile(length)
             {
-                Lower = lower, Upper = upper, Numeric = numeric, Special = special,
+                Lower = lower,
+                Upper = upper,
+                Numeric = numeric,
+                Special = special,
                 EveryGroup = lower && upper && numeric && special,
             };
             var receipt = await SecretOps.GenerateAsync(

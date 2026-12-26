@@ -271,7 +271,9 @@ public class McpSecretToolsTests
             // exactly-one-channel guard: both parameters, and neither
             var both = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                ["label"] = "Net/bad", ["value"] = "inline", ["valueFile"] = multi,
+                ["label"] = "Net/bad",
+                ["value"] = "inline",
+                ["valueFile"] = multi,
             }));
             var neither = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
             {

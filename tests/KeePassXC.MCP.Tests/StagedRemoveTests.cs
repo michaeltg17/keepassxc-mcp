@@ -192,11 +192,15 @@ public class StagedRemoveTests
             File.WriteAllText(conf, "v1 conf bytes");
             Text(await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                ["group"] = "WireGuard", ["title"] = "vpn-laptop", ["notes"] = "v1", ["files"] = new[] { conf },
+                ["group"] = "WireGuard",
+                ["title"] = "vpn-laptop",
+                ["notes"] = "v1",
+                ["files"] = new[] { conf },
             })).Should().Contain("Staged into sandbox");
             Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                ["entryPath"] = "WireGuard/vpn-laptop", ["confirm"] = "WireGuard/vpn-laptop",
+                ["entryPath"] = "WireGuard/vpn-laptop",
+                ["confirm"] = "WireGuard/vpn-laptop",
             })).Should().Contain("DELETED");
 
             //When the same path is re-staged with fresh content — the attachment keeps its NAME so the
@@ -205,7 +209,10 @@ public class StagedRemoveTests
             var expectedSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(conf)));
             var restage = Text(await client.CallToolAsync("vault_stage_entry", new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                ["group"] = "WireGuard", ["title"] = "vpn-laptop", ["notes"] = "v2", ["files"] = new[] { conf },
+                ["group"] = "WireGuard",
+                ["title"] = "vpn-laptop",
+                ["notes"] = "v2",
+                ["files"] = new[] { conf },
             }));
 
             //Then: it creates the entry fresh with the new attachment and claims NO supersede — the discard
@@ -239,7 +246,8 @@ public class StagedRemoveTests
         //When a label is staged while nothing is parked behind it
         var first = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["label"] = "Inbox/WgKey", ["value"] = "wireguard-key-v1",
+            ["label"] = "Inbox/WgKey",
+            ["value"] = "wireguard-key-v1",
         }));
 
         //Then: the receipt reports the flag as false and says nothing about superseding — the sentence
@@ -258,7 +266,8 @@ public class StagedRemoveTests
         //When the same label is staged again with a new value
         var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["label"] = "Inbox/WgKey", ["value"] = "wireguard-key-v2",
+            ["label"] = "Inbox/WgKey",
+            ["value"] = "wireguard-key-v2",
         }));
 
         //Then: the receipt reports the superseding AND the text says it in words —
@@ -283,11 +292,13 @@ public class StagedRemoveTests
         await using var client = await ConnectAsync(harness);
         Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["label"] = "Inbox/HardDelete", ["value"] = "before-value",
+            ["label"] = "Inbox/HardDelete",
+            ["value"] = "before-value",
         })).Should().Contain("Staged into sandbox");
         Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["entryPath"] = "Inbox/HardDelete", ["confirm"] = "Inbox/HardDelete",
+            ["entryPath"] = "Inbox/HardDelete",
+            ["confirm"] = "Inbox/HardDelete",
         })).Should().Contain("DELETED");
 
         //Then (the measurement this card is about): the RAW listing shows no copy at all — not the entry,
@@ -298,7 +309,8 @@ public class StagedRemoveTests
         //When the same label is staged again
         var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["label"] = "Inbox/HardDelete", ["value"] = "after-value",
+            ["label"] = "Inbox/HardDelete",
+            ["value"] = "after-value",
         }));
 
         //Then: it is created fresh and the receipts do not claim a supersede they did not do
@@ -319,11 +331,13 @@ public class StagedRemoveTests
         await using var client = await ConnectAsync(harness);
         Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["label"] = "RootRestage", ["value"] = "before-root-value",
+            ["label"] = "RootRestage",
+            ["value"] = "before-root-value",
         })).Should().Contain("Staged into sandbox");
         Text(await client.CallToolAsync("vault_staged_remove", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["entryPath"] = "RootRestage", ["confirm"] = "RootRestage",
+            ["entryPath"] = "RootRestage",
+            ["confirm"] = "RootRestage",
         })).Should().Contain("DELETED");
 
         //Then: the RAW listing holds neither the entry nor a parked copy of it — the discard cleared the bin,
@@ -335,7 +349,8 @@ public class StagedRemoveTests
         //When the same root label is staged again
         var restage = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["label"] = "RootRestage", ["value"] = "after-root-value",
+            ["label"] = "RootRestage",
+            ["value"] = "after-root-value",
         }));
 
         //Then: it creates a live entry at the root and claims no supersede — there was nothing to supersede.
@@ -360,7 +375,8 @@ public class StagedRemoveTests
         await using var client = await ConnectAsync(harness);
         Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["label"] = "RootClash", ["value"] = "first-root-value",
+            ["label"] = "RootClash",
+            ["value"] = "first-root-value",
         })).Should().Contain("Staged into sandbox");
         (await harness.Cli.RemoveEntryAsync(harness.StagingPath, VaultHarness.StagingPassword, null, "RootClash"))
             .Success.Should().BeTrue();
@@ -370,7 +386,8 @@ public class StagedRemoveTests
         //When the same root label is staged again through the tool
         var reply = Text(await client.CallToolAsync("vault_stage_value", new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["label"] = "RootClash", ["value"] = "second-root-value",
+            ["label"] = "RootClash",
+            ["value"] = "second-root-value",
         }));
 
         //Then: an error, and it names the path. At the root the single-segment create IS refused by the parked

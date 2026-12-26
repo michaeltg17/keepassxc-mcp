@@ -958,8 +958,11 @@ internal static class ReaderRunner
                     // key, which is the difference between a new decision and a missed question.
                     return new ReaderResult
                     {
-                        Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(grant),
-                        Prompted = true, Answered = answered,
+                        Id = cmd.Id,
+                        Ok = true,
+                        Output = ReaderProtocol.GrantName(grant),
+                        Prompted = true,
+                        Answered = answered,
                     };
                 }
                 case "copy":
@@ -1091,8 +1094,11 @@ internal static class ReaderRunner
                     // Answered says whether they gave a key.
                     return new ReaderResult
                     {
-                        Id = cmd.Id, Ok = true, Output = ReaderProtocol.GrantName(grant),
-                        Prompted = true, Answered = answered,
+                        Id = cmd.Id,
+                        Ok = true,
+                        Output = ReaderProtocol.GrantName(grant),
+                        Prompted = true,
+                        Answered = answered,
                     };
                 }
                 case "pipe":
@@ -1226,13 +1232,15 @@ internal static class ReaderRunner
             && !probe.StdErr.Contains("No results for that search term", StringComparison.OrdinalIgnoreCase))
             return new ReaderResult
             {
-                Id = cmd.Id, Ok = false,
+                Id = cmd.Id,
+                Ok = false,
                 Error = Redact.Apply("keepassxc-cli search: " + probe.FailureSummary, [password, .. cfg.KnownSecrets]),
             };
         if (!candidates.Contains(path, StringComparer.Ordinal))
             return new ReaderResult
             {
-                Id = cmd.Id, Ok = false,
+                Id = cmd.Id,
+                Ok = false,
                 Error = Redact.Apply($"no entry at that path — {(candidates.Count == 0 ? $"nothing named '{leaf}' was found" : "close names: " + string.Join(", ", candidates.Take(3)))}",
                     [password, .. cfg.KnownSecrets]),
             };

@@ -22,14 +22,14 @@ public class PipeFlowTests
     /// asserted in a window: the record line already names a whole command.</summary>
     private static Dictionary<string, object?> Args(string entryPath, string command, string[] args,
         string purpose = "set the svc password", bool again = false, int timeoutSeconds = 0) => new(StringComparer.Ordinal)
-    {
-        ["entryPath"] = entryPath,
-        ["command"] = command,
-        ["purpose"] = purpose,
-        ["args"] = args,
-        ["again"] = again,
-        ["timeoutSeconds"] = timeoutSeconds,
-    };
+        {
+            ["entryPath"] = entryPath,
+            ["command"] = command,
+            ["purpose"] = purpose,
+            ["args"] = args,
+            ["again"] = again,
+            ["timeoutSeconds"] = timeoutSeconds,
+        };
 
     /// <summary>The window is a 200-column terminal and soft-wraps a long record line at a word boundary,
     /// so a line that carries a whole command plus its reason arrives split across two lines. The claim is
