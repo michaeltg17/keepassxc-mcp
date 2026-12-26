@@ -17,12 +17,9 @@ namespace KeePassXC.MCP.Tests;
 public class ConsoleUiTests
 {
     private static async Task<(int Exit, string StdOut, string StdErr)> RunAsync(
-        VaultHarness harness, bool rich, string mode, string? stdin = null, VaultConfig? configOverride = null,
+        VaultHarness harness, bool rich, string mode, string? stdin = null,
         string? noColor = null, Dictionary<string, string>? env = null)
     {
-        if (configOverride is not null)
-            harness.WriteConfigFile(configOverride);
-
         var psi = new ProcessStartInfo
         {
             FileName = VaultHarness.ServerExePath,

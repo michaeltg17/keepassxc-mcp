@@ -40,6 +40,29 @@ internal static class TestProtocol
     /// a vault value unmasked, so "[REDACTED]" is what a masked run says, and nothing else does.</summary>
     internal const string MaskedValueText = "[REDACTED]";
 
+    // ---------------------------------------------------------------- the config file a person writes
+
+    /// <summary>`config.json` as the file the user edits: these are its keys, spelled as they appear on disk.
+    ///
+    /// The harness used to build the application's own config record and serialise that, which meant a test
+    /// could not write a config the product would not accept, and a rename of a key moved the test and the
+    /// reader together with nothing in between holding the shape. A test that wants to change a setting now
+    /// changes the key it would change by hand.
+    ///
+    /// There is deliberately no main-vault password here: that value never exists in config (SECURITY.md).</summary>
+    internal sealed record TestConfig(
+        string MainVaultPath,
+        string? MainKeyfilePath,
+        string StagingVaultPath,
+        string StagingPassword,
+        string KeepassxcCliPath,
+        bool? AllowAgentApproverWindow = null,
+        int? ReaderIdleMinutes = null);
+
+    /// <summary>Writes that file. Indented camelCase, because a person is expected to read and edit it.</summary>
+    internal static void WriteConfig(string configFile, TestConfig config) =>
+        File.WriteAllText(configFile, JsonSerializer.Serialize(config, JsonOpts));
+
     // ---------------------------------------------------------------- the two files of one request
 
     /// <summary>A request to a reader window, in the shape its command file holds: the fields are the ones

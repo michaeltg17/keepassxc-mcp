@@ -1,7 +1,4 @@
 using System.Security.Cryptography;
-using System.Text.Json;
-using KeePassXC.MCP.Infra;
-using KeePassXC.MCP.Tools;
 
 namespace KeePassXC.MCP.Tests;
 
@@ -24,7 +21,10 @@ internal sealed class VaultHarness : IDisposable
     // in this assembly — a public property whose type is internal would be a hole in the same rule the flip
     // is closing.
     internal TestFiles Paths { get; }
-    public VaultConfig Config { get; }
+
+    /// <summary>The config file this harness writes (<see cref="TestProtocol.TestConfig"/>), kept in memory too so a test can change one
+    /// key the way a person would edit it and write the file again.</summary>
+    public TestProtocol.TestConfig Config { get; }
 
     /// <summary>keepassxc-cli as a child THIS project starts, with its argv spelled out in
     /// <see cref="TestCli"/> — the fixtures and the witnesses of the suite go through here, never through
@@ -56,23 +56,15 @@ internal sealed class VaultHarness : IDisposable
         Directory.CreateDirectory(AttachmentsSourceDir);
         Paths = new TestFiles(dir);
         Cli = new TestCli(CliProbe.Path);
-        ProductCli = new KeePassXCCli(CliProbe.Path);
-        ProductStaging = new StagingMaintenance(ProductCli, ConfigPlaceholder);
         Config = ConfigPlaceholder;
         if (MainHasKeyfile) File.WriteAllText(KeyfilePath, GenerateXmlKeyfileContents());
     }
 
     public bool MainHasKeyfile { get; }
 
-    /// <summary>The last two places this project calls the application's keepassxc-cli runner and staging
-    /// helpers: <see cref="StageAsync"/> and <see cref="RecordPromotionRequestAsync"/> below. "Stage an entry"
-    /// is one add-vs-collision decision and a snapshot of a kdbx, neither of which this project should
-    /// re-implement; #95's next commit replaces both with the tool call an agent makes, after which nothing
-    /// in the test project names a type inside the application.</summary>
-    private KeePassXCCli ProductCli { get; }
-    private StagingMaintenance ProductStaging { get; }
-
-    private VaultConfig ConfigPlaceholder => new(
+    /// <summary>The config as this harness first writes it: the keys a person writes by hand, and no
+    /// main-vault password, because that value never exists in a config file.</summary>
+    private TestProtocol.TestConfig ConfigPlaceholder => new(
         MainVaultPath: MainPath,
         MainKeyfilePath: MainHasKeyfile ? KeyfilePath : null,
         StagingVaultPath: StagingPath,
@@ -81,9 +73,10 @@ internal sealed class VaultHarness : IDisposable
 
     public void WriteConfigFile() => WriteConfigFile(Config);
 
-    public void WriteConfigFile(VaultConfig cfg) =>
-        File.WriteAllText(Paths.ConfigFile, JsonSerializer.Serialize(cfg,
-            new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+    /// <summary>Writes config.json — the file the product reads, with KEEPASSXC_MCP_CONFIG pointing at it.
+    /// A test changes one key with `h.Config with { … }` and writes that, which is the same thing a person
+    /// does in an editor.</summary>
+    public void WriteConfigFile(TestProtocol.TestConfig cfg) => TestProtocol.WriteConfig(Paths.ConfigFile, cfg);
 
     /// <summary>Creates a temp attachment file with random-ish content and returns its path.</summary>
     public string CreateAttachmentFile(string name, int size = 1024)
@@ -94,10 +87,37 @@ internal sealed class VaultHarness : IDisposable
         return path;
     }
 
+    /// <summary>Stages an entry the way an agent does: a `vault_stage_entry` call to a real server process
+    /// for this config, then the receipt that server printed. Staging is not one CLI call — it takes the
+    /// staging claim, answers the add-versus-collision question, imports attachments and then checks the live
+    /// listing — and a fixture that skipped those parts set up something no caller can arrange.
+    ///
+    /// Returns what the receipt claims: the entry path the tool wrote, and per attachment its name, its size
+    /// and the sha256 of the bytes as they are actually stored.</summary>
     public async Task<(string EntryPath, List<(string Name, string Sha256, long Size)> Attachments)> StageAsync(string group, string title, string notes, params string[] attachmentSourcePaths)
     {
-        var receipt = await StagingOps.StageEntryAsync(Config, ProductCli, ProductStaging, group, title, notes, attachmentSourcePaths).ConfigureAwait(false);
+        var answer = await TestServer.CallAsync(await AgentAsync(), "vault_stage_entry",
+            ("title", title),
+            ("group", string.IsNullOrEmpty(group) ? null : group),
+            ("notes", string.IsNullOrEmpty(notes) ? null : notes),
+            ("files", attachmentSourcePaths.Length == 0 ? null : attachmentSourcePaths)).ConfigureAwait(false);
+        if (!answer.StartsWith("Staged into sandbox", StringComparison.Ordinal))
+            throw new InvalidOperationException($"vault_stage_entry refused the fixture: {answer}");
+
+        var receipt = TestServer.ReadReceipt<TestServer.TestStageReceipt>(answer);
         return (receipt.Entry, receipt.Attachments.Select(a => (a.Name, a.Sha256, a.Bytes)).ToList());
+    }
+
+    /// <summary>The fixture's own agent session: one server child per harness, started on first use and closed
+    /// with the harness. A fixture that started a new server for every call would spend the suite starting
+    /// processes; one idle session holds nothing between calls (the staging claim is held only for the
+    /// duration of a write).</summary>
+    private ModelContextProtocol.Client.McpClient? agent;
+
+    private async Task<ModelContextProtocol.Client.McpClient> AgentAsync()
+    {
+        agent ??= await TestServer.ConnectAsync(this).ConfigureAwait(false);
+        return agent;
     }
 
     /// <summary>Records a promotion request for current staging — the manifest <c>vault_promote</c> writes —
@@ -105,21 +125,14 @@ internal sealed class VaultHarness : IDisposable
     /// disk. A test that set up "a request exists" from an in-memory object was arranging something the window
     /// never sees; this way the setup and the thing under review are the same file.
     ///
-    /// The snapshot itself is still taken by the product (it is kdbx work, and this repo holds no kdbx code), so
-    /// what is asserted here is the manifest's content as it lands. Moving this call to the tool itself over a
-    /// real server process is the next step of #95.</summary>
+    /// The manifest is therefore the one the product wrote, not one this project composed: the entries, their
+    /// notes and each attachment's sha256 are what a snapshot of this staging file produced, and the test reads
+    /// the same document the approver's window reads.</summary>
     public async Task<TestProtocol.TestPendingRequest> RecordPromotionRequestAsync()
     {
-        var snapshot = await StagingOps.SnapshotStagingAsync(Config, ProductCli, ProductStaging).ConfigureAwait(false);
-        TestProtocol.WriteJson(Paths.PendingFile, new TestProtocol.TestPendingRequest
-        {
-            Version = 1,
-            RequestedAtUtc = snapshot.SnapshotAtUtc,
-            MainVaultPath = Config.MainVaultPath,
-            Entries = snapshot.Entries.Select(e => new TestProtocol.TestStagedEntry(e.Path, e.Group, e.Title, e.Notes)).ToList(),
-            Attachments = snapshot.Entries.SelectMany(e => e.Attachments)
-                .Select(a => new TestProtocol.TestStagedAttachment(a.EntryPath, a.Name, a.SizeBytes, a.Sha256)).ToList(),
-        });
+        var answer = await TestServer.CallAsync(await AgentAsync(), "vault_promote").ConfigureAwait(false);
+        if (!answer.StartsWith("Promotion request recorded", StringComparison.Ordinal))
+            throw new InvalidOperationException($"vault_promote refused to record the request: {answer}");
 
         var recorded = TestProtocol.ReadPendingRequest(Paths.PendingFile);
         if (recorded is null)
@@ -268,6 +281,9 @@ internal sealed class VaultHarness : IDisposable
 
     public void Dispose()
     {
+        // The fixture's server child goes first: it is a process holding this config dir open, and leaving it
+        // running while the temp dir is deleted is how a suite starts failing only on the next run.
+        try { agent?.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch (Exception) { }
         try { Directory.Delete(Dir, recursive: true); } catch (IOException) { }
     }
 }
