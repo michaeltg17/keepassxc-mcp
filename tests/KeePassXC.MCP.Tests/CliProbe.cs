@@ -4,7 +4,7 @@ namespace KeePassXC.MCP.Tests;
 
 /// <summary>Locates keepassxc-cli (env KEEPASSXC_CLI, PATH, then common install paths).
 /// When it is unavailable the whole integration suite skips — the plan's prereq gate.</summary>
-public static class CliProbe
+internal static class CliProbe
 {
     private static readonly Lazy<string?> Cached = new(() =>
     {
@@ -38,7 +38,7 @@ public static class CliProbe
 }
 
 /// <summary>Skips (rather than fails) when keepassxc-cli is not installed.</summary>
-public sealed class RequiresCliFactAttribute : FactAttribute
+internal sealed class RequiresCliFactAttribute : FactAttribute
 {
     public RequiresCliFactAttribute(
         [CallerFilePath] string? sourceFilePath = null,
@@ -50,7 +50,7 @@ public sealed class RequiresCliFactAttribute : FactAttribute
     }
 }
 
-public sealed class RequiresCliTheoryAttribute : TheoryAttribute
+internal sealed class RequiresCliTheoryAttribute : TheoryAttribute
 {
     public RequiresCliTheoryAttribute(
         [CallerFilePath] string? sourceFilePath = null,

@@ -5,7 +5,7 @@ using ModelContextProtocol.Server;
 namespace KeePassXC.MCP.Tools;
 
 [McpServerToolType]
-public static class VaultAuditTool
+internal static class VaultAuditTool
 {
     [McpServerTool(Name = "vault_audit")]
     [Description(

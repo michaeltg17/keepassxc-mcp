@@ -5,7 +5,7 @@ using ModelContextProtocol.Server;
 namespace KeePassXC.MCP.Tools;
 
 [McpServerToolType]
-public static class VaultStagedRemoveTool
+internal static class VaultStagedRemoveTool
 {
     [McpServerTool(Name = "vault_staged_remove")]
     [Description(

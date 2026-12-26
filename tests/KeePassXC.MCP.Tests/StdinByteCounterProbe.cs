@@ -91,7 +91,7 @@ internal static class StdinByteCounterProbe
 /// <summary>Skips (rather than fails) when the byte-count witness is not available here, on top of what
 /// every F13 case needs: keepassxc-cli to read the entry password, and a terminal to type the permission
 /// into.</summary>
-public sealed class RequiresByteCountFactAttribute : FactAttribute
+internal sealed class RequiresByteCountFactAttribute : FactAttribute
 {
     public RequiresByteCountFactAttribute(
         [CallerFilePath] string? sourceFilePath = null,

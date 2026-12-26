@@ -22,7 +22,7 @@ namespace KeePassXC.MCP.Infra;
 /// erases one are ONE interaction, and they only hold together while they land on the same writer the
 /// banner and the diff are landing on. Reading the key stays here (this is the keystroke contract the pty
 /// tests drive); naming the channel is ConsoleUi's job.</summary>
-public static class ApproverConsole
+internal static class ApproverConsole
 {
     /// <summary>The yes/no gate before a merge: ONE key. Only <c>y</c> says yes. <c>n</c>, Enter,
     /// Esc or any other key means no — nobody gets a yes they did not press.</summary>
@@ -66,7 +66,7 @@ public static class ApproverConsole
     /// Anything else does NOTHING — it is not an answer, the question stays open, and the human is
     /// told so. A key that refused by accident (Enter, Esc, a stray letter) would otherwise record a
     /// decision nobody meant to make, and a refusal is sticky by design.</summary>
-    public enum Consent { Once, Session, Denied, NoAnswer }
+    internal enum Consent { Once, Session, Denied, NoAnswer }
 
     /// <summary>The decision table, kept in ONE place: <c>y</c>, <c>a</c>, <c>n</c> decide, anything
     /// else decides nothing. A key that is not an answer (Enter, Esc, a stray letter) must never

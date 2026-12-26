@@ -23,7 +23,7 @@ namespace KeePassXC.MCP.Infra;
 // the session file — so they cannot outlive the session or leak into another one.
 // ---------------------------------------------------------------------------
 
-public sealed class ReaderSession
+internal sealed class ReaderSession
 {
     public int Pid { get; set; }
     public DateTimeOffset OpenedAtUtc { get; set; }
@@ -35,7 +35,7 @@ public sealed class ReaderSession
     public int ServerPid { get; set; }
 }
 
-public sealed class ReaderCommand
+internal sealed class ReaderCommand
 {
     public string Id { get; set; } = "";
     /// <summary>"search" | "get" | "copy" | "copy-allow" | "pipe" | "pipe-allow" | "close".</summary>
@@ -78,7 +78,7 @@ public sealed class ReaderCommand
 
 /// <summary>F13 wire form: what one value-injecting run produced, already masked (its values were
 /// masked where they were known — in the reader). The tool turns this into the agent's answer.</summary>
-public sealed class PipeWire
+internal sealed class PipeWire
 {
     public int ExitCode { get; set; }
     public string StdOut { get; set; } = "";
@@ -88,7 +88,7 @@ public sealed class PipeWire
     public int TimeoutSeconds { get; set; }
 }
 
-public sealed class ReaderResult
+internal sealed class ReaderResult
 {
     public string Id { get; set; } = "";
     public bool Ok { get; set; }
@@ -115,7 +115,7 @@ public sealed class ReaderResult
 /// <summary>What one entry may be copied to the clipboard, for this reader session only
 /// (SPEC.md INV-G). Names are what the protocol and the tools use, so the wording of a
 /// receipt comes from here rather than from three places.</summary>
-public enum CopyGrant
+internal enum CopyGrant
 {
     /// <summary>Never asked, or a one-time grant already used.</summary>
     None,
@@ -130,7 +130,7 @@ public enum CopyGrant
     Used,
 }
 
-public static class ReaderProtocol
+internal static class ReaderProtocol
 {
     public const int DefaultIdleMinutes = 10;
 
@@ -382,7 +382,7 @@ public static class ReaderProtocol
 /// than a sibling type because the session's records (ClipboardCopies, CopyConsent, PipeConsent,
 /// ReadLedger) are nested here too: they are this window's state, not types anything else constructs.
 /// </summary>
-public static class ReaderRunner
+internal static class ReaderRunner
 {
     private const int PollMs = 200;
 

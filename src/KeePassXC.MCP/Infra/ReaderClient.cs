@@ -8,7 +8,7 @@ namespace KeePassXC.MCP.Infra;
 /// Within one process the requests are still one at a time (the reader is a single human session, and
 /// this matches one-at-a-time tool calls). That gate has never been what protected the queue between
 /// processes — two servers are two processes — so the naming, not the gate, is the cross-process rule.</summary>
-public static class ReaderClient
+internal static class ReaderClient
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private const int PollMs = 150;

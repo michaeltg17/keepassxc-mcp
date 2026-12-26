@@ -9,7 +9,7 @@ namespace KeePassXC.MCP.Tests;
 /// immediately ("All clipping programs failed"), and it does NOT fail under a headless Linux
 /// setup that has Xvfb + xclip (that combination is what CI uses). So the answer is a property
 /// of the environment, and only a probe can state it honestly.</summary>
-public static class ClipboardProbe
+internal static class ClipboardProbe
 {
     private static readonly Lazy<(bool Ok, string Why)> Cached = new(Run);
 
@@ -106,7 +106,7 @@ public static class ClipboardProbe
 /// <summary>Skips (rather than fails) when this environment has no usable clipboard, no terminal to
 /// drive a reader window in, or no keepassxc-cli. The reason goes into the skip message, so a
 /// future reader learns what the environment lacked instead of trusting a platform guess.</summary>
-public sealed class RequiresClipboardFactAttribute : FactAttribute
+internal sealed class RequiresClipboardFactAttribute : FactAttribute
 {
     public RequiresClipboardFactAttribute(
         [CallerFilePath] string? sourceFilePath = null,

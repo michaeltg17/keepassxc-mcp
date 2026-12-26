@@ -10,7 +10,7 @@ namespace KeePassXC.MCP.Tools;
 /// running a command with a password is a different exposure from pasting it, and the human can only
 /// agree to an exposure they can see in full (SECURITY.md invariant 14).</summary>
 [McpServerToolType]
-public static class VaultPipeAllowTool
+internal static class VaultPipeAllowTool
 {
     [McpServerTool(Name = "vault_pipe_allow")]
     [Description(

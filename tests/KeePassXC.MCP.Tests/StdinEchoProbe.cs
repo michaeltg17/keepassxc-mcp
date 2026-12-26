@@ -12,7 +12,7 @@ namespace KeePassXC.MCP.Tests;
 /// against a guess. Probed once, by doing the round-trip — never by branching on the OS: `cat` is
 /// what a POSIX box has and `findstr /r .` is what a Windows box has, and either can be missing or
 /// present on the other.</summary>
-public static class StdinEchoProbe
+internal static class StdinEchoProbe
 {
     private static readonly Lazy<(string Command, string[] Args)> Cached = new(Run);
 
@@ -80,7 +80,7 @@ public static class StdinEchoProbe
 
 /// <summary>Skips (rather than fails) when F13 cannot be driven here: no keepassxc-cli to read the
 /// entry password, no terminal to type a permission into, or no command that can receive it.</summary>
-public sealed class RequiresPipeFactAttribute : FactAttribute
+internal sealed class RequiresPipeFactAttribute : FactAttribute
 {
     public RequiresPipeFactAttribute(
         [CallerFilePath] string? sourceFilePath = null,
@@ -100,7 +100,7 @@ public sealed class RequiresPipeFactAttribute : FactAttribute
 /// <summary>For the one claim that needs a byte-exact witness: what the child received on stdin,
 /// verbatim. A line reader like `findstr` re-terminates the line itself and cannot tell LF from
 /// CRLF, so this skips where only a line reader exists — the difference is what is being asserted.</summary>
-public sealed class RequiresRawEchoFactAttribute : FactAttribute
+internal sealed class RequiresRawEchoFactAttribute : FactAttribute
 {
     public RequiresRawEchoFactAttribute(
         [CallerFilePath] string? sourceFilePath = null,

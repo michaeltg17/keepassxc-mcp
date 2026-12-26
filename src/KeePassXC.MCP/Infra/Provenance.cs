@@ -7,7 +7,7 @@ namespace KeePassXC.MCP.Infra;
 /// sidecar: `generated`/`piped`/`imported-from-file` values were never visible to any
 /// model; `seen-by-model` values must be surfaced for rotation at end of task
 /// (P1: security before automation).</summary>
-public static class Origin
+internal static class Origin
 {
     public const string Generated = "generated"; // created by keepassxc-cli's generator (F1/F10)
     public const string Piped = "piped";         // flowed via stdin into `stage` (F2.1)
@@ -22,7 +22,7 @@ public static class Origin
 /// backup, a sync folder, a support attachment) and could never be checked again, because nothing
 /// in this program re-reads a password field from the main vault. So a rotation's history is the
 /// origin flip plus `LastChangedUtc`, which is what the audit list and the rotate remedy act on.</summary>
-public sealed class ProvenanceRecord
+internal sealed class ProvenanceRecord
 {
     public string Path { get; set; } = "";             // entry path, the label (stable across promote)
     public string? Uuid { get; set; }                  // preserved by merge (pinned by ProvenanceRecordUuidMatchesMainVaultEntry) — corroborates renames
@@ -38,7 +38,7 @@ public sealed class ProvenanceRecord
 /// Older files may still contain `fingerprintSha256` / `retiredFingerprints` keys. They are
 /// ignored on load and disappear on the next save — no migration and no `Version` bump, because
 /// the fields carried nothing any reader needed.</summary>
-public sealed class ProvenanceStore
+internal sealed class ProvenanceStore
 {
     public int Version { get; set; } = 1;
     public List<ProvenanceRecord> Records { get; set; } = [];

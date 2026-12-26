@@ -5,7 +5,7 @@ using ModelContextProtocol.Server;
 namespace KeePassXC.MCP.Tools;
 
 [McpServerToolType]
-public static class VaultGenerateTool
+internal static class VaultGenerateTool
 {
     [McpServerTool(Name = "vault_generate")]
     [Description(

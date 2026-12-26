@@ -32,7 +32,7 @@ internal static class PtyTerminal
     /// <summary>Whether the window renders as a human's terminal does (ANSI cards) or as plain bytes.
     /// Plain is the default: it keeps an assertion about words separate from the drawing, and it is
     /// what the app itself chooses when there is no terminal.</summary>
-    public enum Render { Plain, Rich }
+    internal enum Render { Plain, Rich }
 
     /// <summary>Probed once per run: can this host create a pty at all? Asked, never assumed — a
     /// Windows runner without a working ConPTY, or a container without a pty, should say so in a skip
@@ -96,7 +96,7 @@ internal static class PtyTerminal
         StartAsync(h, "reader", render);
 
     /// <summary>Which of the child's two output streams a redirected-output test sends to a file.</summary>
-    public enum Redirect { Stdout, Stderr }
+    internal enum Redirect { Stdout, Stderr }
 
     /// <summary>Starts <c>keepassxc-mcp &lt;verb&gt;</c> with ONE output stream redirected to a file while
     /// its input stays a real terminal — the shape of <c>keepassxc-mcp reader 2&gt;log.txt</c>, which is
@@ -257,7 +257,7 @@ internal static class PtyTerminal
     }
 
     /// <summary>One live terminal window: keys go in, the whole screen comes back out.</summary>
-    public sealed class Window : IDisposable
+    internal sealed class Window : IDisposable
     {
         private readonly IPtyConnection _pty;
         private readonly object _sync = new();
@@ -456,7 +456,7 @@ internal static class PtyTerminal
 /// <summary>Gates a test that needs a real terminal window: keepassxc-cli for the vault work, and a
 /// working pty on this host. The reason goes in the skip message, so a machine that cannot run one
 /// says so instead of reporting a green run that never reached a prompt.</summary>
-public sealed class RequiresPtyFactAttribute : FactAttribute
+internal sealed class RequiresPtyFactAttribute : FactAttribute
 {
     public RequiresPtyFactAttribute(
         [CallerFilePath] string? sourceFilePath = null,

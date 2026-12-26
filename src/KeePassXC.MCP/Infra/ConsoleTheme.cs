@@ -6,7 +6,7 @@ namespace KeePassXC.MCP.Infra;
 /// output MEANS, never after a color. Surfaces pick a role; the single theme (see
 /// <see cref="Theme"/>) decides the color. There is no theme selection: one palette,
 /// always.</summary>
-public enum Tone
+internal enum Tone
 {
     /// <summary>Primary content: paths, values, result text.</summary>
     Text,
@@ -36,7 +36,7 @@ public enum Tone
 /// looks the same across terminals; Spectre degrades them automatically on weak ones.
 /// Layout is not themed: sections and decision prompts are always drawn as
 /// square-cornered cards on the rich path.</summary>
-public sealed record ConsoleTheme(
+internal sealed record ConsoleTheme(
     Color Text, Color Muted, Color Faint, Color Border,
     Color Accent, Color AccentStructural,
     Color Added, Color Removed, Color Success, Color Warning, Color Error)
@@ -61,7 +61,7 @@ public sealed record ConsoleTheme(
 /// <summary>The ONE theme — grey hierarchy with near-white values, muted keys and faint
 /// hints; purple for structure; warm orange reserved for things the human acts on;
 /// clear orange for warnings and safety notices.</summary>
-public static class Theme
+internal static class Theme
 {
     public static ConsoleTheme Current { get; } = new(
         Text: Color.FromHex("#E4E4E4"), Muted: Color.FromHex("#A0A0A0"), Faint: Color.FromHex("#6A6A6A"),

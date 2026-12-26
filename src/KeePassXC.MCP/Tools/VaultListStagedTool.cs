@@ -5,7 +5,7 @@ using ModelContextProtocol.Server;
 namespace KeePassXC.MCP.Tools;
 
 [McpServerToolType]
-public static class VaultListStagedTool
+internal static class VaultListStagedTool
 {
     [McpServerTool(Name = "vault_list_staged")]
     [Description(

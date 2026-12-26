@@ -25,7 +25,7 @@ namespace KeePassXC.MCP.Infra;
 ///
 /// Nothing here is about secrecy. Staging is not a confidentiality boundary (SECURITY.md), and the file holds
 /// a pid, a UTC instant, and the name of the operation being run — a label, never an entry value.</summary>
-public static class StagingClaim
+internal static class StagingClaim
 {
     /// <summary>Where the claim for a given staging database lives. Named from the resource it guards, the way
     /// the merge source is (<c>…​.merge-source</c>), so there is one place that knows the name.</summary>
@@ -146,7 +146,7 @@ public static class StagingClaim
     /// <summary>The claim itself. Disposal removes it only if it still names this process — a claim somebody
     /// else took in the meantime is not ours to delete (the same ownership guard that removes a reader
     /// session's own record).</summary>
-    public sealed class Claim : IDisposable
+    internal sealed class Claim : IDisposable
     {
         private readonly string path;
         private readonly bool owned;
@@ -168,7 +168,7 @@ public static class StagingClaim
 
     /// <summary>What a claim says: which process holds the staging database, what it is doing there, and since
     /// when. A pid, a label and an instant — nothing about any entry's value.</summary>
-    public sealed class ClaimRecord
+    internal sealed class ClaimRecord
     {
         public int Pid { get; set; }
         public string HeldFor { get; set; } = "";

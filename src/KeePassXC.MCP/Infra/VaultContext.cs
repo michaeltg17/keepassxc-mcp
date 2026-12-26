@@ -4,7 +4,7 @@ namespace KeePassXC.MCP.Tools;
 
 /// <summary>Startup-initialized context for the tool classes: config paths are fixed at
 /// launch, so MCP tools can NEVER target arbitrary databases — only what config.json says.</summary>
-public static class VaultContext
+internal static class VaultContext
 {
     public static VaultConfig Config { get; private set; } = null!;
     public static ConfigPaths Paths { get; private set; } = null!;

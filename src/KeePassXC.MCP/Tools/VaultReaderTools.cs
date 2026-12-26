@@ -5,7 +5,7 @@ using ModelContextProtocol.Server;
 namespace KeePassXC.MCP.Tools;
 
 [McpServerToolType]
-public static class VaultReaderTools
+internal static class VaultReaderTools
 {
     [McpServerTool(Name = "vault_reader_open")]
     [Description(

@@ -4,7 +4,7 @@ namespace KeePassXC.MCP.Infra;
 
 /// <summary>The whole configuration. Tool-facing vault paths come from here ONLY —
 /// MCP tools can never target arbitrary databases.</summary>
-public sealed record VaultConfig(
+internal sealed record VaultConfig(
     string MainVaultPath,
     string? MainKeyfilePath,
     string StagingVaultPath,
@@ -35,7 +35,7 @@ public sealed record VaultConfig(
 }
 
 /// <summary>Where config.json (and the files that live beside it) are found per-OS.</summary>
-public sealed record ConfigPaths(string Dir, string ConfigFile)
+internal sealed record ConfigPaths(string Dir, string ConfigFile)
 {
     public string PendingFile => Path.Combine(Dir, "pending-request.json");
     public string StateFile => Path.Combine(Dir, "state.json");
@@ -87,7 +87,7 @@ public sealed record ConfigPaths(string Dir, string ConfigFile)
     }
 }
 
-public static class ConfigLoader
+internal static class ConfigLoader
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -137,4 +137,4 @@ public static class ConfigLoader
     }
 }
 
-public sealed class ConfigException(string message) : Exception(message);
+internal sealed class ConfigException(string message) : Exception(message);

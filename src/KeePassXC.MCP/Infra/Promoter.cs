@@ -11,13 +11,13 @@ namespace KeePassXC.MCP.Infra;
 /// <see cref="RunAsync"/> a one-line facade is the whole point: nothing outside has to know that the
 /// phases have names now.
 /// </summary>
-public static class Promoter
+internal static class Promoter
 {
     /// <summary>The documented exit-code contract of `keepassxc-mcp promote` (see the wiki
     /// "Refusals are no-ops" table). Everything internal speaks this type; ints appear only
     /// at the OS process boundary. (`promote` with an unreadable config exits 2 from
     /// `Cli/Preflight.LoadOrNull` like every other mode — a usage error, outside this contract.)</summary>
-    public enum Exit
+    internal enum Exit
     {
         /// <summary>Merged, verified, staging flushed, request cleared.</summary>
         Ok = 0,

@@ -52,7 +52,7 @@ internal static class VaultTools
 /// (SPEC.md E2 / INV-E), so nothing that reaches the model carries the secret. Permission first, per
 /// entry AND per exact command: SPEC.md INV-G, SECURITY.md invariant 14.</summary>
 [McpServerToolType]
-public static class VaultPipeTool
+internal static class VaultPipeTool
 {
     [McpServerTool(Name = "vault_pipe")]
     [Description(

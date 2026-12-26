@@ -8,7 +8,7 @@ namespace KeePassXC.MCP.Infra;
 /// ALREADY been masked against the injected value (SPEC.md E2 / INV-E) — that can only be done
 /// in the process that knows the value, which is the reader, so masking is part of this call and
 /// never a later step in the caller.</summary>
-public sealed record PipeOutcome(bool TimedOut, int ExitCode, string StdOut, string StdErr, string? StdinError)
+internal sealed record PipeOutcome(bool TimedOut, int ExitCode, string StdOut, string StdErr, string? StdinError)
 {
     public bool Ran => !TimedOut && StdinError is null;
 }
@@ -27,7 +27,7 @@ public sealed record PipeOutcome(bool TimedOut, int ExitCode, string StdOut, str
 /// re-interpret the agent's arguments into a second command, and the value can never be
 /// re-read as part of one. There is no shell metacharacter to escape because the value is
 /// never placed where a shell would look.</summary>
-public static class ValuePipe
+internal static class ValuePipe
 {
     /// <summary>How much of a child's output may travel back. A command that prints a lot is
     /// still answerable; a command that prints a megabyte is not something an agent should

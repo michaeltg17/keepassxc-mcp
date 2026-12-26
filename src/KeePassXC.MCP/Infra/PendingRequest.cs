@@ -3,9 +3,9 @@ using System.Text.Json.Serialization;
 
 namespace KeePassXC.MCP.Infra;
 
-public sealed record StagedAttachmentInfo(string EntryPath, string Name, long SizeBytes, string Sha256);
+internal sealed record StagedAttachmentInfo(string EntryPath, string Name, long SizeBytes, string Sha256);
 
-public sealed record StagedEntryInfo(string Path, string Group, string Title, string Notes);
+internal sealed record StagedEntryInfo(string Path, string Group, string Title, string Notes);
 
 /// <summary>
 /// The agent's promotion REQUEST — a snapshot of staging (entries + attachment
@@ -13,7 +13,7 @@ public sealed record StagedEntryInfo(string Path, string Group, string Title, st
 /// against the main vault, because only the approver (who can unlock the main vault)
 /// can produce the real merge diff, and it is computed live at approval time.
 /// </summary>
-public sealed class PendingRequest
+internal sealed class PendingRequest
 {
     public int Version { get; set; } = 1;
     public DateTimeOffset RequestedAtUtc { get; set; }
@@ -87,7 +87,7 @@ public sealed class PendingRequest
 /// approver's <c>promote</c> run and read by <c>status</c>; two promotion runs on one config dir are the same
 /// read-modify-write hazard as every other sidecar (#89), so the update is an operation applied to whatever is
 /// on disk, not a document composed in memory.</summary>
-public sealed class PromoterState
+internal sealed class PromoterState
 {
     public DateTimeOffset? LastPromotedUtc { get; set; }
     public DateTimeOffset? LastMainMtimeUtc { get; set; }

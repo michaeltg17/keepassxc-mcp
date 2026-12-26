@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace KeePassXC.MCP.Infra;
 
-public static class Hashing
+internal static class Hashing
 {
     /// <summary>sha256 (lowercase hex) + size of a file on disk — file integrity: attachments, the
     /// staging vault file a promotion was promised, this program's own executable in the identity

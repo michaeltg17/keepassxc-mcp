@@ -17,7 +17,7 @@ namespace KeePassXC.MCP.Infra;
 /// Deliberately NOT part of <see cref="ApproverConsole" />: that class is the raw stdin / masked-echo
 /// layer and knows nothing about config, file hashing or <see cref="ConsoleUi" />. This class is the
 /// layer above it — it composes <see cref="ApproverConsole.WaitEnter" /> rather than joining it.</summary>
-public static class HumanWindow
+internal static class HumanWindow
 {
     /// <summary>Who is speaking: the title line for this mode, then this executable's own path, version
     /// and sha256. The hash is the point of the block — a person who was told to trust this window can
@@ -127,13 +127,13 @@ public static class HumanWindow
 /// two consumers of this result keep their guard clauses rather than pretending to enumerate the set.
 /// Such a hierarchy is implicitly abstract: <c>closed abstract</c> and <c>closed sealed</c> are both
 /// errors (CS9384, CS9381).</summary>
-public closed record MainVaultPromptResult
+internal closed record MainVaultPromptResult
 {
     /// <summary>A typed password passed the check. <paramref name="LastProbe"/> is that passing result —
     /// for <c>promote</c> it is the dry-run diff the human reviews next, so the probe is never run twice.</summary>
-    public sealed record Accepted(string Password, CliResult LastProbe) : MainVaultPromptResult;
+    internal sealed record Accepted(string Password, CliResult LastProbe) : MainVaultPromptResult;
 
     /// <summary>The window's input ended while the password was being asked for (a terminal that went away).
     /// Nothing was read from or written to the main vault; the mode maps this to its own clean no-op.</summary>
-    public sealed record InputClosed : MainVaultPromptResult;
+    internal sealed record InputClosed : MainVaultPromptResult;
 }

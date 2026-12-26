@@ -17,7 +17,7 @@ namespace KeePassXC.MCP.Tests;
 /// against the real CLI its value is printed with no label), and the value arrives on stdout.
 ///
 /// A witness, not a verdict: it returns what the vault holds and leaves the judgement to the test.</summary>
-public static class VaultValueReader
+internal static class VaultValueReader
 {
     /// <summary>The attribute exactly as the CLI printed it, with one trailing line terminator taken
     /// off and nothing else touched. "The value crossed intact" is a claim about bytes, so this does

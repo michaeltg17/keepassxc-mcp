@@ -18,7 +18,7 @@ namespace KeePassXC.MCP.Infra;
 /// decides colors, and every section and decision step is drawn as a square-cornered
 /// card. Color, glyphs, boxes and hint lines are DECORATION:
 /// they exist only on the rich path and never change the plain byte stream.</summary>
-public sealed partial class ConsoleUi
+internal sealed partial class ConsoleUi
 {
     private readonly TextWriter _plain;
     private readonly IAnsiConsole? _ansi; // null == the plain fallback wins
@@ -266,7 +266,7 @@ public sealed partial class ConsoleUi
 
     /// <summary>Raw writes on one window's prompt surface. One instance per window, by design: the question,
     /// the echo and the redraws are one interaction.</summary>
-    public sealed class PromptWrites(TextWriter surface)
+    internal sealed class PromptWrites(TextWriter surface)
     {
         /// <summary>The question, exactly as given, with no newline — a key answers it, not Enter. Also what
         /// shows the <c>*</c> of a masked password and the <c>\b \b</c> that erases one.</summary>
@@ -340,7 +340,7 @@ public sealed partial class ConsoleUi
     /// defect that never announces itself.</summary>
     public SectionScope Section(string title) => new(this, title);
 
-    public sealed class SectionScope : IDisposable
+    internal sealed class SectionScope : IDisposable
     {
         private readonly ConsoleUi _ui;
         private readonly string _title;

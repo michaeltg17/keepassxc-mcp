@@ -3,7 +3,7 @@ using System.Text;
 
 namespace KeePassXC.MCP.Infra;
 
-public sealed record CliResult(int ExitCode, string StdOut, string StdErr)
+internal sealed record CliResult(int ExitCode, string StdOut, string StdErr)
 {
     public bool Success => ExitCode == 0;
 
@@ -14,7 +14,7 @@ public sealed record CliResult(int ExitCode, string StdOut, string StdErr)
     private static string Shorten(string s) => s.Length <= 400 ? s : s[..400] + "…";
 }
 
-public sealed class KeePassXCCliException(string message) : Exception(message);
+internal sealed class KeePassXCCliException(string message) : Exception(message);
 
 /// <summary>A keepassxc-cli child the caller deliberately does NOT wait for.
 ///
@@ -27,7 +27,7 @@ public sealed class KeePassXCCliException(string message) : Exception(message);
 /// The reader owns the child until it exits — it holds the reference so nothing finalizes it
 /// mid-flight, and stops it when a newer copy takes over the clipboard (otherwise the older
 /// timer would clear the newer value early).</summary>
-public sealed class CliChild
+internal sealed class CliChild
 {
     private readonly Process _proc;
     private readonly Task<string> _stdoutTask;
@@ -99,7 +99,7 @@ public sealed class CliChild
 /// <summary>Password generation profile passed to keepassxc-cli's own generator
 /// (`add -g` / `edit -g`). The generator lives in the official binary — this repo
 /// holds no password-generation code (the `-L` length maps to keepassxc-cli's range).</summary>
-public sealed record GenProfile(int Length = 32)
+internal sealed record GenProfile(int Length = 32)
 {
     public bool Lower { get; init; } = true;
     public bool Upper { get; init; } = true;
@@ -128,7 +128,7 @@ public sealed record GenProfile(int Length = 32)
 /// never shell strings — and unlock passwords are fed ONLY through stdin, never argv.
 /// This repo implements no kdbx crypto; every vault operation is keepassxc-cli's.
 /// </summary>
-public sealed class KeePassXCCli(string exePath)
+internal sealed class KeePassXCCli(string exePath)
 {
     public string ExePath { get; } = exePath;
 

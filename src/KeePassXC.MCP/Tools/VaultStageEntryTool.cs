@@ -5,7 +5,7 @@ using ModelContextProtocol.Server;
 namespace KeePassXC.MCP.Tools;
 
 [McpServerToolType]
-public static class VaultStageEntryTool
+internal static class VaultStageEntryTool
 {
     [McpServerTool(Name = "vault_stage_entry")]
     [Description(

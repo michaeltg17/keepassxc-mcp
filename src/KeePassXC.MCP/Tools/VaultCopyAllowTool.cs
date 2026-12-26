@@ -8,7 +8,7 @@ namespace KeePassXC.MCP.Tools;
 /// <see cref="VaultCopyTool"/> possible at all. Asked in the reader window, decided there, and
 /// remembered only for that session (SPEC.md INV-G, SECURITY.md invariant 12).</summary>
 [McpServerToolType]
-public static class VaultCopyAllowTool
+internal static class VaultCopyAllowTool
 {
     [McpServerTool(Name = "vault_copy_allow")]
     [Description(

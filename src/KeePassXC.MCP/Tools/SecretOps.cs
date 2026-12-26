@@ -14,7 +14,7 @@ namespace KeePassXC.MCP.Tools;
 /// `profile.Length` on generate/rotate, an echo of the caller's own `length` argument that confirmed
 /// nothing about the value actually written, and on the `valueFile:` channel it was the one place it
 /// was real — which made it a leak (SECURITY.md invariant 11).</summary>
-public sealed record SecretReceipt(string Entry, string Uuid, string Origin, string AtUtc, bool ReplacedRecycledCopy);
+internal sealed record SecretReceipt(string Entry, string Uuid, string Origin, string AtUtc, bool ReplacedRecycledCopy);
 
 /// <summary>Shared secret-into-vault operations (SPEC.md F1/F2/F3/F10), used by both the
 /// MCP tools and the CLI verbs — same behavior over both entry points.
@@ -25,7 +25,7 @@ public sealed record SecretReceipt(string Entry, string Uuid, string Origin, str
 /// anything is written — but nothing is ever derived from them: the sha256 fingerprint this used to
 /// compute for the provenance sidecar is gone, because a stored hash of a value was an oracle
 /// nothing could query again (SECURITY.md invariant 11). They are never returned in any receipt.</summary>
-public static class SecretOps
+internal static class SecretOps
 {
     /// <summary>Cap for the F2.2 value-file channel: the flow stages a single short line,
     /// never file contents (a whole keyring or PEM file is a wrong-input signal).</summary>

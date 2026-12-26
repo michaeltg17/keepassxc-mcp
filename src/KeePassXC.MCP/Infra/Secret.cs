@@ -15,7 +15,7 @@ namespace KeePassXC.MCP.Infra;
 ///
 /// Scope: entry values on the F1–F3/F10 flows only. Vault/staging passwords have a
 /// different lifecycle and trust role (SPEC/SECURITY), so they stay config strings.</summary>
-public sealed class Secret
+internal sealed class Secret
 {
     private readonly string _value;
 

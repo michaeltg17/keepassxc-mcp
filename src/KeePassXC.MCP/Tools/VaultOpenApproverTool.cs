@@ -5,7 +5,7 @@ using ModelContextProtocol.Server;
 namespace KeePassXC.MCP.Tools;
 
 [McpServerToolType]
-public static class VaultOpenApproverTool
+internal static class VaultOpenApproverTool
 {
     [McpServerTool(Name = "vault_open_approver")]
     [Description(

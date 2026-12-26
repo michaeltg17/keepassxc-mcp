@@ -12,9 +12,9 @@ namespace KeePassXC.MCP.Infra;
 /// When the OS has no visible-terminal mechanism (headless/CI), it says so and hands back
 /// the manual command instead of pretending a window appeared.
 /// </summary>
-public static class ApproverLauncher
+internal static class ApproverLauncher
 {
-    public sealed record LaunchResult(bool Launched, string Method, string Detail);
+    internal sealed record LaunchResult(bool Launched, string Method, string Detail);
 
     public static LaunchResult TryOpenPromoteWindow() => TryOpenWindow("promote");
 

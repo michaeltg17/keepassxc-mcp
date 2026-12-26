@@ -5,7 +5,7 @@ using ModelContextProtocol.Server;
 namespace KeePassXC.MCP.Tools;
 
 [McpServerToolType]
-public static class VaultRotateTool
+internal static class VaultRotateTool
 {
     [McpServerTool(Name = "vault_rotate")]
     [Description(

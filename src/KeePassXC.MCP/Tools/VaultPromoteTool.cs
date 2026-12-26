@@ -5,7 +5,7 @@ using ModelContextProtocol.Server;
 namespace KeePassXC.MCP.Tools;
 
 [McpServerToolType]
-public static class VaultPromoteTool
+internal static class VaultPromoteTool
 {
     [McpServerTool(Name = "vault_promote")]
     [Description(

@@ -3,15 +3,15 @@ using System.Text.RegularExpressions;
 
 namespace KeePassXC.MCP.Infra;
 
-public sealed record ParsedAttachment(string Name, long SizeBytes);
+internal sealed record ParsedAttachment(string Name, long SizeBytes);
 
 /// <summary>Parsed `keepassxc-cli show` output (default fields — which include Title,
 /// UserName, URL, Notes, Uuid, Tags while Password prints as PROTECTED; plus attachments
 /// when `--show-attachments` was used). Secret values are deliberately NOT modeled:
 /// agent-facing reads must not carry them (SPEC.md F4).</summary>
-public sealed record ShowOutput(string Title, string Notes, IReadOnlyList<ParsedAttachment> Attachments, string Uuid = "", string UserName = "", string Url = "");
+internal sealed record ShowOutput(string Title, string Notes, IReadOnlyList<ParsedAttachment> Attachments, string Uuid = "", string UserName = "", string Url = "");
 
-public static partial class ShowParser
+internal static partial class ShowParser
 {
     [GeneratedRegex(@"^  (?<name>.+) \((?<size>[\d.]+) (?<unit>B|KiB|MiB|GiB|TiB)\)$")]
     private static partial Regex AttachmentLine();

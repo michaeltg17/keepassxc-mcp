@@ -3,16 +3,16 @@ using KeePassXC.MCP.Infra;
 
 namespace KeePassXC.MCP.Tools;
 
-public sealed record AttachmentReceipt(string Name, long Bytes, string Sha256, bool SourceMatches);
+internal sealed record AttachmentReceipt(string Name, long Bytes, string Sha256, bool SourceMatches);
 
-public sealed record StageReceipt(string Entry, bool EntryPreexisted, IReadOnlyList<AttachmentReceipt> Attachments, string StagedAtUtc, bool ReplacedRecycledCopy);
+internal sealed record StageReceipt(string Entry, bool EntryPreexisted, IReadOnlyList<AttachmentReceipt> Attachments, string StagedAtUtc, bool ReplacedRecycledCopy);
 
 /// <summary>How a staging write reached the state it is in — the answer of
 /// <see cref="StagingOps.CreateOrUpdateAsync"/>, and what <see cref="StageReceipt.EntryPreexisted"/> reports:
 /// the path was free, or it held a live entry (so this is an update, or a refusal to update). A parked copy
 /// superseded after the fact is not an outcome here — it is <see cref="StageReceipt.ReplacedRecycledCopy"/>,
 /// produced by the live-listing check.</summary>
-public enum StageOutcome { Created, Updated }
+internal enum StageOutcome { Created, Updated }
 
 /// <summary>Receipt for a discarded staged entry. The disposition is "deleted": `rm -q` parks the
 /// entry in the staging database's Recycle Bin (the CLI has no purge flag), and the removal clears
@@ -20,15 +20,15 @@ public enum StageOutcome { Created, Updated }
 /// file at all. Recovery is therefore not a restore: stage or generate the entry again. That is safe
 /// by design — staging is not a confidentiality boundary (SECURITY.md), and the values this flow
 /// discards are ones keepassxc-cli generated or the human chose to throw away.</summary>
-public sealed record StagedRemovalReceipt(string Entry, string Disposition, string RecoverVia, string RemovedAtUtc);
+internal sealed record StagedRemovalReceipt(string Entry, string Disposition, string RecoverVia, string RemovedAtUtc);
 
-public sealed record SnapshotEntry(string Path, string Group, string Title, string Notes, IReadOnlyList<StagedAttachmentInfo> Attachments);
+internal sealed record SnapshotEntry(string Path, string Group, string Title, string Notes, IReadOnlyList<StagedAttachmentInfo> Attachments);
 
-public sealed record StagingSnapshot(DateTimeOffset SnapshotAtUtc, IReadOnlyList<SnapshotEntry> Entries);
+internal sealed record StagingSnapshot(DateTimeOffset SnapshotAtUtc, IReadOnlyList<SnapshotEntry> Entries);
 
 /// <summary>Staging operations shared by the MCP tools (and the test harness).
 /// Everything here talks ONLY to the staging database from config.</summary>
-public static class StagingOps
+internal static class StagingOps
 {
     public static string ValidateSegment(string value, string what)
     {

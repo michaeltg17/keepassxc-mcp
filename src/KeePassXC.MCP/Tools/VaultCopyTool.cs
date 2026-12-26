@@ -10,7 +10,7 @@ namespace KeePassXC.MCP.Tools;
 /// has not allowed (SPEC.md INV-G). The permission lives in the reader session; this tool only
 /// asks the reader whether it is held — it never prompts and never waits.</summary>
 [McpServerToolType]
-public static class VaultCopyTool
+internal static class VaultCopyTool
 {
     [McpServerTool(Name = "vault_copy")]
     [Description(

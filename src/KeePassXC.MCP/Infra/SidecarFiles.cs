@@ -21,7 +21,7 @@ namespace KeePassXC.MCP.Infra;
 /// from the whole operation to milliseconds rather than closing. Nothing about a kdbx file can be protected
 /// this way, because its writer is keepassxc-cli and not this program — that one needs a claim taken before
 /// the work starts (<see cref="StagingClaim"/>).</summary>
-public static class SidecarFiles
+internal static class SidecarFiles
 {
     /// <summary>How many times one change is re-applied to a fresher base before the write is refused and said
     /// out loud. Refusing is the point: after that many collisions the honest answer to the agent is "someone
