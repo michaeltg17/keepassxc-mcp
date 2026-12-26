@@ -1,0 +1,94 @@
+name: notify
+
+# Alerting, not gating. Nothing in GitHub's own notification system can express this request:
+# Notification settings > Actions is account-wide and branch-blind ("only notify for failed
+# workflows" is as narrow as it gets), Watch > Custom event types has no CI entry, and the
+# notifications inbox has `reason:ci-activity` and `repo:` but no branch qualifier. So the
+# predicate lives here, in YAML.
+#
+# WHY THE BRANCH CHECK IS WRITTEN AT ALL: workflow_run fires for completed runs on ANY branch
+# (measured in a scratch repo: this watcher fired for a run on a side branch), so filtering to
+# the default branch is ours to do. It compares the watched run's head_branch with
+# repository.default_branch rather than hardcoding a name into a `branches:` filter - the
+# default branches on this account are not all called main, and a renamed default branch would
+# otherwise stop the alerts in silence.
+#
+# Watching by workflow NAME, not by file, so nothing here repeats ci.yml's job list and nothing
+# drifts when those jobs change. The list is not self-discovering: a workflow that should alert
+# gets added here by hand.
+#
+#   CI                - the Windows + Linux gate. A red run of this on main is the signal.
+#   macOS (advisory)  - asked for by the owner on 2026-12-26. macos.yml and AGENTS.md say not to
+#                       add an ISSUE/BOARD reporter back, because the one that was dropped kept
+#                       filing the hosted runner not being available; a Telegram message is a
+#                       different thing and it is what was asked for. The part of that objection
+#                       that still holds is handled by the `if:` below rather than by leaving
+#                       this workflow out: only `failure` passes it, and a superseded or
+#                       timed-out run comes out `cancelled`, so it stays silent. Measured: every
+#                       cancelled run in this repo's recent history is a superseded dev push.
+#
+# Not watched, deliberately: `Beta` (on-demand pre-release tooling you start by hand) and
+# `Workflow lint` (a zizmor finding belongs on the diff as a code-scanning annotation, not in a
+# message). The Monday `schedule:` in ci.yml IS covered, which is the point of that cron: a drift
+# check that goes red on main is exactly the signal worth being told about.
+#
+# No checkout: this job reads only the event payload. That is what makes it safe to hand it the
+# Telegram secrets - untrusted code from the failing run never executes here, only its outcome.
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+      - macOS (advisory)
+    types:
+      - completed
+
+# Serializes the notify runs for one watched run (re-running a failed run completes it twice).
+# Deliberately no cancel-in-progress: cancelling a notify run mid-flight is how an alert goes
+# lost without anyone seeing a red anything.
+concurrency:
+  group: notify-${{ github.event.workflow_run.run_id }}
+
+# No token permissions needed: the notifier installs its binary over anonymous HTTPS from a
+# public repository. Proven with this exact empty block in a scratch repo.
+permissions: {}
+
+jobs:
+  notify:
+    # The gate is the whole design. A red run on the default branch is one Telegram message;
+    # every dev push, PR run, green run and cancelled run spends zero runner minutes.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # jtprogru/notiflow, pinned to the commit behind tag v2.0.2 (the tag object peeled:
+      # 28560153 -> 9064b97a). SHA-pinned so a re-pushed tag cannot change what runs; the
+      # binary version comes from the VERSION file in that same tree, not from "latest".
+      - uses: jtprogru/notiflow@9064b97a0dd7fec03ee304b1fd1742206bba3670 # v2.0.2
+        with:
+          bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # status describes the watched run. notify_on repeats the gate inside the tool, so a
+          # future edit to the `if:` above cannot make a green run message you.
+          status: ${{ github.event.workflow_run.conclusion }}
+          notify_on: failure
+          # Its own sha256 check proves the download was not corrupted in transit; cosign proves
+          # the archive is the one the project's release workflow built. The installer step above
+          # is what turns the second check on.
+          verify_signature: 'true'
+          # notiflow exits 0 when Telegram refuses the message, so the default failure mode of a
+          # notifier is silence: a bad token looks exactly like a quiet repo. fail_on_error turns
+          # that into a red *notify* run instead - visible, and never able to turn CI red,
+          # because this is a separate workflow.
+          fail_on_error: 'true'
+          # `message` is sent verbatim: no placeholder substitution, no escaping. A branch name is
+          # untrusted text, so plain text it is. Link previews are already off by default in this
+          # action, so the run URL stays a link rather than a card.
+          parse_mode: none
+          message: |-
+            ❌ ${{ github.repository }} · ${{ github.event.workflow_run.name }} failed on ${{ github.event.workflow_run.head_branch }}
+            run #${{ github.event.workflow_run.run_number }} · ${{ github.event.workflow_run.event }} · ${{ github.event.workflow_run.actor.login }}
+            ${{ github.event.workflow_run.html_url }}

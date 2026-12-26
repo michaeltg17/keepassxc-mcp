@@ -10,10 +10,12 @@ inputs:
     required: true
   version:
     description: >
-      Version override for the build. Empty = use the csproj <Version> (the release
-      path); beta passes v<base>-beta.N.
-    required: false
-    default: ''
+      The version to build and to name the asset with, without a leading "v". Required: it comes
+      from the read-version action, so release and beta take the same path — release passes the
+      csproj value, beta passes <base>-beta.N. Passing it (instead of letting MSBuild read the
+      csproj when this input is empty) is what makes the tag, the filenames and the compiled-in
+      AppInfo.Version one string computed once; an empty value is an error, not a fallback.
+    required: true
   artifact-prefix:
     description: Prefix of the uploaded artifact name (<prefix>-<rid>). Release keeps the
       default; beta passes beta-asset so the download pattern stays separated.
@@ -22,39 +24,55 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-dotnet@v6
+    # The SDK that builds the shipped binaries is the SDK the tests ran on: both read the exact pin in
+    # global.json. The caller must have checked the repo out (it does — this action is used after
+    # checkout), since the pin lives in the repository.
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
       with:
-        dotnet-version: |
-          11.0.x
+        global-json-file: ${{ github.workspace }}/global.json
 
     # Self-contained single file so users need no .NET install. NOT trimmed: the
     # ModelContextProtocol SDK relies on reflection (DI + tool discovery).
+    # Inputs reach the shell as environment variables, never expanded into the script body.
+    # Same values, same order — the difference is that an unexpected rid or version is data to
+    # the shell, not part of the command it parses. That is the whole of zizmor's
+    # template-injection class, removed here rather than exempted (#81).
     - name: Publish (${{ inputs.rid }})
       shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+        VERSION: ${{ inputs.version }}
       run: |
-        dotnet publish src/KeePassXCMcp/KeePassXCMcp.csproj \
-          -c Release -r ${{ inputs.rid }} --self-contained true \
+        # One guard, at the point where the version first matters: an empty input must stop the
+        # run here rather than build a binary whose embedded version and filename disagree.
+        if [ -z "$VERSION" ]; then
+          echo "::error::build-asset called without a version — pass the read-version output"
+          exit 1
+        fi
+        dotnet publish src/KeePassXC.MCP/KeePassXC.MCP.csproj \
+          -c Release -r "$RID" --self-contained true \
           -p:PublishSingleFile=true \
           -p:IncludeNativeLibrariesForSelfExtract=true \
           -p:EnableCompressionInSingleFile=true \
           -p:DebugType=none -p:DebugSymbols=false \
-          ${{ inputs.version && format('-p:Version={0}', inputs.version) || '' }} \
-          -o out/${{ inputs.rid }}
+          -p:Version="$VERSION" \
+          -o "out/$RID"
 
     - name: Archive (${{ inputs.rid }})
       shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+        VERSION: ${{ inputs.version }}
       run: |
-        V="${{ inputs.version }}"
-        if [ -z "$V" ]; then
-          V=$(grep -oPm1 '(?<=<Version>)[^<]+' src/KeePassXCMcp/KeePassXCMcp.csproj)
-        fi
-        if [[ "${{ inputs.rid }}" == win-* ]]; then
-          (cd out/${{ inputs.rid }} && 7z a -tzip ../../keepassxc-mcp-$V-${{ inputs.rid }}.zip keepassxc-mcp.exe)
+        # The name comes from the same input the build was given — no second read of the csproj,
+        # so an asset can't be named for a version the binary inside it does not carry.
+        if [[ "$RID" == win-* ]]; then
+          (cd "out/$RID" && 7z a -tzip "../../keepassxc-mcp-$VERSION-$RID.zip" keepassxc-mcp.exe)
         else
-          tar -czf keepassxc-mcp-$V-${{ inputs.rid }}.tar.gz -C out/${{ inputs.rid }} keepassxc-mcp
+          tar -czf "keepassxc-mcp-$VERSION-$RID.tar.gz" -C "out/$RID" keepassxc-mcp
         fi
 
-    - uses: actions/upload-artifact@v7
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: ${{ inputs.artifact-prefix }}-${{ inputs.rid }}
         path: keepassxc-mcp-*

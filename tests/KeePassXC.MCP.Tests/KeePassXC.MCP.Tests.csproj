@@ -1,0 +1,66 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- Same culture decision as the shipped binary (src/KeePassXC.MCP/KeePassXC.MCP.csproj): one culture, declared in the
+         build rather than repeated at each call site. The test host then renders numbers and dates the way
+         the process under test does, so an expected string cannot depend on the machine running the suite. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- xunit.v3: suppress the runner's app entrypoint; the test host drives it. -->
+    <GenerateProgram>false</GenerateProgram>
+    <!-- #61, and the reason is a measurement of this project, not an argument. Every cold build of this
+         tree since #57 answers with `CSC : warning EnableGenerateDocumentationFile: Set MSBuild property
+         'GenerateDocumentationFile' to 'true' in project file to enable IDE0005 (Remove unnecessary
+         usings/imports) on build`, naming this project, and it does so although the shared
+         Directory.Build.props sets that property and evaluating it on this project answers true. So this
+         line changes no setting a human can see: it is the form that message asks for, and the next cold
+         build is silent. What that message was hiding is worth the paragraph: it carries no file:line, so a
+         table of findings keyed by file:line never shows it, and it only became impossible to miss when #61
+         turned warnings into errors. What the property buys is IDE0005 (unnecessary usings) in the test
+         sources, which is wanted. What it also makes reportable is CS1591, missing XML comment: 125 sites
+         here, every one a test method (run a build with the NoWarn below cleared to see them), so that one
+         compiler id is silenced here, which is what #61 allows for compiler ids. In this project the
+         documentation of a member is its name and its Given/When/Then narration (AGENTS.md), which is what
+         a failing run prints. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <!-- .NET 11 SDK: VSTest is retired; global.json selects the MTP runner. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="AwesomeAssertions" Version="9.6.0" />
+    <!-- A real pseudo-terminal (ConPTY on Windows, forkpty via a native shim on Linux) for the
+         tests that drive a window with keystrokes. Test-only: nothing in src/ depends on it. -->
+    <PackageReference Include="Porta.Pty" Version="2.2.6" />
+    <!-- #57: analyzers only, build-time. The test sources are held to the same rules as src/ — the
+         wave is counted across both projects, and what is not wanted is exempted by rule id in
+         .editorconfig, with a reason (#61). -->
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.363" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\KeePassXC.MCP\KeePassXC.MCP.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- Stronger assertions (exact-set equality, ordered sequences, chained contracts). -->
+    <Using Include="AwesomeAssertions" />
+  </ItemGroup>
+
+  <!-- e2e tests spawn the real built executable (mcp + promote modes). -->
+  <Target Name="CopyServerApp" AfterTargets="Build">
+    <ItemGroup>
+      <ServerAppFiles Include="$(MSBuildProjectDirectory)\..\..\src\KeePassXC.MCP\bin\$(Configuration)\$(TargetFramework)\**\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ServerAppFiles)"
+          DestinationFolder="$(OutDir)serverapp\%(RecursiveDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

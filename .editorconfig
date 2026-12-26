@@ -1,0 +1,467 @@
+root = true
+
+# #57 (parent #51): the analyzer wave, on purpose. Directory.Build.props turns the analyzers on; this
+# file says what each finding is worth. Two rules this file lives by:
+#
+#   1. Exempt by RULE ID, never by category. Microsoft and Meziantou use the same category names
+#      (Design / Usage / Style / Naming), so `category-Design.severity = none` would silence CA10xx,
+#      CA15xx AND the MA Design rules at once — on this tree that would hide the CA1062 argument
+#      guards (67 findings) and MA0051 (10) in one line. A rule that is not wanted says so by its own
+#      id, below.
+#   2. A finding is answered either in the code or here, by id, with what was measured. #61 turned
+#      TreatWarningsAsErrors on, so every `severity = none` line below is a claim this file makes on
+#      the build's behalf, and the rule that wants a thing we decided not to want says so by its own id.
+
+[*.cs]
+# ------------------------------------------------------------------
+# The style this tree writes, named so the build stops asking for the opposite (#61).
+#
+# #57 escalated every analyzer to a build warning, including the code-style rules whose DEFAULT preference
+# is the opposite of this codebase's. Those rules are not reporting something wrong with the code here —
+# they are guessing a style this repo does not use. The ratio is measured on this commit, by counting the
+# two forms in every .cs file in src/ and tests/ (88 files):
+#
+#   var                              959 uses vs 10 explicit-typed locals
+#   file-scoped namespace declaration   86 files vs  0 block-scoped
+#   single-statement body, no braces  460 uses vs 164 braced (and the braced set includes the bodies that
+#                                    need braces because they are more than one statement)
+#   expression-bodied member         165 of them, and setting the preference below to
+#                                    `when_on_single_line` reports none of them — which is the proof that
+#                                    every one of them is a single line
+#
+# Naming the preference is not an exemption: the IDE and the build now want the same thing the code does,
+# and the opposite refactoring is still offered to a reader who wants it. Measured effect on the cold build
+# (`dotnet build -c Release --no-incremental`, findings deduplicated by file+line+rule): IDE0008 (use an
+# explicit type) 1,442 -> 0, IDE0011 (add braces) 431 -> 0, IDE0160 (a block-scoped namespace) 86 -> 0,
+# IDE0021/IDE0022 (a block body) 169 -> 0; unique finding sites across every rule 4,438 -> 2,310. No rule's
+# severity is changed to get there.
+# ------------------------------------------------------------------
+csharp_style_var_for_built_in_types = true:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_style_var_elsewhere = true:suggestion
+
+csharp_style_namespace_declarations = file_scoped:suggestion
+
+csharp_prefer_braces = false:suggestion
+
+# `when_on_single_line`: a one-line member may be an expression body, a longer one may not. That is the line
+# the tree actually draws (see the count above), so IDE0021/IDE0022 go to zero without a single member being
+# rewritten. Local functions are a separate setting (IDE0061) and the tree draws the same line for them —
+# measured: with `when_on_single_line` the 3 sites at PromotionRun.cs:271-284 stay expression bodies; with the
+# rule off the formatter rewrote them into block bodies, which is the opposite of this file's own style.
+csharp_style_expression_bodied_methods = when_on_single_line:suggestion
+csharp_style_expression_bodied_constructors = when_on_single_line:suggestion
+csharp_style_expression_bodied_operators = when_on_single_line:suggestion
+csharp_style_expression_bodied_properties = when_on_single_line:suggestion
+csharp_style_expression_bodied_indexers = when_on_single_line:suggestion
+csharp_style_expression_bodied_accessors = when_on_single_line:suggestion
+csharp_style_expression_bodied_local_functions = when_on_single_line:suggestion
+
+# A braced `case` block's statements are indented once, like every other block's — not twice. Without this,
+# the formatter asks for a second level of indentation inside every case that opens a brace: measured, 320 of
+# the tree's 341 IDE0055 findings are that one request ("insert 4 spaces"), all of them in switch bodies.
+# Naming the option leaves 61 findings, which are real drift and are fixed by `dotnet format whitespace`.
+csharp_indent_case_contents_when_block = false
+
+# One more thing this rule taught the people who turned the gate on (#61), recorded here because it looked
+# like 10 new defects in the tree and is none: a comment at the end of a line inside a multi-line construct
+# — a trailing comment continued on the next line, or one sitting between the arguments of a call or the
+# links of an assertion chain — is an IDE0055 finding when the file's line endings and the compiler's
+# disagree, because the formatter compares that break with its own `Environment.NewLine`. That combination
+# only occurs in a local Linux container run: the blobs in this repo are LF (`git ls-files --eol` reports
+# i/lf), each CI leg checks out its own endings, and only a bind-mounted Windows working tree (CRLF,
+# core.autocrlf=true) puts CRLF in front of a Linux compiler. Measured: exactly 10 sites, the same build
+# with the copy's CRs stripped reports 0 errors. The container now normalizes its copy the way a Linux
+# checkout does — the step and its reason are in ci/test-in-container.sh — so this needs no exemption.
+
+# A guard that returns is written as `if (…) return …;`, not as a ternary. This is the shape the exit-code
+# contracts are written in — PromotionRun.cs and Reader.cs both say in their own doc comments that every way
+# out has to be visible in the body — and measured, IDE0046's fix folds those guards into nested ternaries
+# (`return channel.Exit != 0 ? channel.Exit : await Preflight.GuardedAsync(…)`), where the question "which
+# way out is this?" is answered by indentation instead of by a line of its own.
+dotnet_style_prefer_conditional_expression_over_return = false:suggestion
+
+# Everything the analyzers report becomes a build warning.
+#
+# Measured, because the second line looks like it ought to be the one that matters: on this SDK the
+# global line alone produces the whole wave — with the category line commented out the build reported
+# the identical 4273 findings across the identical 87 rules (probe, reverted). So the category line
+# changes nothing today. It stays because it is the specific statement: if someone ever narrows the
+# global line, the style/IDE rules keep their severity instead of quietly going silent.
+dotnet_analyzer_diagnostic.category-Style.severity = warning
+dotnet_analyzer_diagnostic.severity = warning
+
+# ------------------------------------------------------------------
+# Overlap resolved before any fixing starts (#57).
+#
+# CA2007 and MA0004 report the same missing ConfigureAwait. Counted once per file:line on this commit:
+# CA2007 names 897 await sites, MA0004 names 190 — and MA0004's set is a strict subset, 0 sites of its
+# own. Inside src/ the two rules agree exactly (117 sites each); all 707 of CA2007's extra sites are in
+# test sources. That is the split we want on the merits too: an await in a test method has no
+# synchronization context to come back to, so ConfigureAwait there is decoration, while every await in
+# src/ is named by the rule we keep.
+#
+# So #59 would review the same lines twice if both stayed on, and nothing in src/ is lost by silencing
+# the noisier one. Removing this exemption later would re-add 707 test-code findings asking for an edit
+# we have decided not to make — that is why it is written here, by id.
+# ------------------------------------------------------------------
+dotnet_diagnostic.CA2007.severity = none
+
+# ------------------------------------------------------------------
+# The API-shape rules (#60). Nine rules, 31 sites, all in src/. Read together they say one thing: this
+# assembly should be a library's public surface, and it is not one.
+#
+# What this program's API actually is (SPEC.md INV-K, AGENTS.md): its argv verbs, the MCP tool names an
+# agent enumerates over stdio, and the JSON files it leaves beside its config. The only other process
+# that reads those files is another copy of this same binary, and the only other caller is a human at a
+# window. Every rule below protects a *caller compiling against this assembly*, and there is no such
+# caller — `dotnet pack` produces an executable, and nothing in the repo references these types as an
+# API. This is the "application assembly, not a library" exemption the card allows; it is written per rule
+# id because that is what the first rule of this file requires.
+#
+#   CA1032 (2)  wants a parameterless and an (message, inner) constructor on ConfigException and
+#               KeePassXCCliException. Nothing outside this process constructs either one; both exist so a
+#               verb can print a reason. Adding the parameterless form adds a way to build an exception
+#               that names no reason — the opposite of what these carry.
+#   CA1002 (6), CA2227 (4)  want Collection<T>/ReadOnlyCollection<T> and get-only properties on
+#               PendingRequest.Entries/Attachments, ProvenanceStore.Records, ReaderCommand.Args,
+#               GenProfile.ArgFlags(), ReaderClient.SendAsync. These are the SHAPE OF THE FILES: STJ fills
+#               them by property assignment, and the code that builds a promotion request assigns them the
+#               same way — measured: making PendingRequest.Entries get-only stops the build at
+#               Tools/VaultPromoteTool.cs:35-36. The wrapper types are what a library hands a caller;
+#               what crosses the boundary here is a JSON array in a file.
+#   CA1034 (7)  do not nest types: PromptWrites, SectionScope, Accepted, InputClosed, Claim, ClaimRecord,
+#               LaunchResult. The rule exists so a consumer does not stumble over Owner.Inner; there is no
+#               consumer, and keeping a window's outcome next to the window that produces it is what makes
+#               its three answers readable at the point of use.
+#   CA1054 (5), CA1056 (1)  want System.Uri where the entry's URL field crosses this program. That field
+#               holds whatever the person typed into it — the value is handed to keepassxc-cli as argv and
+#               this program never parses or resolves it. A Uri would reject vault values and add a parse
+#               this repo does not own (the same reason it owns no kdbx code).
+#   CA1716 (1)  Promoter.Exit conflicts with the VB keyword `Exit`. The name is what a C# reader sees at
+#               the decision point (Exit.Ok, Exit.MergeFailed); there is no VB consumer to make it harder.
+#   CA1819 (2)  a property returns an array: VaultConfig.KnownSecrets => [StagingPassword], and a probe
+#               in the tests. The rule guards against a caller mutating an array the object keeps; these
+#               build a new array per call and nothing holds the reference.
+#   CA1859 (3)  return Reader.Shown() as List<string> rather than IReadOnlyList<string>, and two harness
+#               helpers likewise. It is a devirtualization micro-optimisation; the interface is the
+#               promise — nobody who is shown the session summary may add to it.
+#
+# Two rules from the same list were worth fixing instead of writing down, so they are NOT exempt here:
+# CA2213 (DirectConsoleWriter._fallback — answered at the site: the fallback stream belongs to the
+# process, this writer may not close it), CA2241 and CA1861 (both in test code: a FluentAssertions
+# `because` argument that was not one, and a constant array now held once as a field). CA1850 and CA1307,
+# also on the card's list, report 0 sites on this commit — recorded so nobody re-measures them.
+# ------------------------------------------------------------------
+dotnet_diagnostic.CA1032.severity = none
+dotnet_diagnostic.CA1002.severity = none
+dotnet_diagnostic.CA2227.severity = none
+dotnet_diagnostic.CA1034.severity = none
+dotnet_diagnostic.CA1054.severity = none
+dotnet_diagnostic.CA1056.severity = none
+dotnet_diagnostic.CA1716.severity = none
+dotnet_diagnostic.CA1819.severity = none
+dotnet_diagnostic.CA1859.severity = none
+
+# ------------------------------------------------------------------
+# The rest of the wave, answered by hand so the build can be strict (#61).
+#
+# `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` is now on in Directory.Build.props, so every
+# line below is a finding that would otherwise stop a build, and each one says why it does not. The
+# counts are measured on this commit by a cold `dotnet build -c Release --no-incremental`, split
+# src/tests because several of these are facts about the test harness and not about the product.
+#
+# What the chain did before writing any of this down: 4,438 finding sites across 53 rules → 1,419 across
+# 19 (a cold build of the tree at the start of the card versus the same build at the end of it). 3,019 of
+# those sites are fixed in the code — every MA0051 method-length finding in src/ (the reader's 350-line
+# dispatch, the status report, the value-pipe child run), every CA2000 leaked disposable, the P/Invoke
+# shapes, the dead usings, the switch arms that named no enum member, the regexes that are now
+# `[GeneratedRegex]`, and the formatting wave `dotnet format whitespace` settles in one command. What is
+# left below is what a fix would make worse, or what a human at a window would notice. Nothing here is a
+# category line (rule 1 above); a scoped exemption names the directory or file it applies to, and the rule
+# stays on everywhere else. A cold build with all of this in place reports no findings at all.
+# ------------------------------------------------------------------
+
+# MA0076 / MA0011 / MA0075 — "do not use implicit culture-sensitive ToString" (76 + 14 + 3 sites;
+# src 72, tests 21). Both projects build with `InvariantGlobalization=true`, so the process running
+# these calls has no culture to be sensitive to: every one of them formats an int, an enum's name, a
+# TimeSpan or a byte count into a sentence or an argv token.
+#
+# Measured, because the rule's own remedy is what this note has to refuse: building the same tree with
+# `InvariantGlobalization=false` reports the identical 76/14/3 — the analyzer does not read that switch,
+# so the finding is not evidence that a culture could reach the call. Adding `CultureInfo.InvariantCulture`
+# at 93 sites would restate a process-wide setting at every use while making the two most common cases
+# (`$"{length}"` in an argv list, `s.Kv(…, total.ToString(), …)` in the status column) read as if a
+# locale were in play. Fix them individually if this app ever becomes culture-aware.
+
+# MA0009 — "regular expressions should not be vulnerable to Denial of Service attacks" (17 sites: src 3,
+# tests 14). The rule reports the shape of a quantifier, not a measured input. Every pattern it names in
+# this tree is linear: two `keepassxc-cli show` parsers (`^  (?<name>.+) \((?<size>[\d.]+) …` and a
+# field-marker alternation), the usage-text splitter, the ANSI/SGR strips, `\s+` used to flatten a
+# transcript, and literal phrase searches.
+#
+# Measured (pr61/regex_dos_probe.ps1): each of those patterns, run against a 30,000-character adversarial
+# input built from its own repeated fragment, matched or failed to match in ≤9.8 ms, with a 2-second regex
+# timeout set and never reached. None of them sees arbitrary text either: they parse this program's own
+# usage block, this program's own terminal transcript, and the fixed-shape lines of `keepassxc-cli show`.
+
+# MA0219 — "set the language attribute in XML comment" (56 sites, all src/). Every one is an inline `<c>`
+# span of shell text inside a sentence: `<c>keepassxc-mcp reader 2&gt;log.txt</c>`, `<c>1&gt;diff.txt</c>`,
+# `<c>*</c>`. `code` is the element that takes a `language` attribute; `<c>` is inline text and has none to
+# set. Measured: 0 `<code` elements in src/ and 56 findings pointing at a `<c>`. Rewriting those as
+# `<code language="sh">` would put a block element in the middle of a wrapped sentence for no gain: the
+# doc file the shipped project generates is not published anywhere, because this assembly's documented
+# surface is its argv verbs and its tool list (INV-K).
+
+# MA0048 — "file name must match type name" (44 sites: src 35, tests 9). This tree keeps one feature in
+# one file on purpose: Provenance.cs holds Origin + ProvenanceRecord + ProvenanceStore because the
+# sidecar's shape, its writer and its reader are one decision (INV-J); Reader.cs holds the reader's
+# protocol types beside the window that serves them; the test harnesses do the same. Splitting 44 types
+# into 44 files moves nothing across the process boundary — the API is the argv verbs and the tool list
+# (INV-K) — and separates a type from the comments that state its invariant.
+
+# CA1812 — "internal class is apparently never instantiated" (8 sites: VaultConfig in src/, and the seven
+# mirrors of the reader/queue wire types in the tests' TestProtocol.cs and TestServer.cs). These are built
+# at runtime by `JsonSerializer`: `git grep -n "new VaultConfig("` finds no call site, and the test types
+# exist so a file written by one process can be read back as JSON by another. The rule cannot see a
+# constructor the serializer calls — the mirror of the MA0182 note at the end of this file, except that the
+# reflection here is System.Text.Json's and not this assembly's own registration.
+
+# CA1068 — "pass CancellationToken as the last parameter" (2 sites: ReaderClient.SendAsync, and
+# TestProtocol.AskAsync, which mirrors it). That signature is the reader protocol's field order — id,
+# kind, payload, timeout — and `ct` sits beside `timeout` because the caller is being asked to choose
+# between two deadlines: how long the window may take, and when this server stops caring. Reordering it
+# would touch 7 src + 67 test call sites for a rule about how a library's async API is shaped, and this
+# assembly has no such caller (the #60 note above).
+
+# MA0136 — "raw string contains an implicit end of line character" (10 sites: src 1, tests 9). Every one
+# is a multi-line block whose newlines ARE the content: the usage text `--help` prints, the JSON a
+# config-file test writes, pasted `keepassxc-cli show` output fed to its parser, the expected transcript
+# of a window. The rule wants those newlines spelled out, because a multi-line raw string takes its line
+# endings from the source file — true, and it changes nothing here: the only assertions about the usage
+# block are `Contain("usage:")` and `Contain("keepassxc-mcp promote")`, a `show` fixture is compared only
+# with the parser that reads that same file, and every transcript comparison goes through the ANSI strip
+# and the whitespace flattening first. Nothing in this tree compares one of those blocks across machines.
+
+dotnet_diagnostic.MA0076.severity = none
+dotnet_diagnostic.MA0011.severity = none
+dotnet_diagnostic.MA0075.severity = none
+dotnet_diagnostic.MA0009.severity = none
+dotnet_diagnostic.MA0219.severity = none
+dotnet_diagnostic.MA0048.severity = none
+dotnet_diagnostic.CA1812.severity = none
+dotnet_diagnostic.CA1068.severity = none
+dotnet_diagnostic.MA0136.severity = none
+
+# MA0051 (method too long). Written out even though these are the analyzer's own defaults: the budget
+# is a decision this repo made, and a default nobody named is a default that silently changes when the
+# analyzer is upgraded. This rule is never exempted; the two numbers below and the ones in the
+# `[tests/**.cs]` section at the end of this file are the only dials it has.
+#
+# Measured on this commit: 0 sites in src/. All 10 that the chain started with are split — ValuePipe's
+# child run, PromotionRun's review, StatusCommand's report, VaultCopyAllowTool's grant sentence, and the
+# 350-line Reader.ServiceAsync, which is now a dispatch plus one method per reader verb. That last split
+# is what #54, #55 and #58 were pointed at; they should read the current file, not the old site table.
+MA0051.maximum_lines_per_method = 60
+MA0051.maximum_statements_per_method = 40
+
+# ------------------------------------------------------------------
+# CA1707 - "remove the underscores from member name". #60: one decision, applied everywhere.
+#
+# Measured on this commit: 148 findings, every one of them a test method, 0 in src/. So this is a
+# question about the test dialect, not about the application's API, and the answer is to keep the names
+# and silence the rule only where the tests are. src/ keeps it: nothing is exempted by rule id
+# globally, and an underscore-named type in the application is still a finding (verified with a
+# throwaway public class in src/, then removed - the rule reported it).
+#
+# Why keep the names: in this suite the method name IS the assertion. A case reads as one sentence
+# about behaviour - MergeFailsAfterTheDryRun_NamesTheFailure_AndTheMainVaultReallyWasNotWritten,
+# ForceColor_TheStandardFlagDrawsOnAPipe_NoColorStillOutvotesIt - and that sentence is what a failing
+# run prints, what the coverage table in MANUAL_TEST.md points at, and what the //Given //When //Then
+# dialect is built around. Renaming 148 methods to satisfy a rule written for library APIs would remove
+# the only index a reader has, change no behaviour, and make every future test diff noisier than the
+# rule is worth. It is the same reasoning by which the suite names its skips instead of failing them:
+# what a human reads is part of the product.
+# ------------------------------------------------------------------
+# ------------------------------------------------------------------
+# MA0042 - "use the async overload instead of the blocking call". #60: same decision shape as CA1707.
+#
+# Measured on this commit: 21 findings, every one of them in a test source, 0 in src/. The parent
+# issue's reason for the rule - "real hang risk in a stdio server that spawns keepassxc-cli children" -
+# is worth naming because it does not hold here: the product's async paths (KeePassXCCli, ValuePipe,
+# ReaderClient, the verbs) call no blocking overload, which is why the rule reports nothing there.
+# What it does report is the harness's own cleanup and witness code, where the synchronous call is the
+# thing being tested and the async overload would change what the test does:
+#   ApproverWindowCloser.cs:43,86   WaitForExit(2000) then WaitForExit() - a bounded wait for a window
+#                                 process to take its hosted child with it. The bound is the point.
+#   PtyTerminal.cs:312,313,169      Flush()+Dispose() on the pty's writer - closing a pty's input is the
+#                                 closed-input case of #66; the handle is being ended, not shared.
+#   VaultValueReader.cs:57,58       one "\n" then Flush then Close on a child's stdin - the byte the CLI
+#                                 strips from the password line is the claim, so the write must not
+#                                 interleave with the two reads already running on that child.
+#   ReaderProtocolFilesTests.cs:174 Thread.Sleep(20) inside Task.Run - holding a file open for an instant
+#                                 while a poll asks about it. A Task.Delay would free a thread and prove
+#                                 nothing.
+#   the rest                        File.WriteAllText / ReadAllBytes / WriteLine in test setup.
+#
+# An xUnit v3 test body has no synchronization context to come back to - the same reasoning that keeps
+# CA2007/MA0004 out of test code above - so the deadlock this rule exists to prevent cannot occur there,
+# and every one of those calls is on a path that must finish before the next assertion. So: the rule
+# stays on, and it is silenced for the test sources only, where all 21 findings are. src/ keeps it, and
+# a blocking call added to the product's async paths is still a finding.
+# ------------------------------------------------------------------
+[tests/**.cs]
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.MA0042.severity = none
+
+# ------------------------------------------------------------------
+# The rest of what #61 found in test sources. Same rule as everywhere else in this file: one id, one
+# measured reason, and the rule stays on for src/. Everything below reports 0 findings in src/, which is
+# what makes scoping it to the tests honest rather than a way to stop seeing it.
+# ------------------------------------------------------------------
+
+# IDE0058 — "expression value is never used" (996 sites, all tests, 0 in src/). Composing this suite is
+# FluentAssertions, and the rule reports the assertion chain: measured over the 996 sites, 904 are inside a
+# `.Should()` chain (ide0058_probe.ps1), where the value it wants used is the constraint object the
+# assertion library hands back to itself — `BeEmpty(because)`, `BeTrue()`, `Contain(x).And.Contain(y)`.
+# The other 92 are three things the tests do on purpose: P/Invoke calls whose BOOL the harness does not
+# care about (`FreeConsole()`, `PostMessageW(...)` in ApproverWindowCloser), `WaitForExit(5_000)` as a
+# cleanup step, and `await h.StageAsync(...)` / `var ask = …AskAsync(...)` where the claim is read from
+# somewhere else — the vault, the file, the window — rather than from the call's return value. Naming a
+# `_ =` at 996 places would describe what the test does not assert, in the place where it asserts
+# something else. src/ keeps the rule at full strength and already obeys it: the places there that really
+# do drop a result say so (`_ = Process.StartAndForget(psi)`).
+
+# MA0040 — "use an overload with a CancellationToken, available tokens:
+# Xunit.TestContext.Current.CancellationToken" (127 sites, all tests). This one is a real suggestion and
+# the largest un-made fix in the chain, so it is exempted with a pointer rather than an argument: the
+# token it names is an ambient property of the xUnit v3 test context, and using it means threading a
+# CancellationToken through the harness (VaultHarness.RunVerb*, PtyTerminal's waits, ClipboardHarness's
+# polls) and the 103 `CallToolAsync` sites, so that a test cancelled by its own timeout stops waiting for
+# a child instead of being torn down around it. That is most of the suite's plumbing, so it is not part of
+# this chain: follow-up #98.
+# Today those waits are already bounded — every poll in the harness carries its own seconds budget, which is
+# why a hung window becomes a named failure with the window's transcript in the message rather than a test
+# that simply never returns. What is not bounded is anything else: measured, the suite configures no test
+# timeout of its own (0 `Timeout =` attributes, no runner timeout file) — CI passes `--timeout 20m` to the
+# test step, so a wait outside the harness budgets is stopped by the job, not by the test. That is exactly
+# what the token would stop.
+
+# MA0004 — "use ConfigureAwait(false)" (10 sites, all tests). CA2007, which reports the same missing
+# ConfigureAwait, is off globally for the reason written in #57's note above; MA0004 is a different rule
+# id, so it needs its own line. The reasoning is the same one MA0042's note already records: an xUnit v3
+# test body has no synchronization context to come back to. xUnit1030 — "test methods should not call
+# ConfigureAwait(false)" — is the mirror of this rule and is ON, reporting 0 sites: adding
+# ConfigureAwait(false) to a test method is a finding, so these two rules can only both be satisfied by
+# not writing it in test code, which is what the tree does.
+
+# CA1849 — "… synchronously blocks. Await the async overload" (24 sites, all tests). The same calls
+# MA0042's note above already lists and refuses for the same reason: `Process.WaitForExit(2000)` and
+# `WaitForExit(30_000)` are bounded waits for a window process, and the bound is the claim;
+# `File.ReadAllBytes`/`ReadAllText` in test setup read a file the test wrote one statement earlier.
+# Exempted by its own id because CA2007's global exemption does not cover it.
+
+# CA2025 — "ensure tasks using IDisposable instances complete before the instances are disposed"
+# (10 sites, all tests). Every site is a harness object whose lifetime is the test, not the statement:
+# a copy request started with `var ask = …AskAsync(...)` (or `Task.Run(() => …AskAsync(...))` when the
+# test is asking about a second request arriving while the first is open) and awaited only after the
+# window has been driven — ConsentKeystrokeTests, ReaderTests, ReaderQueueTests, ConsoleUiTests and
+# ClipboardCopyTests. The window and client those reads run through are closed by the `await using` that
+# opened them, at the end of the body. The rule asks each call site to await a task the test has
+# deliberately left running while it does something else — which is the whole shape of "the agent asks,
+# the human answers, then the agent reads the answer".
+
+# MA0051 — test bodies get a larger budget than src/, and it is still a budget. A test in this suite is
+# one action told as //Given → //When → //Then (the dialect AGENTS.md requires), and the groups are what
+# make a 20-assertion case reviewable, so moving an assertion into a helper separates a claim from the
+# label that says what it checks. Measured on this commit: 9 sites, 8 test methods at 62-82 lines
+# (ClipboardCopyTests ×2, CopyConsentTests, GeneratedValueThroughPromoteTests, McpE2ETests,
+# McpSecretToolsTests, PipeFlowTests, StagedRemoveTests) plus one harness method at 44 statements
+# (TestCli.cs:276, the `keepassxc-cli show` field table). 90 lines / 60 statements covers those and still
+# refuses anything longer; src/ keeps 60/40.
+MA0051.maximum_lines_per_method = 90
+MA0051.maximum_statements_per_method = 60
+
+# (the reasons for these five are the notes above, in this order)
+dotnet_diagnostic.IDE0058.severity = none
+dotnet_diagnostic.MA0040.severity = none
+dotnet_diagnostic.MA0004.severity = none
+dotnet_diagnostic.CA1849.severity = none
+dotnet_diagnostic.CA2025.severity = none
+
+# ------------------------------------------------------------------
+# Four rules whose remaining findings sit at one file each. Scoped to that file so the rule keeps
+# working everywhere else — for three of these four the rest of the tree was converted to exactly what the
+# rule asks for (#60's P/Invoke pass, the exhaustive enum switches, the argument guards), and what is
+# written here is a case the rule cannot answer.
+# ------------------------------------------------------------------
+
+# IDE0072 — "populate switch" (2 sites, Reader.cs:1552 and :1677). Every enum the reader answers is fully
+# named at every decision point in the tree now — CopyGrant and Consent are named member-by-member in the
+# grant lookups, the two Describe methods and the two CurrentAnswer methods, which is what the rule wants
+# and what makes a new grant value a compile-time question at each of them. What is left are the two
+# `Reason()` sentences: their `_` arm ("no permission for '…' - ask the human first with vault_copy_allow /
+# vault_pipe_allow") is the true answer for every grant that is not Denied or Used, so naming those members
+# repeats one sentence twice, and dropping the arm is not an option either — CS8524 refuses a switch over an
+# enum that covers only the declared members, because the value space is wider than the declaration. This is
+# the one place in the tree where the rule cannot be satisfied without making the code worse.
+
+[src/KeePassXC.MCP/Infra/Reader.cs]
+dotnet_diagnostic.IDE0072.severity = none
+
+# IDE0010 — "populate switch" (1 site, ApproverConsole.cs:160). The subject is `ConsoleKey`, which has 145
+# members (measured: `[Enum]::GetNames([ConsoleKey])`). The masked password prompt names the three keys
+# that mean something there — Enter submits, Backspace corrects, Esc gives an empty answer — and its
+# default arm appends any non-control character the terminal sent, which is the whole point: a password is
+# typed, not enumerated. Naming the other 142 members would be a list, not an answer. The keystroke
+# contract itself is tested through a real pty (ConsentKeystrokeTests, and MANUAL_TEST.md's closing step).
+
+[src/KeePassXC.MCP/Infra/ApproverConsole.cs]
+dotnet_diagnostic.IDE0010.severity = none
+
+# MA0015 — "use an overload of ArgumentException with the parameter name" (2 sites, KeePassXCCli.cs:116,123).
+# Both are in `GenProfile.ArgFlags()`, the password-generator flag table, and the check is on the record's
+# own properties, not on a parameter of this method — so the remedy the rule asks for does not exist here:
+# the analyzer itself refuses `nameof(Length)` and `"Lower/Upper/Numeric/Special"` ("'Length' is not a valid
+# parameter name", measured, tried both ways). The messages are what a person at a verb or an agent reading
+# a tool error needs and stay unchanged: "length must be between 6 and 128.", "at least one character class
+# must be enabled.". The reason is also written at the site, because that is where the next reader of this
+# record will meet the rule.
+
+[src/KeePassXC.MCP/Infra/KeePassXCCli.cs]
+dotnet_diagnostic.MA0015.severity = none
+
+# SYSLIB1054 — "use LibraryImport instead of DllImport" (8 sites, ApproverWindowCloser.cs — AttachConsole,
+# FreeConsole, GetConsoleWindow, PostMessageW, CreateToolhelp32Snapshot, Process32First, Process32Next,
+# CloseHandle). src/'s P/Invokes were converted in #60, including its BOOL returns (SYSLIB1051 reports 0).
+# This is the test harness that closes a real console window, and two of its declarations take
+# `ref ProcessEntry32`, whose name field is marshalled as `UnmanagedType.ByValTStr, SizeConst = 260` —
+# the source-generated form wants that as a fixed-size buffer with `[MarshalUsing]`, which is an `unsafe`
+# shape, and the test project deliberately builds without AllowUnsafeBlocks (only the shipped assembly pays
+# for unsafe P/Invokes). What remains here is `private static extern` on blittable arguments with the
+# System32 search-path attribute #60 requires, and the file is a test helper: it is what closes the window
+# a pty test opened, nothing a user runs.
+
+[tests/KeePassXC.MCP.Tests/ApproverWindowCloser.cs]
+dotnet_diagnostic.SYSLIB1054.severity = none
+
+# ------------------------------------------------------------------
+# MA0182 - "internal type is apparently never used, remove it from the assembly". #95: the tool classes are
+# the one place where the word "apparently" is the rule admitting it cannot see what uses them.
+#
+# The MCP surface is registered from the assembly at startup: `WithToolsFromAssembly()` (Cli/McpCommand.cs:37)
+# reflects over the [McpServerToolType] classes, and no source line calls `VaultAuditTool.RunAsync` or the
+# other thirteen by name. That is the same shape as the argv verbs — `Cli/` is internal and reports nothing
+# only because `Program.cs`'s argv table names those types in-assembly; a tool's caller is an agent's
+# tools/call frame arriving on stdin, so there is no in-assembly call site for a static rule to find.
+#
+# Measured on this commit: 14 findings, exactly the 14 tool classes, and none for any other internal type in
+# src/ — including the ones #95 made internal in the same commit — so the rule keeps doing its job everywhere
+# else (it caught a genuinely dead test attribute the same day). The exemption leans on a check rather than on
+# a grep: `McpSecretToolsTests.ToolList_IncludesNewFlowTools` asserts the tool list by set equality against a
+# real `tools/list` over stdio, and it fails if a name appears or disappears; #92 added the half of that which
+# requires every listed name to be justified by a flow in SPEC.md. A tool class that really was dead could not
+# survive that pair.
+# ------------------------------------------------------------------
+[src/KeePassXC.MCP/Tools/**.cs]
+dotnet_diagnostic.MA0182.severity = none

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KeePassXC.MCP/KeePassXC.MCP.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KeePassXC.MCP.Tests/KeePassXC.MCP.Tests.csproj" />
+  </Folder>
+</Solution>

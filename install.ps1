@@ -11,6 +11,10 @@
 # "latest" endpoint excludes them. To install the newest beta on purpose:
 #   $env:KEEPASSXC_MCP_PRERELEASE = '1'; irm https://raw.githubusercontent.com/michaeltg17/keepassxc-mcp/main/install.ps1 | iex
 #
+# To install one specific release (a beta, or an older version) without asking the API to
+# pick one - and still have the download verified against SHA256SUMS.txt:
+#   $env:KEEPASSXC_MCP_VERSION = 'v0.4.0'; .\install.ps1
+#
 # Usage:  irm https://raw.githubusercontent.com/michaeltg17/keepassxc-mcp/main/install.ps1 | iex
 #     or: .\install.ps1        (from a clone)
 $ErrorActionPreference = 'Stop'
@@ -30,18 +34,50 @@ $rid = switch (${env:PROCESSOR_ARCHITECTURE}) {
 }
 
 $prerelease = $env:KEEPASSXC_MCP_PRERELEASE -eq '1'
-if ($prerelease) {
-    # Deliberately not Invoke-RestMethod: on some stacks it hands back a single
-    # odd object for a JSON array, which silently breaks the filter below.
-    # Explicit text -> ConvertFrom-Json, @() forces a real pipeline array.
-    $resp = Invoke-WebRequest "https://api.github.com/repos/$repo/releases?per_page=30" -UseBasicParsing
-    $all = @($resp.Content | ConvertFrom-Json)
-    $latest = $all | Where-Object { $_.prerelease -and -not $_.draft } | Select-Object -First 1
+$wanted = $env:KEEPASSXC_MCP_VERSION
+if ($wanted) {
+    # Naming the version skips the listing call entirely. This is the escape hatch for a machine
+    # where api.github.com answers something odd (rate limit, proxy body) - see the diagnostic
+    # below. It is not trusting a name blindly: the asset is still downloaded and checked against
+    # SHA256SUMS.txt, exactly as the listing path does.
+    $tag = $wanted
+    Write-Host "Requested version: $tag (KEEPASSXC_MCP_VERSION)"
 } else {
-    $latest = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest"
+    $why = ''
+    if ($prerelease) {
+        # Deliberately not Invoke-RestMethod: on some stacks it hands back a single
+        # odd object for a JSON array, which silently breaks the filter below.
+        # Explicit text -> ConvertFrom-Json, @() forces a real pipeline array.
+        try {
+            $resp = Invoke-WebRequest "https://api.github.com/repos/$repo/releases?per_page=30" -UseBasicParsing
+        } catch {
+            Write-Error "Could not list releases from api.github.com: $($_.Exception.Message)"; exit 1
+        }
+        $body = [string]$resp.Content
+        $all = @($body | ConvertFrom-Json)
+        $latest = @($all | Where-Object { $_.prerelease -and -not $_.draft }) | Select-Object -First 1
+        if (-not $latest) {
+            # Found in the 0.4.0-beta.7 drill: HTTP 200 whose body is one odd object, and the
+            # old message said only "could not determine the tag" - it never said whether the
+            # call failed or the filter found nothing. Name what actually came back.
+            $why = " (HTTP $($resp.StatusCode), $($all.Count) release entries, body starts: $($body.Substring(0, [Math]::Min(200, $body.Length))))"
+        }
+    } else {
+        try {
+            $resp = Invoke-WebRequest "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing
+        } catch {
+            Write-Error "Could not read the latest release from api.github.com: $($_.Exception.Message)"; exit 1
+        }
+        $body = [string]$resp.Content
+        $latest = @($body | ConvertFrom-Json) | Where-Object { $_.tag_name } | Select-Object -First 1
+        if (-not $latest) { $why = " (HTTP $($resp.StatusCode), body starts: $($body.Substring(0, [Math]::Min(200, $body.Length))))" }
+    }
+    $tag = if ($latest) { $latest.tag_name } else { $null }
+    if (-not $tag) {
+        Write-Error "Could not determine the latest release tag (prerelease opt-in: $prerelease)$why. Set KEEPASSXC_MCP_VERSION to a release tag (e.g. KEEPASSXC_MCP_VERSION='v0.4.0') to install that version without the listing call."
+        exit 1
+    }
 }
-$tag = if ($latest) { $latest.tag_name } else { $null }
-if (-not $tag) { Write-Error "Could not determine the latest release tag (prerelease opt-in: $prerelease)."; exit 1 }
 
 $version = $tag.TrimStart('v')
 $asset = "keepassxc-mcp-$version-$rid.zip"

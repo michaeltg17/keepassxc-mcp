@@ -8,43 +8,69 @@ on:
   # strict_required_status_checks_policy is ON — GitHub blocks merging unless
   # dev contains main's tip, which makes the merge commit's tree identical to
   # the tested dev tree. Keep strict on, and PRs only from dev.
-  # Weekly drift check on main even with zero commits: the suite asserts on the
-  # runner's keepassxc-cli behavior, and runners auto-update KeePassXC.
+  # Weekly drift check on main even with zero commits: the suite asserts on real keepassxc-cli
+  # behaviour, and the environment under it moves — the Windows runner installs whatever KeePassXC
+  # choco serves now, and the Linux image re-resolves apt on every run (a runner's image cache starts
+  # empty, so ci/Dockerfile.test is built cold). Re-running weekly is what notices.
   schedule:
     - cron: '23 6 * * 1'   # Mondays 06:23 UTC (off-peak minute)
   workflow_dispatch:
 
 # One run per ref: pushing a newer commit cancels the stale in-flight run
-# instead of queueing a second 3-OS matrix behind it.
+# instead of queueing a second matrix behind it.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# No token scopes by default; every job then asks for exactly what it uses (#81). An undeclared job
+# inherits whatever the org/repo setting grants, and that scope is not visible in this file — so
+# today it is not something a reviewer can see, and the job that runs a real third-party binary
+# (keepassxc-cli) would carry it either way.
+permissions: {}
+
 jobs:
+  # The job ids below are the check-run names, and they are load-bearing: the main ruleset requires
+  # `test (windows-latest)` / `test (ubuntu-latest)` and the beta gate treats every `test*` check as
+  # a verdict (AGENTS.md). So they stay unnamed — a `name:` here renames a required check. A
+  # stricter workflow lint flags that on purpose; this is the reason, written where it applies.
+  #
+  # The gate for PRs and for the beta workflow: Windows + Linux only, deliberately.
+  # macOS coverage lives in macos.yml (advisory, runs on main and weekly) — see that
+  # file for why. Two reasons: a macOS leg adds minutes to every gate, and hosted
+  # macOS runners are the least reliable part of CI (jobs there have failed just from
+  # never being acquired by a runner, which blocks a release for no reason).
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    # contents: read — the checkout. Nothing else in this job talks to GitHub.
+    permissions:
+      contents: read
 
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          dotnet-version: |
-            11.0.x
+          # Nothing here pushes over git, so no credential is left on the runner
+          # (zizmor artipacked, #81).
+          persist-credentials: false
+
+      # ONE SDK version for every leg, from one file: global.json (`sdk.version` + `rollForward:
+      # disable`, so a machine without exactly that SDK fails loudly instead of building with whatever
+      # it happens to have). The Linux image tag is built from the same number, and the build-asset
+      # action installs from it too, so tests and shipped binaries compile alike.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
 
       # Integration tests drive the real keepassxc-cli; the suite self-skips without it.
-      - name: Install KeePassXC (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y keepassxc
-
-      - name: Install KeePassXC (macOS)
-        if: runner.os == 'macOS'
-        run: brew install keepassxc
-
+      # On Windows the runner installs it and the suite runs on the runner — that leg is the one that
+      # needs a Windows desktop (the real clipboard) and a Windows console.
+      # On Linux nothing is installed step-by-step any more: the environment IS `ci/Dockerfile.test`,
+      # which `ci/test-linux-docker.ps1` builds and runs locally too. One definition, two callers,
+      # so "green in CI" and "green here" stop being separate claims. It changes no coverage and gates
+      # nothing new — it makes the leg that already gates runnable where it cannot be faked.
       - name: Install KeePassXC (Windows)
         if: runner.os == 'Windows'
         run: choco install keepassxc -y --no-progress
@@ -55,11 +81,41 @@ jobs:
         shell: pwsh
         run: echo "KEEPASSXC_CLI=C:\Program Files\KeePassXC\keepassxc-cli.exe" >> $env:GITHUB_ENV
 
+      # The Linux leg builds INSIDE the container (its entrypoint copies the tree out and builds
+      # there), so a host build would be a second, unused one; Windows builds on the runner as before.
       - name: Build
+        if: runner.os != 'Linux'
         run: dotnet build -c Release
 
-      - name: Test
-        run: dotnet test -c Release --no-build
+      # The clipboard tests need a clipboard provider. On Linux that is xclip under a fake X
+      # server (xvfb-run), not a desktop; without one keepassxc-cli `clip` exits 1 immediately and
+      # the test probe skips honestly instead of pretending the platform is fine.
+      # DOTNET_VERSION comes from global.json — the same file setup-dotnet installed from and the same
+      # file the entrypoint checks the running image against, so every leg compiles with one SDK.
+      # CACHE_BUST is the ISO week and only matters for LOCAL runs: their layer cache would otherwise
+      # hold one KeePassXC forever. CI is fresh regardless — a runner's image cache starts empty, so the
+      # image (apt included) is rebuilt every run, which is what keeps the weekly drift cron honest. If
+      # that ever needs to be faster, the fix is a buildx cache (`cache-from: type=gha`), not a pinned
+      # KeePassXC.
+      # `--init` matters: the reader's child-process tests wait on children a bare PID 1 would not reap.
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sdk=$(jq -r '.sdk.version' global.json)
+          docker build -f ci/Dockerfile.test -t keepassxc-mcp-test \
+            --build-arg DOTNET_VERSION="$sdk" --build-arg CACHE_BUST="$(date +%G-W%V)" ci/
+          docker run --init -v "$PWD:/src:ro" keepassxc-mcp-test
+
+      # `--timeout` is the run-level ceiling (#31, a .NET 11 testing-platform policy, exit code 3 on trip):
+      # a wedged pty or a `clip` child that never returns becomes a red leg that says so, instead of sitting
+      # until GitHub's job timeout and leaving the `notify` job with nothing to name. Measured from the CI
+      # logs of the last green run: this leg's test step ran 10m 18s, the Linux leg's 9m 38s (that same leg
+      # runs 11m 56s in the same image on a Windows desktop host) - so 20m is the longest of those doubled:
+      # tight enough to catch a hang, loose enough that a slow runner is not a false defect. The matching
+      # ceiling for the Linux leg lives in ci/test-in-container.sh, where that leg's `dotnet test` lives.
+      - name: Test (Windows)
+        if: runner.os != 'Linux'
+        run: dotnet test -c Release --no-build --timeout 20m
 
   # Releases ride CI: merging a PR that bumps <Version> in the csproj to main is
   # the release decision. If a GitHub Release for v<version> already exists, this
@@ -70,28 +126,36 @@ jobs:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # contents: read — the checkout, and `gh release view` for the "already published?" probe.
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.ver.outputs.version }}
       should_release: ${{ steps.exists.outputs.should_release }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
+      # The version this release carries is computed exactly once, here, and handed to everything
+      # downstream: the tag check below, the asset build (which passes it to -p:Version= AND to the
+      # filenames), and the release title. The grep lives in one action (read-version), shared with
+      # the beta workflow, so "the tag says X and the binary says Y" is not a state that can happen.
       - name: Read version from csproj
         id: ver
-        run: >
-          echo "version=$(grep -oPm1 '(?<=<Version>)[^<]+' src/KeePassXCMcp/KeePassXCMcp.csproj)"
-          >> "$GITHUB_OUTPUT"
+        uses: $/.github/actions/read-version
 
       - name: Skip if release v<version> already published
         id: exists
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          if gh release view "v${{ steps.ver.outputs.version }}" >/dev/null 2>&1; then
-            echo "Release v${{ steps.ver.outputs.version }} already exists — nothing to ship." >> "$GITHUB_STEP_SUMMARY"
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            echo "Release v${VERSION} already exists — nothing to ship." >> "$GITHUB_STEP_SUMMARY"
             echo "should_release=false" >> "$GITHUB_OUTPUT"
           else
-            echo "v${{ steps.ver.outputs.version }} is new — building assets." >> "$GITHUB_STEP_SUMMARY"
+            echo "v${VERSION} is new — building assets." >> "$GITHUB_STEP_SUMMARY"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -103,26 +167,38 @@ jobs:
       matrix:
         rid: [win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, osx-arm64]
     runs-on: ubuntu-latest
+    # contents: read — the checkout. The artifact upload uses the runner's own API, not the token.
+    permissions:
+      contents: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # The build recipe lives in one place (.github/actions/build-asset) — shared
-      # with the beta workflow, so a beta always verifies the bytes that ship.
-      - uses: ./.github/actions/build-asset
+      # with the beta workflow, so a beta always verifies the bytes that ship. The
+      # version is passed, not re-read: same string as the tag below and the same
+      # path beta takes, so release and beta have one code path here.
+      - uses: $/.github/actions/build-asset
         with:
           rid: ${{ matrix.rid }}
+          version: ${{ needs.release-check.outputs.version }}
 
   publish:
     needs: [test, release-check, build-assets]
     if: needs.release-check.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write   # creates the release and the v<version> tag pointing at this commit
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # gh needs a repository to infer the repo from, not a credential: it authenticates
+          # with GH_TOKEN below.
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: asset-*
           merge-multiple: true

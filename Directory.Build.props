@@ -1,0 +1,38 @@
+<Project>
+
+  <!--
+    #57 (parent #51): the analyzer plumbing, in one place, for both projects.
+    This file says the analyzers RUN and that their findings are build warnings. What each finding is
+    worth — fix, or exempt with a reason — is decided per rule id in .editorconfig, never here and never
+    by category: Microsoft and Meziantou use the same category names (Design/Usage/Style/Naming), so a
+    category switch silences both rule sets at once and hides the difference.
+
+    Not here on purpose:
+      * Central package management (Directory.Packages.props) — out of scope for this chain (#51).
+  -->
+  <PropertyGroup>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <AnalysisMode>AllEnabledByDefault</AnalysisMode>
+    <EnforceCodeAnalysisInBuild>true</EnforceCodeAnalysisInBuild>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+
+    <!-- #61: the gate this chain was built to reach. Measured on the commit that turns it on: a cold
+         release build of this tree (`dotnet build -c Release`, nothing reused from a previous build)
+         reports no warnings at all. The tree came down from
+         4,438 finding sites across 53 rules to 0 — 3,019 sites fixed in the code, the rest answered one
+         rule id at a time in .editorconfig, each with what was measured. From here a new finding stops
+         the build; the answer is always one of the two options that were used here — change the code, or
+         say by its id why this tree does not want the rule. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <!-- Both projects generate a documentation file. The test project says so again in its own file, and
+         why is recorded there (#61): a project-level csc warning about that property has been in every cold
+         build since #57, it carries no file:line, and the gate is what made it impossible to miss. That
+         same project silences CS1591 by compiler id — 125 sites of a test method with no XML comment, where
+         the documentation of a member is its name and its Given/When/Then narration. The shipped project
+         generates the file and reports no CS1591: its types carry the doc comments that state the
+         invariants, and an editor shows them. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+</Project>
