@@ -1,4 +1,3 @@
-using KeePassXC.MCP.Infra;
 
 namespace KeePassXC.MCP.Tests;
 
@@ -301,46 +300,45 @@ public class PipeFlowTests
         await ClipboardHarness.CloseAndKillAsync(h, reader);
     }
 
-    [Fact]
-    public void ThePayloadIsTheValueAndOneLineFeed_OnEveryPlatform()
+    [RequiresByteCountFact]
+    public async Task TheChildReceivesTheValueAndExactlyOneByteOfLineEnding_OnEveryPlatform()
     {
         //Given what the first real use of F13 showed: a value was piped over ssh into a command that read
-        // stdin and built a JSON body with it; the endpoint answered 400 — a raw CR is not legal
-        // inside a JSON string, and `WriteLine` puts Environment.NewLine there, which on Windows is
-        // CRLF. The consumer that had worked did so by accident: `--hash-password` trims trailing
-        // newlines itself. This is asserted here, and not only through a child, because the child
-        // witness that sees a line ending at all is a raw echo (`cat`), which exists on the leg
-        // where the line ending was already LF. Windows is where the defect lived and has no such
-        // witness, so the contract is named (ValuePipe.StdinPayload) and checked where it is
-        // written.
-        var value = "pipe-payload-" + Guid.NewGuid().ToString("n");
+        // stdin and built a JSON body with it; the endpoint answered 400 — a raw CR is not legal inside a
+        // JSON string, and `WriteLine` puts Environment.NewLine there, which on Windows is CRLF. The
+        // consumer that had worked did so by accident: `--hash-password` trims trailing newlines itself.
+        //
+        // The witness is a child that reports how many BYTES its standard input held. It used to be an
+        // in-process check of the payload string, kept because the only byte-exact witness — a raw echo —
+        // exists on the leg where the line ending was already LF. A byte count works on either leg and needs
+        // no echo: the value is ASCII here, so the payload is legal only at exactly its length plus one
+        // byte — a carriage return would make it one longer, no framing one shorter. And a count is not a
+        // value, so it can come back in a tool result without weakening INV-A/INV-E.
+        using var h = await VaultHarness.CreateAsync();
+        var secret = "pipe-bytes-" + Guid.NewGuid().ToString("n"); // ASCII on purpose: bytes == characters
+        await ClipboardHarness.AddMainEntryAsync(h, "Inbox/ByteCount", secret);
 
-        //When the stdin payload for that value is built
-        var payload = ValuePipe.StdinPayload(value);
+        using var reader = ClipboardHarness.StartReader(h, ["a"]);
+        await ClipboardHarness.WaitSessionOpenAsync(h);
+        await using var client = await ClipboardHarness.ConnectAsync(h);
 
-        //Then: it is the value and one line feed — no carriage return anywhere, on any platform, and the
-        // framing is exactly one byte
-        payload.Should().Be(value + "\n");
-        payload.Should().NotContain("\r");
-        payload.Length.Should().Be(value.Length + 1); // one byte of framing: the line feed, nothing else
-    }
+        //When the human allows that command for the session and the agent runs it
+        Text(await client.CallToolAsync("vault_pipe_allow",
+            Args("Inbox/ByteCount", StdinByteCounterProbe.Command, StdinByteCounterProbe.Args)));
+        var ran = Text(await client.CallToolAsync("vault_pipe",
+            Args("Inbox/ByteCount", StdinByteCounterProbe.Command, StdinByteCounterProbe.Args)));
 
-    [RequiresRawEchoFact]
-    public async Task TheChildReceivesTheValueThenOneLineFeed_NotThePlatformsLineBreak()
-    {
-        //Given a raw echo child (`cat`): its output IS its input, byte for byte, so after masking exactly
-        // one marker and one newline may come back. Where only a line reader exists (findstr writes
-        // its own terminator and cannot tell LF from CRLF) this test skips — the platform half is
-        // covered by the payload test above.
-        var secret = "pipe-bytes-" + Guid.NewGuid().ToString("n");
+        //Then: the child counted the value and one byte of framing — nothing else arrived, and the framing is
+        // not the platform's line break.
+        ran.Should().Contain("exited with code 0", "the counting command ran");
+        ran.Should().Contain("bytes=" + (secret.Length + 1),
+            $"the child was given its {secret.Length} bytes of value plus exactly one byte of line ending");
 
-        //When a value is piped to that child
-        var outcome = await ValuePipe.RunAsync("cat", [], secret, TimeSpan.FromSeconds(30), []);
+        //Then: the answer still carries none of the value's bytes, and neither do the protocol files that
+        // held the whole exchange — the count is what travelled, not the secret.
+        ran.Should().NotContain(secret);
+        ReaderProtocolFilesTests.AssertNoSecretBytes(h.Paths, secret);
 
-        //Then: the child really received the value and one line feed — not the platform's line break
-        outcome.Ran.Should().BeTrue(outcome.StdinError ?? "the child took the value");
-        outcome.ExitCode.Should().Be(0);
-        outcome.StdOut.Should().Be(TestProtocol.MaskedValueText + "\n");
-        outcome.StdErr.Should().BeEmpty();
+        await ClipboardHarness.CloseAndKillAsync(h, reader);
     }
 }

@@ -1,4 +1,3 @@
-using KeePassXC.MCP.Infra;
 
 namespace KeePassXC.MCP.Tests;
 

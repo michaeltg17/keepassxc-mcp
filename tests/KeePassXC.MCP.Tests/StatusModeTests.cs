@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using KeePassXC.MCP.Infra;
 
 namespace KeePassXC.MCP.Tests;
 
@@ -55,7 +54,7 @@ public class StatusModeTests
 
         //Then: the words are still exactly that line, with the drawing taken out — a colour around a result
         // line is the theme, an extra word or a box would be a change.
-        words.Should().Be($"keepassxc-mcp {AppInfo.Version}",
+        words.Should().Be($"keepassxc-mcp {TestServer.ServedVersion}",
             "#84 moved this line to the result channel; its words are the same as the bare write it replaces");
 
         //Then: and nothing else is said — after that line the window holds only padding, so no card, frame or
@@ -87,7 +86,7 @@ public class StatusModeTests
 
         //Then: the program's own bytes for that line need no drawing removed at all — they are the line, and
         // nothing follows it. Unchanged from before #84, on the path that must not change.
-        raw.Should().Be($"keepassxc-mcp {AppInfo.Version}",
+        raw.Should().Be($"keepassxc-mcp {TestServer.ServedVersion}",
             "NO_COLOR means plain bytes, whatever the call site looks like");
         after.Should().BeEmpty("and the plain path still says one line and nothing else");
     }
@@ -127,7 +126,7 @@ public class StatusModeTests
         //Then: it shows the human state — version, staged content,
         // pending request — with the staging password REDACTED, never printed…
         exit.Should().Be(0);
-        stdout.Should().Contain("app version   : " + AppInfo.Version)
+        stdout.Should().Contain("app version   : " + TestServer.ServedVersion)
             .And.Contain("staged entries: 1").And.Contain("StatusEntry")
             .And.Contain("pending request : 1 entries")
             // What a reader window WILL do is stated next to the fact that none is open: the number in

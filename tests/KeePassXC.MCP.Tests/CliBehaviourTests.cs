@@ -1,6 +1,4 @@
 using System.Security.Cryptography;
-using KeePassXC.MCP.Infra;
-using KeePassXC.MCP.Tools;
 
 namespace KeePassXC.MCP.Tests;
 

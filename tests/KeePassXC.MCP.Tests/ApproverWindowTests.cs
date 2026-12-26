@@ -1,4 +1,3 @@
-using KeePassXC.MCP.Infra;
 
 namespace KeePassXC.MCP.Tests;
 
@@ -29,7 +28,7 @@ public class ApproverWindowTests
             // window always knows what they are authenticating.
             await window.WaitUntilAsync(t => t.Contains("its sha256", StringComparison.Ordinal), "the identity banner with its sha256", 60);
             window.Text.Should().Contain(VaultHarness.ServerExePath)
-                .And.Contain($"(v{AppInfo.Version})")
+                .And.Contain($"(v{TestServer.ServedVersion})")
                 .And.MatchRegex(@"its sha256\s*: [0-9a-f]{64}");
 
             //When the human presses Enter at the review gate

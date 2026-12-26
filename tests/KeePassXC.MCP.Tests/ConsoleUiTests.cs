@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-using KeePassXC.MCP.Infra;
 
 namespace KeePassXC.MCP.Tests;
 
@@ -168,7 +167,7 @@ public class ConsoleUiTests
         //Then: the byte shape is today's — aligned plain keys, no ANSI anywhere — the theme never reaches
         // a machine consumer.
         exit.Should().Be(0);
-        stdout.Should().Contain("app version   : " + AppInfo.Version) // exact plain alignment
+        stdout.Should().Contain("app version   : " + TestServer.ServedVersion) // exact plain alignment
             .And.NotContain("\u001b[");
     }
 
@@ -187,7 +186,7 @@ public class ConsoleUiTests
         //Then: the human's request wins. Not "fewer colours": plain bytes, with zero escapes and no box
         // drawing at all, in the exact plain alignment.
         exit.Should().Be(0);
-        stdout.Should().Contain("app version   : " + AppInfo.Version)
+        stdout.Should().Contain("app version   : " + TestServer.ServedVersion)
             .And.Contain("Inbox/NoColor")                       // the same truths, plainly
             .And.NotContain("\u001b[").And.NotContain("┌");
 

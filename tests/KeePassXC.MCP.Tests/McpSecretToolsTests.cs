@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using KeePassXC.MCP.Infra;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 

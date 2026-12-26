@@ -25,6 +25,17 @@ internal static class TestServer
         return await McpClient.CreateAsync(transport).ConfigureAwait(false);
     }
 
+    /// <summary>The version the built executable this suite talks to carries.
+    ///
+    /// <c>--version</c>, <c>status</c> and the window banners print the assembly's informational version of
+    /// THIS file (with any <c>+&lt;source revision&gt;</c> suffix dropped), so that is what these assertions
+    /// expect: read from the artifact a person would run, not from a constant in this repo's source. The two
+    /// agree by construction — the same attribute of the same file — and neither is written down here, so a
+    /// version bump changes no test.</summary>
+    internal static string ServedVersion { get; } =
+        (System.Diagnostics.FileVersionInfo.GetVersionInfo(VaultHarness.ServerExePath).ProductVersion ?? "dev")
+        .Split('+')[0];
+
     /// <summary>What a tool answered, as one string — the text an agent reads.</summary>
     internal static string Text(CallToolResult result) =>
         string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text));

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using KeePassXC.MCP.Infra;
 
 namespace KeePassXC.MCP.Tests;
 
@@ -625,7 +624,7 @@ public class ReaderTests
             // are being asked to authenticate, and that this window only reads.
             await window.WaitUntilAsync(t => t.Contains("its sha256", StringComparison.Ordinal), "the identity banner with its sha256", 60);
             window.Text.Should().Contain(VaultHarness.ServerExePath)
-                .And.Contain($"(v{AppInfo.Version})")
+                .And.Contain($"(v{TestServer.ServedVersion})")
                 .And.MatchRegex(@"its sha256\s*: [0-9a-f]{64}")
                 .And.Contain("reads only; a vault write can never happen here");
             window.Text.Should().NotContain(PtyTerminal.PasswordPrompt, "the identity comes before any password is asked for");
