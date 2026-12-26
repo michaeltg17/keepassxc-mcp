@@ -40,6 +40,12 @@ one, say why where the next reader will hit it.
   `sdk:11.0` tag: an untracked `11.0-preview` once left the Linux leg compiling with a compiler no other
   leg used, and no test could see it. `rollForward: disable` is deliberate: a dev machine missing that
   SDK should fail loudly, and the fix is installing the pinned SDK or bumping the pin.
+- A package version is pinned **exactly, in one file**: `Directory.Packages.props` (#94, specs/dotnet.md
+  §1.3). A csproj names a package and how it is used — `PrivateAssets` stays there — and never a `Version=`.
+  That is not tidiness: #93 measured the alternative, where the same analyzer was named in two project files,
+  one was bumped and the other was not, and every build stayed green — because a green build proves each
+  project compiles with *an* analyzer and never that two projects agree. So a bump is one edit in one commit,
+  the same shape as the SDK pin above.
 - A build warning **fails the build** (`TreatWarningsAsErrors` in `Directory.Build.props`, #61). So a new
   warning never lands quietly, and every rule this tree decided not to satisfy is written in `.editorconfig`
   by its own id with what was measured — never by category (MS and Meziantou share category names, so one
