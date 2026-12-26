@@ -154,3 +154,24 @@ MA0051.maximum_statements_per_method = 40
 [tests/**.cs]
 dotnet_diagnostic.CA1707.severity = none
 dotnet_diagnostic.MA0042.severity = none
+
+# ------------------------------------------------------------------
+# MA0182 - "internal type is apparently never used, remove it from the assembly". #95: the tool classes are
+# the one place where the word "apparently" is the rule admitting it cannot see what uses them.
+#
+# The MCP surface is registered from the assembly at startup: `WithToolsFromAssembly()` (Cli/McpCommand.cs:37)
+# reflects over the [McpServerToolType] classes, and no source line calls `VaultAuditTool.RunAsync` or the
+# other thirteen by name. That is the same shape as the argv verbs — `Cli/` is internal and reports nothing
+# only because `Program.cs`'s argv table names those types in-assembly; a tool's caller is an agent's
+# tools/call frame arriving on stdin, so there is no in-assembly call site for a static rule to find.
+#
+# Measured on this commit: 14 findings, exactly the 14 tool classes, and none for any other internal type in
+# src/ — including the ones #95 made internal in the same commit — so the rule keeps doing its job everywhere
+# else (it caught a genuinely dead test attribute the same day). The exemption leans on a check rather than on
+# a grep: `McpSecretToolsTests.ToolList_IncludesNewFlowTools` asserts the tool list by set equality against a
+# real `tools/list` over stdio, and it fails if a name appears or disappears; #92 added the half of that which
+# requires every listed name to be justified by a flow in SPEC.md. A tool class that really was dead could not
+# survive that pair.
+# ------------------------------------------------------------------
+[src/KeePassXC.MCP/Tools/**.cs]
+dotnet_diagnostic.MA0182.severity = none

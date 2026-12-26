@@ -62,12 +62,16 @@ Read before making changes in this repo.
   `public`** — including the `[McpServerToolType]` classes. Measured, not assumed: with every tool class
   internal, `McpSecretToolsTests.ToolList_IncludesNewFlowTools` still asserts the full surface by set
   equality and the tool calls in the suite still answer, so `WithToolsFromAssembly` (ModelContextProtocol
-  2.4.0) does not require `public`. What protects that surface is that test and SPEC.md's tool table
-  (INV-K), not a C# modifier. The `Cli/` verbs are internal because the verb table in `Program.cs` calls
-  them in-assembly; a tool class is internal for the same reason — the registration happens inside this
-  process. So a `public` type in `src/` is a hole in the invariant, not a style choice. (In `tests/` it is
-  the other way round: a test class stays `public`, because the runner discovers no other one — measured as
-  `Test run summary: Zero tests ran`.)
+  2.4.0) does not require `public`. What protects that surface is that test and SPEC.md's tool table (INV-K),
+  not a C# modifier. The `Cli/` verbs are internal because the verb table in `Program.cs` calls them
+  in-assembly; a tool class is internal for the same reason — the registration happens inside this process,
+  and the caller is an agent's `tools/call` frame arriving on stdin. So a `public` type in `src/` is a hole in
+  the invariant, not a style choice. The one analyzer that minds is MA0182 ("internal type is apparently never
+  used"), exempt for `Tools/` in `.editorconfig` with that reason and the check it leans on; it still reports
+  every other internal type, and it caught genuinely dead code the day this landed. (In `tests/` visibility
+  goes the other way: a test class stays `public`, because the runner discovers no other one — measured as
+  `Test run summary: Zero tests ran`. Its probes, fixtures and `Requires*Fact` attributes are internal like
+  everything else.)
   **`InternalsVisibleTo` is forbidden** — a test that needs it is testing an internal, and an internal carries
   no behaviour this program promises. So when a test reaches a production type today (building a queue file,
   parsing `keepassxc-cli --show`, reading a sidecar through `ProvenanceStore`), the test is rewritten to the
