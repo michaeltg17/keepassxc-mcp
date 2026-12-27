@@ -2,8 +2,6 @@
 
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <!-- Same culture decision as the shipped binary (src/KeePassXC.MCP/KeePassXC.MCP.csproj): one culture, declared in the
          build rather than repeated at each call site. The test host then renders numbers and dates the way

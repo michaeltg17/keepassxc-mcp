@@ -13,8 +13,17 @@
         #51's chain it was; what changed the answer is a measurement from #93, written out where the numbers
         live: the same analyzer was named in two csproj files, one was bumped, the other was not, and every
         build stayed green.
+      * What a project is — its output type, assembly name, version, target framework. Those are the parts
+        that differ between the shipped program and the suite; everything below is what they share.
   -->
   <PropertyGroup>
+    <!-- The language stance, once (specs/dotnet.md §1.2). Both csproj files carried an identical
+          `Nullable=enable` / `ImplicitUsings=enable` pair, which is the same shape of defect as the two
+          analyzer versions in #93: a green build proves each project compiles with *a* nullable setting,
+          never that the two agree. The values are unchanged here; only where they live. -->
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
     <AnalysisLevel>latest</AnalysisLevel>
     <AnalysisMode>AllEnabledByDefault</AnalysisMode>
     <EnforceCodeAnalysisInBuild>true</EnforceCodeAnalysisInBuild>
