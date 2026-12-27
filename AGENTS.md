@@ -4,7 +4,42 @@ Read before making changes in this repo.
 
 Read `specs/` before changing anything — the base rules this project adopted (#94), copied
 verbatim. core.md §2: apply a rule only where it fits, and where this repo skips or narrows
-one, say why where the next reader will hit it.
+one, say why where the next reader will hit it — the list of those places is `## Spec exceptions`.
+
+## Spec exceptions
+
+What core.md §2 asks for: the rules in `specs/` this repo answers differently, and where each reason lives.
+Anything not listed here the repo follows as written, and the `Verify` block inside the rule is the check.
+
+- **`.editorconfig` has `end_of_line = lf`, which git.md §1 says changes nothing about git.** It is right, and
+  the line is here anyway, for the compiler: `.gitattributes` decides what a clone contains, and only
+  `end_of_line` tells Roslyn what the formatter should expect from it. With the attribute and without the
+  `.editorconfig` line, a fresh clone on Windows reported 20 `IDE0055` findings in a cold release build (the
+  ten sites #61 measured on the other half of the same mismatch); with both, the same build reports 0. Reason
+  and both measurements: the note above the `IDE0055` block in `.editorconfig`, and the trap paragraph under
+  `## Flow`. Do not delete either half and do not exempt the sites. The general case is pushed back upstream as
+  [michaeltg17/specs#3](https://github.com/michaeltg17/specs/issues/3), where the same mismatch is reproduced in
+  ten lines of C#.
+- **git.md's `*.sh text eol=lf` line is not in this repo's `.gitattributes`.** Under `* text=auto eol=lf` it is
+  one of the per-extension repeats the same section calls noise; the hazard it was there for (a CRLF shebang
+  inside a Linux container) is stated above the default instead, where a reader still meets it. That file says
+  so, because a reader who does not know why a line was deleted puts it back.
+- **git.md §1 calls the built-in userdiff drivers "built into git and needing no configuration". True of the
+  driver, not of the selection** — measured on git 2.54: with only the default, `git check-attr diff -- Program.cs`
+  says `unspecified` and a hunk header names the enclosing type; the member-level header git.md describes needs
+  `*.cs text diff=csharp`. That line is in `.gitattributes` with the table, and the wording is pushed back
+  upstream as [michaeltg17/specs#1](https://github.com/michaeltg17/specs/issues/1), because that part needs no
+  knowledge of this repository to be right.
+- **dotnet.md §2.1 governs `src/`; in `tests/` visibility goes the other way.** A test class must stay
+  `public`, and this repo is not the one choosing: xunit.v3 makes the spec's answer a build error
+  (`error xUnit1000: Test classes must be public`), and with that analyzer silenced the runner discovers
+  nothing inside an internal class — measured in a scratch project on xunit.v3 4.0.4: three `[Fact]`s, one each
+  in two public classes and one in an internal one, and the run reports `total: 2`. The spec's rule asks which
+  surface is the contract, and a test class is not a surface anything outside the process calls, so this is
+  not a contradiction of it; the full reasoning (including why `InternalsVisibleTo` stays forbidden) is the
+  process-boundary paragraph under `## Flow` and SPEC.md's INV-K. Pushed back upstream as
+  [michaeltg17/specs#2](https://github.com/michaeltg17/specs/issues/2), because §2.1 never says what a test
+  project is, and that part needs no knowledge of this repository to be right.
 
 ## Flow
 
@@ -71,7 +106,9 @@ one, say why where the next reader will hit it.
   publishes the GitHub Release automatically. **Only bump the version when a real
   release is intended** — it changes shipped binaries, not workflow files.
 - Every user-visible behavior is tested e2e (real keepassxc-cli, child processes,
-  or stdio JSON-RPC). Do not add mock-based unit tests. What a window asks a human to *type* is
+  or stdio JSON-RPC). Do not add mock-based unit tests — that is `specs/dotnet.md` §3.1,
+  and the same section forbids `InternalsVisibleTo`, which is what lets the visibility
+  paragraph below hold. What a window asks a human to *type* is
   driven through a real pseudo-terminal (`tests/KeePassXC.MCP.Tests/PtyTerminal.cs`): a child's
   `Console.IsInputRedirected` follows its real stdin handle, so no in-process fake reaches the
   `Console.ReadKey` branch — a pty is the only way to test the keystroke contract (`y`/`a`/`n`
@@ -199,6 +236,13 @@ no longer flushes staging", not "fix Promoter.cs exit path".
 
 ## Test comments: `//Given` → `//When` → one `//Then:` per checked claim
 
+The dialect is also `specs/dotnet.md` §3.2, which is the same set of rules written out with an example;
+that section's §3.3 is the other half of the same goal — every claim is `subject.Should()…`, never
+`Assert.True` / `Assert.Equal` / `Assert.Single`, because the report under a `//Then:` label is what makes the
+label worth reading. `Assert.Skip` and `Assert.Fail` are the only static asserts allowed (they end a test and
+assert nothing). Unlike the dialect, that one is checked: `AssertionStyleTests` runs the two `rg` commands §3.3
+names inside the gate, so a new `Assert.True` fails a run instead of waiting for a reader to grep.
+
 Every test body is narrated in one dialect — the one Template.Api uses, whose canonical example is
 `tests/IntegrationTests/Tests/Api/Endpoints/Products/CreateProductEndpointTests.cs:26-73` in that repo:
 `//Given` sets up the state, `//When` performs the one action, and every independently checked claim
@@ -238,9 +282,12 @@ Applies only when the user asks to start the automatic dev cycle.
 - A task counts as finished when it is committed, pushed, the PR is
   updated, and CI is green on the pushed commit. If the GitHub CI run is
   cancelled or stuck, do not wait for it: validate locally that CI passes
-  (`dotnet build -c Release` then `dotnet test -c Release --no-build` —
-  the real keepassxc-cli suite), then treat the task as done and go to
-  the next one.
+  (`dotnet build -c Release --no-incremental` then `dotnet test -c Release
+  --no-build` — the real keepassxc-cli suite), then treat the task as done and go to
+  the next one. The forced rebuild is not ceremony: `specs/dotnet.md` §1.2 measures that an
+  up-to-date tree built with plain `dotnet build` reports `0 Warning(s)` while that same tree
+  rebuilt reports what the analyzers actually found — and every finding count this repo has
+  (#57, #61, #93) is a count of the second kind.
 - Never ask the user questions during the cycle. If clarification or a
   decision is needed, move the card to `In review`, assign it to
   `michaeltg17`, leave a comment on the task describing the open question,
