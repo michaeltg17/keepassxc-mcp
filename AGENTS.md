@@ -117,8 +117,10 @@ Anything not listed here the repo follows as written, and the `Verify` block ins
   Windows *desktop* host (the machine this file was written on, and what `PtyTerminal` measures there)
   reaches the child as neither a key nor a console signal, so on that host the Ctrl+C test says so and
   skips — while the GitHub `windows-latest` runner's ConPTY **does** deliver it, and the Windows leg of
-  the gate runs that test and passes it (measured: that leg reports 0 skipped, and reported 0 at 77/77
-  back on Dec 17). So never write "it skips on Windows" — name the host. What a real terminal emulator
+  the gate runs that test and passes it (measured on the run at `f910b48`: that leg runs both Ctrl+C
+  cases and passes them, and its two skips are both **closed-input** cases, which that runner's ConPTY does
+  not deliver either — this desktop host reports 7 skips and the Linux container 3, and no two of those three
+  sets are the same). So never write "it skips on Windows" — name the host. What a real terminal emulator
   sends is MANUAL_TEST.md's closing-the-window step and stays there.
   The mirror of that trap is about the **user**, not the OS: `ci/Dockerfile.test` runs the suite as
   uid 0, and uid 0 is not refused a write by cleared permission bits. A case that denies a write that
