@@ -88,8 +88,8 @@ public class ClipboardCopyTests
 
         using var reader = ClipboardHarness.StartReader(h, ["a", "a"]); // both entries allowed for the session
         await ClipboardHarness.WaitSessionOpenAsync(h);
-        Assert.Equal("session", (await ClipboardHarness.AskAsync(h, "Inbox/CopyA")).Output);
-        Assert.Equal("session", (await ClipboardHarness.AskAsync(h, "Inbox/CopyB")).Output);
+        (await ClipboardHarness.AskAsync(h, "Inbox/CopyA")).Output.Should().Be("session");
+        (await ClipboardHarness.AskAsync(h, "Inbox/CopyB")).Output.Should().Be("session");
 
         //When a second copy is requested while the first is still live
         var first = await ClipboardHarness.CopyAsync(h, "Inbox/CopyA", ttlSeconds: 3);
@@ -97,12 +97,12 @@ public class ClipboardCopyTests
         //Then: the reader stops the first child — otherwise the older timer would clear the
         // NEWER value early, which is exactly the failure a user would experience as "the
         // box went empty for no reason".
-        Assert.True(first.Ok, first.Error);
+        first.Ok.Should().BeTrue(first.Error);
         first.Output.Should().Be("3"); // the applied TTL is reported truthfully, not assumed
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, firstValue, StringComparison.Ordinal), "the first copy", 5);
 
         var second = await ClipboardHarness.CopyAsync(h, "Inbox/CopyB", ttlSeconds: 10);
-        Assert.True(second.Ok, second.Error);
+        second.Ok.Should().BeTrue(second.Error);
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secondValue, StringComparison.Ordinal), "the second copy", 5);
 
         //Then: well past the first copy's 3 s deadline, the second value is still there…
@@ -128,10 +128,10 @@ public class ClipboardCopyTests
         using var reader = ClipboardHarness.StartReader(h, ["a"]);
         var started = reader.StartedUtc;
         await ClipboardHarness.WaitSessionOpenAsync(h);
-        Assert.Equal("session", (await ClipboardHarness.AskAsync(h, "Inbox/CloseWhileLive")).Output);
+        (await ClipboardHarness.AskAsync(h, "Inbox/CloseWhileLive")).Output.Should().Be("session");
 
         var copy = await ClipboardHarness.CopyAsync(h, "Inbox/CloseWhileLive", ttlSeconds: 30);
-        Assert.True(copy.Ok, copy.Error);
+        copy.Ok.Should().BeTrue(copy.Error);
         copy.Output.Should().Be("30");
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal),
             "the copy that is still counting down", 5);
@@ -188,13 +188,13 @@ public class ClipboardCopyTests
         using var reader = ClipboardHarness.StartReader(h, ["y"]);
         await ClipboardHarness.WaitSessionOpenAsync(h);
         var first = await ClipboardHarness.AskAsync(h, "Inbox/ClearDuringPrompt");
-        Assert.True(first.Ok, first.Error);
+        first.Ok.Should().BeTrue(first.Error);
         first.Output.Should().Be("once");
 
         //When a copy starts with the product's own deadline, and a re-ask then opens while that timer is
         //still running and nobody is at the window.
         var copy = await ClipboardHarness.CopyAsync(h, "Inbox/ClearDuringPrompt", 10);
-        Assert.True(copy.Ok, copy.Error);
+        copy.Ok.Should().BeTrue(copy.Error);
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal),
             "the copy that is counting down", 5);
         var reask = Task.Run(() => ClipboardHarness.AskAsync(h, "Inbox/ClearDuringPrompt", reask: true));
@@ -234,7 +234,7 @@ public class ClipboardCopyTests
         //Then: and the session carries on.
         var still = await TestProtocol.AskAsync(h.Paths, "search", "ClearDuringPrompt",
             TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(still.Ok, still.Error);
+        still.Ok.Should().BeTrue(still.Error);
         still.Output.Should().Contain("Inbox/ClearDuringPrompt");
 
         //Then: read as a whole, the window's record puts the clear before the answer it waited for. That
@@ -269,7 +269,7 @@ public class ClipboardCopyTests
 
         using var reader = ClipboardHarness.StartReader(h, ["y"]);
         await ClipboardHarness.WaitSessionOpenAsync(h);
-        Assert.True((await ClipboardHarness.AskAsync(h, "Inbox/CopyTarget")).Ok, "the allow should have been granted");
+        (await ClipboardHarness.AskAsync(h, "Inbox/CopyTarget")).Ok.Should().BeTrue("the allow should have been granted");
 
         //When the agent asks for a path that does not exist
         var missing = await ClipboardHarness.CopyAsync(h, "Inbox/NoSuchEntry");
@@ -281,7 +281,7 @@ public class ClipboardCopyTests
         // …and the session is unharmed for the next request.
         var still = await TestProtocol.AskAsync(h.Paths, "search", "CopyTarget",
             TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(still.Ok, still.Error);
+        still.Ok.Should().BeTrue(still.Error);
         still.Output.Should().Contain("Inbox/CopyTarget");
 
         await ClipboardHarness.CloseAndKillAsync(h, reader);

@@ -43,7 +43,7 @@ public class GeneratedValueThroughPromoteTests
         const string path = "Svcs/RotatedMerge";
         const string original = "original-known-value-0d41c7";
         var (stageExit, stageOut, stageErr) = await h.RunVerbPipingStdinAsync(original + "\n", "stage", "--label", path);
-        Assert.True(stageExit == 0, $"`stage` refused the piped value (exit {stageExit}): {stageErr}");
+        stageExit.Should().Be(0, $"`stage` refused the piped value (exit {stageExit}): {stageErr}");
         (await h.ReadStagedValueAsync(path)).Should().Be(original);
 
         //When the real rotation runs: the built server over stdio JSON-RPC, `vault_rotate` at 40 chars.
@@ -71,7 +71,7 @@ public class GeneratedValueThroughPromoteTests
         //Then: the ledger agrees that the value now in that entry is one no model ever saw — that tag
         // is what keeps it out of the audit list, and it is the only statement the record can make
         // about the value since #44 removed the hash.
-        var rec = Assert.Single(TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records);
+        var rec = TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records.Should().ContainSingle().Subject;
         rec.Path.Should().Be(path);
         rec.Origin.Should().Be("generated");
 
@@ -115,9 +115,9 @@ public class GeneratedValueThroughPromoteTests
         const string path = "Svcs/JoinKey";
         const string value = "join-key-value-6b1e83";
         var (stageExit, _, stageErr) = await h.RunVerbPipingStdinAsync(value + "\n", "stage", "--label", path);
-        Assert.True(stageExit == 0, $"`stage` refused the piped value (exit {stageExit}): {stageErr}");
+        stageExit.Should().Be(0, $"`stage` refused the piped value (exit {stageExit}): {stageErr}");
         var request = await h.RecordPromotionRequestAsync();
-        Assert.Single(request.Entries);
+        request.Entries.Should().ContainSingle();
 
         //Then: before the merge, the record's UUID is the staged entry's UUID exactly as keepassxc-cli
         // prints it (braces included). Established first so the claim below cannot be about two strings
@@ -125,7 +125,7 @@ public class GeneratedValueThroughPromoteTests
         var stagedUuid = TestCli.ParseShow(
             (await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, path)).StdOut).Uuid;
         stagedUuid.Should().NotBeEmpty();
-        var rec = Assert.Single(TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records);
+        var rec = TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records.Should().ContainSingle().Subject;
         rec.Path.Should().Be(path);
         rec.Origin.Should().Be("piped");
         rec.Uuid.Should().Be(stagedUuid);
@@ -148,7 +148,7 @@ public class GeneratedValueThroughPromoteTests
         // looks provenance up by path OR UUID: a record that stopped matching would disappear from the
         // audit and from `vault_get` silently, with no test and no error to show for it. The origin tag
         // survives because moving a value does not change where it came from.
-        rec = Assert.Single(TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records);
+        rec = TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records.Should().ContainSingle().Subject;
         rec.Uuid.Should().Be(mainUuid).And.Be(stagedUuid);
         rec.Origin.Should().Be("piped", "a merge moves a value, it does not change its origin");
     }

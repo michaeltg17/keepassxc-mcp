@@ -105,7 +105,7 @@ public class McpSecretToolsTests
 
         //Then: provenance records it as generated, with the entry's UUID — identity is what keeps a
         // renamed or promoted entry findable, and it is the only content-free fact the record keeps
-        var rec = Assert.Single(TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records);
+        var rec = TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records.Should().ContainSingle().Subject;
         rec.Path.Should().Be("Svcs/toolgen");
         rec.Origin.Should().Be("generated");
         var uuidAfterGen = rec.Uuid;
@@ -128,7 +128,7 @@ public class McpSecretToolsTests
         //Then: provenance still says "generated" and left ONE record for that path — updated in place,
         // not a second row. The record holds no value hash to retire, so what a rotation IS here is
         // that origin tag plus the entry's unchanged UUID: the same entry, with a value no model saw.
-        rec = Assert.Single(TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records);
+        rec = TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile).Records.Should().ContainSingle().Subject;
         rec.Path.Should().Be("Svcs/toolgen");
         rec.Origin.Should().Be("generated");
         rec.Uuid.Should().Be(uuidAfterGen,
@@ -222,7 +222,7 @@ public class McpSecretToolsTests
             //Then: provenance records the honest channel, and keeps identity while dropping
             // everything value-derived: path and UUID survive, the file holds no hash of the value.
             var prov = TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile);
-            var rec = Assert.Single(prov.Records);
+            var rec = prov.Records.Should().ContainSingle().Subject;
             rec.Path.Should().Be("Net/server-key");
             rec.Origin.Should().Be("imported-from-file");
             rec.Uuid.Should().NotBeNullOrEmpty("the UUID is how a renamed or promoted entry stays findable");

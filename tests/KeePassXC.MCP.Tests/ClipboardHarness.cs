@@ -181,7 +181,7 @@ internal static class ClipboardHarness
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         while (!TestProtocol.TryLiveSession(h.Paths, out _) && DateTime.UtcNow < deadline)
             await Task.Delay(200, TestContext.Current.CancellationToken).ConfigureAwait(false);
-        Assert.True(TestProtocol.TryLiveSession(h.Paths, out _), "reader session never opened");
+        TestProtocol.TryLiveSession(h.Paths, out _).Should().BeTrue("reader session never opened");
     }
 
     public static async Task AddMainEntryAsync(VaultHarness h, string path, string value)
@@ -189,7 +189,7 @@ internal static class ClipboardHarness
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, path[..path.LastIndexOf('/', StringComparison.Ordinal)]).ConfigureAwait(false);
         var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
             path, value, "clipboard drill", "svc-user", "https://example.test").ConfigureAwait(false);
-        Assert.True(add.Success, add.FailureSummary);
+        add.Success.Should().BeTrue(add.FailureSummary);
     }
 
     /// <summary>Asks for permission over the exact protocol the tool uses. The human's answer is

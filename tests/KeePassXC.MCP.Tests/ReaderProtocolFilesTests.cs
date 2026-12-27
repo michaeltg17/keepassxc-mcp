@@ -40,8 +40,8 @@ public class ReaderProtocolFilesTests
         {
             var bytes = File.ReadAllBytes(file);
             var name = Path.GetFileName(file);
-            Assert.False(ContainsSequence(bytes, utf8), $"{name} contains the secret value (UTF-8)");
-            Assert.False(ContainsSequence(bytes, utf16), $"{name} contains the secret value (UTF-16)");
+            ContainsSequence(bytes, utf8).Should().BeFalse($"{name} contains the secret value (UTF-8)");
+            ContainsSequence(bytes, utf16).Should().BeFalse($"{name} contains the secret value (UTF-16)");
         }
     }
 
@@ -60,7 +60,7 @@ public class ReaderProtocolFilesTests
         {
             var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
                 $"Inbox/{name}", ProtocolSecret, "shared-value probe", username: null, url: null).ConfigureAwait(false);
-            Assert.True(add.Success, add.FailureSummary);
+            add.Success.Should().BeTrue(add.FailureSummary);
         }
     }
 
@@ -72,7 +72,7 @@ public class ReaderProtocolFilesTests
     private static async Task AssertRawCliSeesTheWholeFlowAsync(VaultHarness h)
     {
         var rawSearch = await h.Cli.SearchAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Secret").ConfigureAwait(false);
-        Assert.True(rawSearch.Success, rawSearch.FailureSummary);
+        rawSearch.Success.Should().BeTrue(rawSearch.FailureSummary);
         rawSearch.StdOut.Should().Contain("Inbox/SecretAlpha").And.Contain("Inbox/SecretBeta").And.Contain("Inbox/SecretGamma");
         var rawValue = await VaultValueReader.ReadAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox/SecretBeta").ConfigureAwait(false);
         rawValue.Should().Be(ProtocolSecret);
@@ -99,7 +99,7 @@ public class ReaderProtocolFilesTests
         //Then: tool-style search answers with paths only, and a scan of every file in
         // the config dir (session + command files are live here) holds no value bytes
         var search = await TestProtocol.AskAsync(h.Paths, "search", "Secret", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(search.Ok, search.Error);
+        search.Ok.Should().BeTrue(search.Error);
         search.Output.Should().Contain("Inbox/SecretAlpha").And.NotContain(ProtocolSecret);
         AssertNoSecretBytes(h.Paths, ProtocolSecret); // mid-session: session + command files on disk
 
@@ -114,15 +114,15 @@ public class ReaderProtocolFilesTests
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
         while (!File.Exists(resultFile) && DateTime.UtcNow < deadline)
             await Task.Delay(100, TestContext.Current.CancellationToken);
-        Assert.True(File.Exists(resultFile), "raw protocol exchange timed out");
+        File.Exists(resultFile).Should().BeTrue("raw protocol exchange timed out");
         var onDisk = await File.ReadAllBytesAsync(resultFile, TestContext.Current.CancellationToken);
         var raw = TestProtocol.ReadJson<TestProtocol.TestAnswer>(resultFile);
-        Assert.NotNull(raw);
-        Assert.True(raw.Ok, raw.Error);
+        raw.Should().NotBeNull();
+        raw.Ok.Should().BeTrue(raw.Error);
         raw.Id.Should().Be(probeId, "the answer names the request it answers");
         raw.Output.Should().Contain("Title: SecretBeta")      // the protocol really fetched the entry…
             .And.Contain("Password: PROTECTED");              // …masked — and the file bytes…
-        Assert.False(ContainsSequence(onDisk, Encoding.UTF8.GetBytes(ProtocolSecret)), "the on-disk result file held the value"); // …never did.
+        ContainsSequence(onDisk, Encoding.UTF8.GetBytes(ProtocolSecret)).Should().BeFalse("the on-disk result file held the value"); // …never did.
         File.Delete(resultFile);
 
         //When the session is closed
@@ -130,7 +130,7 @@ public class ReaderProtocolFilesTests
 
         //Then: clean exit and — after teardown — no file
         // in the config dir holds the value in any encoding.
-        Assert.True(close.Ok, close.Error);
+        close.Ok.Should().BeTrue(close.Error);
         window.WaitForExit(30_000).Should().BeTrue();
         window.ExitCode.Should().Be(0);
 

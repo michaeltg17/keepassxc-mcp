@@ -17,7 +17,7 @@ public class CliBehaviourTests
         // the CLI wrapper (password on stdin, never on the command line)
         await h.Cli.EnsureGroupAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/Nested");
         var add = await h.Cli.AddEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/Nested/Alpha", "line one\nline two");
-        Assert.True(add.Success, add.FailureSummary);
+        add.Success.Should().BeTrue(add.FailureSummary);
 
         //Then: the flat recursive listing finds it…
         var entries = await h.StagedEntryPathsAsync();
@@ -43,7 +43,7 @@ public class CliBehaviourTests
 
         //Then: the receipt states exactly the file that went in — name, size, and content hash
         entry.Should().Be("Inbox/WithFile");
-        var (Name, Sha256, Size) = Assert.Single(attachments);
+        var (Name, Sha256, Size) = attachments.Should().ContainSingle().Subject;
         Name.Should().Be("report.bin");
         Size.Should().Be(4096);
         Sha256.Should().Be(sourceSha);
@@ -61,7 +61,7 @@ public class CliBehaviourTests
         var dry = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword, targetKeyfilePath: null, h.StagingPath, VaultHarness.StagingPassword, dryRun: true);
 
         //Then: the diff predicts the add (wording varies by CLI version)…
-        Assert.True(dry.Success, dry.FailureSummary);
+        dry.Success.Should().BeTrue(dry.FailureSummary);
         dry.StdOut.Should().MatchRegex("Added:|Creating missing");
 
         // …and main is untouched — a preview must never be a mutation
@@ -82,13 +82,13 @@ public class CliBehaviourTests
         var merge = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword,
             targetKeyfilePath: h.MainHasKeyfile ? h.KeyfilePath : null,
             h.StagingPath, VaultHarness.StagingPassword, dryRun: false);
-        Assert.True(merge.Success, merge.FailureSummary);
+        merge.Success.Should().BeTrue(merge.FailureSummary);
 
         //Then: main holds the entry, its attachment is intact — exactly one, right name —
         // and re-hashing what is STORED in main matches the hash staged promised
         (await h.MainHasEntryAsync(entry)).Should().BeTrue();
         var show = TestCli.ParseShow(await h.ShowMainAsync(entry));
-        var stored = Assert.Single(show.Attachments);
+        var stored = show.Attachments.Should().ContainSingle().Subject;
         stored.Name.Should().Be("doc.pdf");
         var (sha, size) = await h.Cli.HashStoredAttachmentAsync(h.MainPath, VaultHarness.MainPassword, h.MainHasKeyfile ? h.KeyfilePath : null, entry, "doc.pdf");
         sha.Should().Be(attachments[0].Sha256);
@@ -124,7 +124,7 @@ public class CliBehaviourTests
         using var h = await VaultHarness.CreateAsync();
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Keep");
         var add = await h.Cli.AddEntryAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Keep/Me", "note");
-        Assert.True(add.Success, add.FailureSummary);
+        add.Success.Should().BeTrue(add.FailureSummary);
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "EmptyGroup");
 
         //When the flat recursive listing is parsed

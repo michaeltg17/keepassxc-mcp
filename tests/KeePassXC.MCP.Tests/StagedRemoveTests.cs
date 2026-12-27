@@ -156,7 +156,7 @@ public class StagedRemoveTests
         // instant, with no earlier value's history attached to it. (It used to be proved by the
         // fingerprint not matching the first value and matching the second; the ledger holds neither.)
         var prov = TestProtocol.ReadProvenance(harness.Paths.ProvenanceFile);
-        var rec = Assert.Single(prov.Records);
+        var rec = prov.Records.Should().ContainSingle().Subject;
         rec.Path.Should().Be("Inbox/ReStaged");
         rec.Origin.Should().Be("seen-by-model");
         rec.CreatedAtUtc.Should().Be(rec.LastChangedUtc,

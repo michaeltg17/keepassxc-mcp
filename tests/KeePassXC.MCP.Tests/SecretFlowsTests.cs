@@ -37,7 +37,7 @@ public class SecretFlowsTests
         // store sha256 of this exact value, which proved nothing to anyone who could not re-read the
         // vault; identity and origin are what the audit actually acts on.
         var prov = TestProtocol.ReadProvenance(h.Paths.ProvenanceFile);
-        var rec = Assert.Single(prov.Records);
+        var rec = prov.Records.Should().ContainSingle().Subject;
         rec.Path.Should().Be("Svcs/generated");
         rec.Origin.Should().Be("generated");
         rec.Uuid.Should().NotBeNullOrEmpty();
@@ -85,7 +85,7 @@ public class SecretFlowsTests
         // model ever saw it. The tag is the finding; the record keeps no hash of the value to check
         // against later.
         var prov = TestProtocol.ReadProvenance(h.Paths.ProvenanceFile);
-        var rec = Assert.Single(prov.Records);
+        var rec = prov.Records.Should().ContainSingle().Subject;
         rec.Origin.Should().Be("piped");
         rec.Uuid.Should().NotBeNullOrEmpty();
     }
@@ -171,7 +171,7 @@ public class SecretFlowsTests
             // This is the channel where a length in the receipt used to be REAL (the other two echoed the
             // caller's own argument), so its absence is asserted on the output above, not here.
             var prov = TestProtocol.ReadProvenance(h.Paths.ProvenanceFile);
-            var rec = Assert.Single(prov.Records);
+            var rec = prov.Records.Should().ContainSingle().Subject;
             rec.Origin.Should().Be("imported-from-file");
             rec.Uuid.Should().NotBeNullOrEmpty();
             (await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be(value + "\n");
@@ -316,7 +316,7 @@ public class SecretFlowsTests
 
         //Then: still one record for that path, and its original creation time intact — an upsert that could not
         // read the old file would have written a fresh row and lost the whole history of it.
-        var rec = Assert.Single(TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records);
+        var rec = TestProtocol.ReadProvenance(h.Paths.ProvenanceFile).Records.Should().ContainSingle().Subject;
         rec.Path.Should().Be("Old/from-before");
         rec.Origin.Should().Be("generated", "the new flow is the tag change; nothing else records it");
         rec.CreatedAtUtc.Should().Be(new DateTimeOffset(2026, 1, 5, 9, 0, 0, TimeSpan.Zero),

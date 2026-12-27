@@ -23,7 +23,7 @@ public partial class ReaderTests
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
         var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
             "Inbox/ReaderEntry", secret, "reader notes", "svc-user", "https://example.test");
-        Assert.True(add.Success, add.FailureSummary);
+        add.Success.Should().BeTrue(add.FailureSummary);
 
         // and: a reader window, unlocked by the master password typed once at its prompt
         using var window = await PtyTerminal.StartAsync(h, "reader");
@@ -39,7 +39,7 @@ public partial class ReaderTests
         var search = await TestProtocol.AskAsync(h.Paths, "search", "Reader", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
 
         //Then: the search is answered
-        Assert.True(search.Ok, search.Error);
+        search.Ok.Should().BeTrue(search.Error);
 
         //Then: the session belongs to THIS window: the pid in the session file is the window's process,
         // which is what every "is a reader alive" answer and the orphan guard are built on.
@@ -52,7 +52,7 @@ public partial class ReaderTests
         //Then: get returns metadata, masks the password (PROTECTED end-to-end), and never
         // puts the value anywhere in the output
         var get = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/ReaderEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(get.Ok, get.Error);
+        get.Ok.Should().BeTrue(get.Error);
         get.Output.Should().Contain("Title: ReaderEntry").And.Contain("UserName: svc-user")
             .And.Contain("reader notes").And.Contain("Password: PROTECTED")
             .And.NotContain(secret);
@@ -64,13 +64,13 @@ public partial class ReaderTests
         // stays alive for the next request
         missing.Ok.Should().BeFalse();
         var stillAlive = await TestProtocol.AskAsync(h.Paths, "search", "Reader", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(stillAlive.Ok, stillAlive.Error);
+        stillAlive.Ok.Should().BeTrue(stillAlive.Error);
 
         //When close is requested
         var close = await TestProtocol.AskAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
         //Then: clean exit, session file removed, honest goodbye
-        Assert.True(close.Ok, close.Error);
+        close.Ok.Should().BeTrue(close.Error);
         window.WaitForExit(30_000).Should().BeTrue("a closed reader window ends, like any window the human closed");
         window.ExitCode.Should().Be(0);
         File.Exists(h.Paths.ReaderSessionFile).Should().BeFalse();
@@ -88,7 +88,7 @@ public partial class ReaderTests
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
         var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
             "Inbox/SummaryEntry", secret, "summary notes", "svc-user", "https://example.test");
-        Assert.True(add.Success, add.FailureSummary);
+        add.Success.Should().BeTrue(add.FailureSummary);
 
         using var window = await PtyTerminal.StartAsync(h, "reader", PtyTerminal.Render.Rich);
         await window.OpenReaderSessionAsync();
@@ -96,16 +96,16 @@ public partial class ReaderTests
         //When the agent searches, reads that entry, asks for one that is not there, searches again, and
         // then asks to close — so the window writes its summary
         var search = await TestProtocol.AskAsync(h.Paths, "search", "Summary", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(search.Ok, search.Error);
+        search.Ok.Should().BeTrue(search.Error);
         var get = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/SummaryEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(get.Ok, get.Error);
+        get.Ok.Should().BeTrue(get.Error);
         var missing = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/Absent", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         missing.Ok.Should().BeFalse("the entry does not exist — and the summary has to show that attempt too");
         var again = await TestProtocol.AskAsync(h.Paths, "search", "Summary", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(again.Ok, again.Error);
+        again.Ok.Should().BeTrue(again.Error);
 
         var close = await TestProtocol.AskAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
-        Assert.True(close.Ok, close.Error);
+        close.Ok.Should().BeTrue(close.Error);
         window.WaitForExit(30_000).Should().BeTrue();
 
         //Then: the summary names what it looked at, not only how many times — the term it searched
@@ -272,13 +272,13 @@ public partial class ReaderTests
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
         var add = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
             "Inbox/Interrupted", secret, "reader notes", "svc-user", "https://example.test");
-        Assert.True(add.Success, add.FailureSummary);
+        add.Success.Should().BeTrue(add.FailureSummary);
 
         using var window = await PtyTerminal.StartReaderAsync(h);
         await window.OpenReaderSessionAsync();
 
         var search = await TestProtocol.AskAsync(h.Paths, "search", "Interrupted", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(search.Ok, search.Error);
+        search.Ok.Should().BeTrue(search.Error);
         TestProtocol.TryLiveSession(h.Paths, out _).Should().BeTrue("the window has a live session to interrupt");
 
         //When the human interrupts that window with Ctrl+C.
@@ -333,7 +333,7 @@ public partial class ReaderTests
 
         var started = DateTime.UtcNow;
         var copy = await ClipboardHarness.CopyAsync(h, entry, ttlSeconds: 30).ConfigureAwait(false);
-        Assert.True(copy.Ok, copy.Error);
+        copy.Ok.Should().BeTrue(copy.Error);
         copy.Output.Should().Be("30");
         (await ClipboardHarness.WaitClipboardAsync(t => string.Equals(t, secret, StringComparison.Ordinal), 10)
             .ConfigureAwait(false))
@@ -700,14 +700,14 @@ public partial class ReaderTests
         //Then: the session works, and reads still carry no value
         const string secret = "fifth-attempt-secret-7";
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
-        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
-            "Inbox/FifthTry", secret, "notes", "svc-user", url: null)).Success);
+        (await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
+            "Inbox/FifthTry", secret, "notes", "svc-user", url: null)).Success.Should().BeTrue();
         var get = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/FifthTry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(get.Ok, get.Error);
+        get.Ok.Should().BeTrue(get.Error);
         get.Output.Should().Contain("FifthTry").And.NotContain(secret);
 
         var close = await TestProtocol.AskAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
-        Assert.True(close.Ok, close.Error);
+        close.Ok.Should().BeTrue(close.Error);
         window.WaitForExit(30_000).Should().BeTrue();
         _ = await window.LogAtExitAsync();
     }
@@ -722,8 +722,8 @@ public partial class ReaderTests
         using var h = await VaultHarness.CreateAsync();
         const string secret = "killed-window-secret-3";
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
-        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
-            "Inbox/Gone", secret, "notes", "svc-user", url: null)).Success);
+        (await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
+            "Inbox/Gone", secret, "notes", "svc-user", url: null)).Success.Should().BeTrue();
 
         using var window = await PtyTerminal.StartReaderAsync(h);
         await window.OpenReaderSessionAsync();
@@ -759,7 +759,7 @@ public partial class ReaderTests
         TestProtocol.TryLiveSession(h.Paths, out var live).Should().BeTrue();
         live.Pid.Should().NotBe(pid);
         var close = await TestProtocol.AskAsync(h.Paths, "close", "", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
-        Assert.True(close.Ok, close.Error);
+        close.Ok.Should().BeTrue(close.Error);
         second.WaitForExit(30_000).Should().BeTrue();
         _ = await window.LogAtExitAsync();
         _ = await second.LogAtExitAsync();
@@ -780,8 +780,8 @@ public partial class ReaderTests
         using var h = await VaultHarness.CreateAsync();
         const string secret = "idle-window-secret-11";
         await h.Cli.EnsureGroupAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox");
-        Assert.True((await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
-            "Inbox/IdleEntry", secret, "idle notes", "svc-user", url: null)).Success);
+        (await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
+            "Inbox/IdleEntry", secret, "idle notes", "svc-user", url: null)).Success.Should().BeTrue();
         h.WriteConfigFile(h.Config with { ReaderIdleMinutes = configuredIdleMinutes });
 
         using var window = await PtyTerminal.StartReaderAsync(h);
@@ -795,7 +795,7 @@ public partial class ReaderTests
 
         //Then: while it stands, reads work (and stay value-free)
         var get = await TestProtocol.AskAsync(h.Paths, "get", "Inbox/IdleEntry", TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.True(get.Ok, get.Error);
+        get.Ok.Should().BeTrue(get.Error);
         get.Output.Should().Contain("IdleEntry").And.NotContain(secret);
 
         //When nobody asks it anything

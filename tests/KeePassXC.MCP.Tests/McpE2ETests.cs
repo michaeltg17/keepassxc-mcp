@@ -66,9 +66,9 @@ public class McpE2ETests
 
         var pending = TestProtocol.ReadPendingRequest(harness.Paths.PendingFile);
         pending.Should().NotBeNull();
-        var entry = Assert.Single(pending.Entries);
+        var entry = pending.Entries.Should().ContainSingle().Subject;
         entry.Path.Should().Be("Inbox/Mcp/McpEntry");
-        var att = Assert.Single(pending.Attachments);
+        var att = pending.Attachments.Should().ContainSingle().Subject;
         att.Name.Should().Be("note.md");
         att.SizeBytes.Should().Be(900);
         att.Sha256.Should().Be(expectedSha);

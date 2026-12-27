@@ -94,7 +94,7 @@ public partial class PromoteCliTests
         var source = h.CreateAttachmentFile("contract.pdf", 3072);
         await h.StageAsync("Inbox/Legal", "Contract", "signed copy", source);
         var request = await h.RecordPromotionRequestAsync();
-        var expectedSha = Assert.Single(request.Attachments).Sha256;
+        var expectedSha = request.Attachments.Should().ContainSingle().Subject.Sha256;
 
         //When the human approves ("y") and types the main password once at the prompt
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
@@ -107,7 +107,7 @@ public partial class PromoteCliTests
         // merge happened, attachment present with matching hash:
         (await h.MainHasEntryAsync("Inbox/Legal/Contract")).Should().BeTrue();
         var show = TestCli.ParseShow(await h.ShowMainAsync("Inbox/Legal/Contract"));
-        var att = Assert.Single(show.Attachments);
+        var att = show.Attachments.Should().ContainSingle().Subject;
         att.Name.Should().Be("contract.pdf");
         var (sha, _) = await h.Cli.HashStoredAttachmentAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox/Legal/Contract", "contract.pdf");
         sha.Should().Be(expectedSha);
@@ -145,7 +145,7 @@ public partial class PromoteCliTests
         using var h = await VaultHarness.CreateAsync();
         const string secret = "cross-merge proof 8F2d!x <q>&| { } 0";
         var (stageExit, _, stageErr) = await h.RunVerbPipingStdinAsync(secret + "\n", "stage", "--label", "Svcs/MergeProof");
-        Assert.True(stageExit == 0, $"`stage` refused the piped value (exit {stageExit}): {stageErr}");
+        stageExit.Should().Be(0, $"`stage` refused the piped value (exit {stageExit}): {stageErr}");
 
         // and: what the staging vault really holds, read by a child this test starts itself rather than
         // through KeePassXCCli — the class whose rule the merge is supposed to honour, so it cannot be the
@@ -154,7 +154,7 @@ public partial class PromoteCliTests
         var staged = await h.ReadStagedValueAsync("Svcs/MergeProof");
         staged.Should().Be(secret);
         var request = await h.RecordPromotionRequestAsync();
-        Assert.Single(request.Entries);
+        request.Entries.Should().ContainSingle();
 
         //When the human approves the merge and types the main vault's password once at its prompt
         var (exit, _) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
@@ -251,7 +251,7 @@ public partial class PromoteCliTests
         (await h.StagedEntryPathsAsync()).Should().HaveCount(2);
 
         var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/Undone");
-        Assert.True(rm.Success, rm.FailureSummary);
+        rm.Success.Should().BeTrue(rm.FailureSummary);
 
         //Then: listings show exactly the survivor — no Recycle Bin entries, no sentinels;
         // the request promises only it; and the merge delivers only it
@@ -259,7 +259,7 @@ public partial class PromoteCliTests
         listed.Should().Equal("Inbox/Keeper"); // exact ordered listing
 
         var request = await h.RecordPromotionRequestAsync();
-        Assert.Single(request.Entries).Path.Should().Be("Inbox/Keeper");
+        request.Entries.Should().ContainSingle().Subject.Path.Should().Be("Inbox/Keeper");
 
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
         exit.Should().Be(WindowExit.Merged);
@@ -296,7 +296,7 @@ public partial class PromoteCliTests
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Services/infra", "Gone", "discarded before promote");
         var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Services/infra/Gone");
-        Assert.True(rm.Success, rm.FailureSummary);
+        rm.Success.Should().BeTrue(rm.FailureSummary);
         await h.StageAsync("Inbox", "Kept", "the one entry this promote is about");
         await h.RecordPromotionRequestAsync();
 
@@ -363,13 +363,13 @@ public partial class PromoteCliTests
         using var h = await VaultHarness.CreateAsync();
         await h.StageAsync("Services/infra", "First", "merged into main by hand");
         var merge = await h.Cli.MergeAsync(h.MainPath, VaultHarness.MainPassword, targetKeyfilePath: null, h.StagingPath, VaultHarness.StagingPassword, dryRun: false);
-        Assert.True(merge.Success, merge.FailureSummary);
+        merge.Success.Should().BeTrue(merge.FailureSummary);
         (await h.MainHasEntryAsync("Services/infra/First")).Should().BeTrue();
 
         var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Services/infra/First");
-        Assert.True(rm.Success, rm.FailureSummary);
+        rm.Success.Should().BeTrue(rm.FailureSummary);
         var binClear = await h.Cli.RemoveGroupAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Recycle Bin");
-        Assert.True(binClear.Success, binClear.FailureSummary);
+        binClear.Success.Should().BeTrue(binClear.FailureSummary);
         await h.StageAsync("Inbox", "Second", "what this promote is about");
         await h.RecordPromotionRequestAsync();
 
@@ -655,7 +655,7 @@ public partial class PromoteCliTests
         await h.RecordPromotionRequestAsync();
 
         var rm = await h.Cli.RemoveEntryAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/Vanishing");
-        Assert.True(rm.Success, rm.FailureSummary);
+        rm.Success.Should().BeTrue(rm.FailureSummary);
 
         //When the human approves and the merge silently delivers nothing
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
@@ -685,7 +685,7 @@ public partial class PromoteCliTests
 
         //When the user then edits that entry in the main vault, outside this flow ("in the GUI")
         var edit = await h.Cli.EditNotesAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null, "Inbox/First", "edited in the GUI after promote");
-        Assert.True(edit.Success, edit.FailureSummary);
+        edit.Success.Should().BeTrue(edit.FailureSummary);
 
         //When new content is staged and a second promote runs
         await h.StageAsync("Inbox", "Second", "new content");
@@ -830,12 +830,12 @@ public partial class PromoteCliTests
         var original = h.CreateAttachmentFile("contract.pdf", 1024);
         await h.StageAsync("Inbox/Legal", "Revised", "signed copy", original);
         var request = await h.RecordPromotionRequestAsync();
-        var recorded = Assert.Single(request.Attachments);
+        var recorded = request.Attachments.Should().ContainSingle().Subject;
         var replacement = h.CreateAttachmentFile("contract-revised.pdf", 2048);
 
         var import = await h.Cli.ImportAttachmentAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null,
             "Inbox/Legal/Revised", recorded.Name, replacement);
-        Assert.True(import.Success, import.FailureSummary);
+        import.Success.Should().BeTrue(import.FailureSummary);
 
         //When the human approves the merge they reviewed
         var (exit, window) = await RunPromoteAsync(h, [VaultHarness.MainPassword], "y");
@@ -871,7 +871,7 @@ public partial class PromoteCliTests
         var original = h.CreateAttachmentFile("contract.pdf", 1024);
         await h.StageAsync("Inbox/Legal", "Emptied", "signed copy", original);
         var request = await h.RecordPromotionRequestAsync();
-        var recorded = Assert.Single(request.Attachments);
+        var recorded = request.Attachments.Should().ContainSingle().Subject;
         await RemoveStagedAttachmentAsync(h, "Inbox/Legal/Emptied", recorded.Name);
 
         //When the human approves a merge whose entry has quietly lost its attachment

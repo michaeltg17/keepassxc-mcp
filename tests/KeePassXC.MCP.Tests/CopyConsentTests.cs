@@ -36,7 +36,7 @@ public class CopyConsentTests
         var first = await ClipboardHarness.CopyAsync(h, "Inbox/OneEntry");
 
         //Then: the grant is real — the value reaches the desktop
-        Assert.True(first.Ok, first.Error);
+        first.Ok.Should().BeTrue(first.Error);
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal), "the one allowed copy", 5);
 
         //When it copies the same entry a second time
@@ -74,7 +74,7 @@ public class CopyConsentTests
         var copy = await ClipboardHarness.CopyAsync(h, "Inbox/ManyEntries");
 
         //Then: the session grant is real — the value reaches the desktop
-        Assert.True(copy.Ok, copy.Error);
+        copy.Ok.Should().BeTrue(copy.Error);
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal),
             "the session-allowed copy", 5);
 
@@ -90,7 +90,7 @@ public class CopyConsentTests
         var again = await ClipboardHarness.CopyAsync(h, "Inbox/ManyEntries");
 
         //Then: the session grant really does cover a second copy
-        Assert.True(again.Ok, again.Error);
+        again.Ok.Should().BeTrue(again.Error);
 
         //Then: the window asked once, and recorded the second call as a check, not a prompt
         await ClipboardHarness.CloseAndKillAsync(h, reader);
@@ -137,7 +137,7 @@ public class CopyConsentTests
 
         //Then: the human gets the question again and may change their answer
         reconsidered.Output.Should().Be("session");
-        Assert.True((await ClipboardHarness.CopyAsync(h, "Inbox/RefusedEntry")).Ok);
+        (await ClipboardHarness.CopyAsync(h, "Inbox/RefusedEntry")).Ok.Should().BeTrue();
 
         await ClipboardHarness.CloseAndKillAsync(h, reader);
     }
@@ -209,7 +209,7 @@ public class CopyConsentTests
         var copy = await ClipboardHarness.CopyAsync(h, "Inbox/SpentOnce");
 
         //Then: the copy reaches the desktop, and the permission is used up
-        Assert.True(copy.Ok, copy.Error);
+        copy.Ok.Should().BeTrue(copy.Error);
         await ClipboardHarness.AssertClipboardShowsAsync(reader, t => string.Equals(t, secret, StringComparison.Ordinal),
             "the copy that spends the one-time permission", 5);
 
@@ -441,7 +441,7 @@ public class CopyConsentTests
             TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
 
         //Then: an unanswered question did not damage the session
-        Assert.True(still.Ok, still.Error);
+        still.Ok.Should().BeTrue(still.Error);
         still.Output.Should().Contain("Inbox/Unanswered");
 
         //Then: the window recorded the timeout as nothing granted

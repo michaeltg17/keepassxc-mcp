@@ -237,7 +237,7 @@ public partial class PipeFlowTests
         var secret = "pipe-space-" + Guid.NewGuid().ToString("n");
         var added = await h.Cli.AddWithValueAsync(h.MainPath, VaultHarness.MainPassword, keyfilePath: null,
             "Docker UI", secret, "root-level entry, spaced name", "svc-user", "https://example.test");
-        Assert.True(added.Success, added.FailureSummary);
+        added.Success.Should().BeTrue(added.FailureSummary);
 
         using var reader = ClipboardHarness.StartReader(h, ["a"]);
         await ClipboardHarness.WaitSessionOpenAsync(h);
@@ -282,8 +282,8 @@ public partial class PipeFlowTests
             TestContext.Current.CancellationToken, command: missing);
 
         //Then: the ask itself is answered normally
-        Assert.True(allow.Ok, allow.Error ?? "the ask failed");
-        Assert.Equal("once", allow.Output);
+        allow.Ok.Should().BeTrue(allow.Error ?? "the ask failed");
+        allow.Output.Should().Be("once");
 
         //When the pipe runs anyway
         // Waited past the child's own limit (30 s by default) plus the round trip, so a slow answer cannot be
@@ -294,9 +294,9 @@ public partial class PipeFlowTests
         //Then: a missing program is an ordinary answer, not a crash — the protocol replies, the child
         // exit code is nonzero, stderr names the command that could not start, and the value is not in
         // any of it, so the agent can read it and fix the name.
-        Assert.True(ran.Ok, ran.Error ?? "the run failed"); // the protocol answered; the command did not exist
+        ran.Ok.Should().BeTrue(ran.Error ?? "the run failed"); // the protocol answered; the command did not exist
         var wire = TestProtocol.ReadPipeResult(ran.Output);
-        Assert.NotEqual(0, wire.ExitCode);
+        wire.ExitCode.Should().NotBe(0);
         wire.StdErr.Should().Contain("could not start").And.Contain(missing).And.NotContain(secret);
 
         await ClipboardHarness.CloseAndKillAsync(h, reader);
