@@ -69,8 +69,28 @@ Not needed, and usually harmful:
   entry when the format appears.
 
 Optional, and worth having in a code repository: the built-in userdiff drivers make a hunk header name the class
-or function instead of starting at an arbitrary line. They are built into git and need no configuration —
-`git check-attr diff -- Program.cs` reports `diff: csharp` for `*.cs text diff=csharp`.
+or function instead of starting at an arbitrary line. **The driver is built into git; choosing it is not.** git
+does not pick a driver from a file name, so `*.cs` with no `diff` attribute keeps the default header — the type
+name, not the member:
+
+```sh
+git init probe && cd probe
+printf '* text=auto eol=lf\n' > .gitattributes
+printf 'internal sealed class Greeter\n{\n    public string Greet()\n    {\n        return "hi";\n    }\n}\n' \
+  > Program.cs
+git add -A && git commit -qm one
+printf 'internal sealed class Greeter\n{\n    public string Greet()\n    {\n        return "hello";\n    }\n}\n' \
+  > Program.cs                       # the one edit: inside the method body
+git check-attr text eol diff -- Program.cs
+git diff --unified=0 | grep '^@@'
+```
+
+Expected: `text: auto`, `eol: lf`, `diff: unspecified`, and one hunk headed
+`@@ -5 +5 @@ internal sealed class Greeter`. Write `.gitattributes` with `*.cs text diff=csharp` added, commit
+**that** too — an uncommitted attribute file appears in the diff as a hunk of its own — make the same edit, and
+the same two commands answer `text: set`, `eol: lf`, `diff: csharp` and
+`@@ -5 +5 @@ public string Greet()`. That line is not one of the per-extension repeats above: it sets `diff`, not
+`eol`, and naming it is all the configuration the built-in driver needs.
 
 ### Migrating a repository that already has mixed endings
 
@@ -85,6 +105,16 @@ git ls-files --eol                          # i/lf for text, i/-text for binarie
 git check-attr text eol diff -- Program.cs  # text: set, eol: lf, diff: csharp
 ```
 
+The `diff: csharp` answer needs that attribute: with only the default the same command prints `diff: unspecified`,
+which is the driver being built in and not being chosen.
+
 Neither of these fixes it instead: setting `core.autocrlf` per machine is the cause, not the fix; and an
 `.editorconfig` `end_of_line` entry tells an editor what to insert, and changes nothing about what git stores or
 checks out — a repository with only that still has a per-machine working tree.
+
+That is the whole truth about git, and it is only about git. **A second consumer reads `.editorconfig` and decides
+from it what the checked-out bytes should be** — for .NET, Roslyn reads `end_of_line` and never reads
+`.gitattributes`. So a repository can follow this section exactly and still have a toolchain that believes the
+opposite about the same file, and where warnings are errors the symptom is a build with findings in it and no
+defect anywhere. Where this section decides the endings, `.editorconfig` states the same decision; the .NET side
+of that pair, with its measurement, is dotnet.md §1.2.

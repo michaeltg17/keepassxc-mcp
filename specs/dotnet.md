@@ -15,6 +15,7 @@ project shares.
 ```
 repo/
   .gitattributes                 # line endings decided by the repo, not by the clone (git.md §1)
+  .editorconfig                  # every finding decided per rule id (§1.2); the endings the compiler expects
   Directory.Build.props          # shared compiler + analyzer settings, both projects
   Directory.Packages.props       # every package version, once
   global.json                    # SDK version pinned (rollForward: disable)
@@ -45,7 +46,7 @@ The compiler and analyzer stance for the whole tree, in one file, so no csproj c
 </Project>
 ```
 
-Two rules about it:
+Three rules about it:
 
 - **Each finding is decided per rule id in `.editorconfig`, never by category.** Microsoft and third-party
   analyzer packages use the same category names (`Design`, `Usage`, `Style`, `Naming`), so a category switch
@@ -56,6 +57,47 @@ Two rules about it:
   `dotnet build -c Release -t:Rebuild` on that same tree reports the real count: analyzers speak when a project
   compiles, and CI compiles from scratch. Any claim that a tree is warning-free, and any verification step that
   says `dotnet build`, must say `-t:Rebuild` (or `dotnet clean` first).
+- **`.editorconfig` states the repository's line-ending decision too** (git.md §1 is what decides it). The line it
+  does not change is git's: `end_of_line` has no effect on what git stores or checks out. The line it does change
+  is the compiler's, because Roslyn reads `end_of_line` and never reads `.gitattributes` — and following git.md §1
+  is what makes the two disagree: the checkout becomes LF while the compiler still assumes whatever the platform
+  was going to give it. The formatter compares a line break it finds inside a trailing comment's trivia against
+  the ending it believes the file uses, and reports the disagreement as `IDE0055` "fix formatting". One file, ten
+  lines: a statement with a trailing comment continued on the next line, and a comment that really is misaligned.
+  Built with the stance above, `dotnet build -c Release --no-incremental`, findings counted once per file and
+  line. In the table, **the severity line** is `dotnet_diagnostic.IDE0055.severity = warning` — that rule is quiet
+  in a build by default, so it was named explicitly to be seen, and a tree that carries the formatting options
+  `.editorconfig` usually carries may already have it on:
+
+  ```csharp
+  internal static class C
+  {
+      private static void M()
+      {
+          System.Threading.Thread.Sleep(1); // the wait itself is not cancelled:
+                                            // the window must be re-polled, not abandoned.
+          M(); // a call
+              // and a continuation that is not aligned at all
+      }
+  }
+  ```
+
+  | `.editorconfig` | the file on disk | `IDE0055` findings |
+  | --- | --- | --- |
+  | none | LF or CRLF | 0 |
+  | `end_of_line = lf`, no severity line | LF or CRLF | 0 — the rule never speaks |
+  | `end_of_line = lf` **and** the severity line | LF | 1 — `C.cs(8,13)`, the misaligned comment |
+  | the same | CRLF | 4 — `(5,79) (6,90) (7,23)` and `(8,61)` |
+  | the severity line, **no** `end_of_line` | LF | 4 — the same four |
+  | the same | CRLF | 1 — `C.cs(8,13)` again |
+
+  Two agreements, one finding; two disagreements, four; the code never changed between a row and the next. The
+  extra findings all point at trailing comments, because that is the only place the formatter compares a line
+  break inside trivia with an ending. Ten lines show it; a 120-file tree reported 20 findings at 10 sites, and 0
+  once both files stated LF. Neither half of the pair is optional: `end_of_line` without `.gitattributes` leaves
+  the working tree per machine (git.md §1), and `.gitattributes` without `end_of_line` leaves the compiler
+  guessing. What complying costs is one line in a file this section already requires; what not complying costs is
+  an exemption block for a formatting rule that was never broken.
 
 ### 1.3 `Directory.Packages.props` — required (central package management)
 
@@ -104,6 +146,22 @@ they stay public — this rule asks which surface is the contract, not that ever
 is not only a convention: **CA1515** ("types can be made internal") fires only in an application assembly, and a
 `Library` project reports nothing for it.
 
+Test-project exception, stated for the same reason: **a test project's classes are not a surface.** The question
+this rule asks is which surface is the contract, and for a test class the answer is "none of yours" — the runner
+that discovers it is not a caller crossing a process boundary. So its visibility is whatever the test framework
+requires, and xunit.v3 asks twice. A scratch project with three `[Fact]` methods — one each in two `public`
+classes and one in an `internal` one — builds with no analyzer configuration of any kind and is refused:
+
+```
+Shapes.cs(30,16): error xUnit1000: Test classes must be public.
+  Add or change the visibility modifier of the test class to public.
+```
+
+Silence that analyzer (`<NoWarn>xUnit1000</NoWarn>`) and the build passes while the run quietly discovers less:
+the same assembly reports `total: 2`. Only the class the runner discovers has to be public — helpers, fixtures and
+probes in the same project follow this rule and stay `internal`, and §3.1's "if a type cannot be made internal
+because a test needs it public, the test is wrong" still governs `src/`.
+
 A fact worth knowing before arguing about the visibility change, reproducible in a scratch project with
 `AnalysisMode=AllEnabledByDefault` and `Nullable=enable`: making a type `internal` also silences **CA1062** ("in
 externally visible method … validate parameter"), and `[assembly: InternalsVisibleTo("…")]` **does not bring
@@ -115,6 +173,9 @@ than being exempted.
 
 A test asserts through a surface a caller can reach (§2.1), in one narration dialect, with one assertion library.
 What these three rules buy is a test that can be reviewed while it is failing, not only while it is passing.
+Visibility follows §2.1 in `tests/` as it does in `src/`: every helper, fixture and probe is `internal`, and only
+the classes the runner discovers stay `public` — §2.1's test-project exception, and xUnit1000 is the thing that
+enforces it.
 
 ### 3.1 Tests are e2e: no mocks, no unit tests of internals, no `InternalsVisibleTo`
 
