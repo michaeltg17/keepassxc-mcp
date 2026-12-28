@@ -11,35 +11,23 @@ one, say why where the next reader will hit it — the list of those places is `
 What core.md §2 asks for: the rules in `specs/` this repo answers differently, and where each reason lives.
 Anything not listed here the repo follows as written, and the `Verify` block inside the rule is the check.
 
-- **`.editorconfig` has `end_of_line = lf`, which git.md §1 says changes nothing about git.** It is right, and
-  the line is here anyway, for the compiler: `.gitattributes` decides what a clone contains, and only
-  `end_of_line` tells Roslyn what the formatter should expect from it. With the attribute and without the
-  `.editorconfig` line, a fresh clone on Windows reported 20 `IDE0055` findings in a cold release build (the
-  ten sites #61 measured on the other half of the same mismatch); with both, the same build reports 0. Reason
-  and both measurements: the note above the `IDE0055` block in `.editorconfig`, and the trap paragraph under
-  `## Flow`. Do not delete either half and do not exempt the sites. The general case is pushed back upstream as
-  [michaeltg17/specs#3](https://github.com/michaeltg17/specs/issues/3), where the same mismatch is reproduced in
-  ten lines of C#.
 - **git.md's `*.sh text eol=lf` line is not in this repo's `.gitattributes`.** Under `* text=auto eol=lf` it is
   one of the per-extension repeats the same section calls noise; the hazard it was there for (a CRLF shebang
   inside a Linux container) is stated above the default instead, where a reader still meets it. That file says
   so, because a reader who does not know why a line was deleted puts it back.
-- **git.md §1 calls the built-in userdiff drivers "built into git and needing no configuration". True of the
-  driver, not of the selection** — measured on git 2.54: with only the default, `git check-attr diff -- Program.cs`
-  says `unspecified` and a hunk header names the enclosing type; the member-level header git.md describes needs
-  `*.cs text diff=csharp`. That line is in `.gitattributes` with the table, and the wording is pushed back
-  upstream as [michaeltg17/specs#1](https://github.com/michaeltg17/specs/issues/1), because that part needs no
-  knowledge of this repository to be right.
-- **dotnet.md §2.1 governs `src/`; in `tests/` visibility goes the other way.** A test class must stay
-  `public`, and this repo is not the one choosing: xunit.v3 makes the spec's answer a build error
-  (`error xUnit1000: Test classes must be public`), and with that analyzer silenced the runner discovers
-  nothing inside an internal class — measured in a scratch project on xunit.v3 4.0.4: three `[Fact]`s, one each
-  in two public classes and one in an internal one, and the run reports `total: 2`. The spec's rule asks which
-  surface is the contract, and a test class is not a surface anything outside the process calls, so this is
-  not a contradiction of it; the full reasoning (including why `InternalsVisibleTo` stays forbidden) is the
-  process-boundary paragraph under `## Flow` and SPEC.md's INV-K. Pushed back upstream as
-  [michaeltg17/specs#2](https://github.com/michaeltg17/specs/issues/2), because §2.1 never says what a test
-  project is, and that part needs no knowledge of this repository to be right.
+
+Three entries that used to be in this list are now in the spec itself, so they are no longer places this
+repo answers differently — each one closed upstream with its measurement and is now spec text:
+
+- naming the C# userdiff driver is what gets member-level hunk headers (git.md §1,
+  [michaeltg17/specs#1](https://github.com/michaeltg17/specs/issues/1));
+- the line-ending decision is stated in `.editorconfig` as well as `.gitattributes` (dotnet.md §1.2,
+  [#3](https://github.com/michaeltg17/specs/issues/3));
+- a test class stays `public` because the runner asks, everything else in `tests/` stays internal
+  (dotnet.md §2.1's test-project exception, [#2](https://github.com/michaeltg17/specs/issues/2)).
+
+Two of those three still have a paragraph under `## Flow` — the line-ending trap and the process-boundary
+paragraph — because an agent can undo them by "fixing" them, not because this repo disagrees with anything.
 
 ## Flow
 
@@ -98,8 +86,9 @@ Anything not listed here the repo follows as written, and the `Verify` block ins
   is the reason the tree now decides its own endings: with `.gitattributes` (`* text=auto eol=lf`) a fresh
   Windows clone is LF like every other checkout, and an LF tree in front of a Windows compiler reported
   those same 10 sites — 20 log lines — until `.editorconfig` said `end_of_line = lf`. With that line the
-  same build reports 0. Do not "fix" those sites and do not add an exemption for them; the answer is the
-  pair, and both halves are in the tree. One cost, so it is not a surprise: a working tree older than that
+  same build reports 0. Do not "fix" those sites and do not add an exemption for them; the answer is the pair,
+  and both halves are in the tree - `specs/dotnet.md` §1.2 now asks for that pair and carries the same
+  matrix in ten lines of C#. One cost, so it is not a surprise: a working tree older than that
   `.gitattributes` commit is still CRLF and hits the same 20 lines until it is re-checked out — the
   checkout asking to be converged, not a defect.
 - Merging a PR that bumps `<Version>` in `src/KeePassXC.MCP/KeePassXC.MCP.csproj`
@@ -141,9 +130,11 @@ Anything not listed here the repo follows as written, and the `Verify` block ins
   the invariant, not a style choice. The one analyzer that minds is MA0182 ("internal type is apparently never
   used"), exempt for `Tools/` in `.editorconfig` with that reason and the check it leans on; it still reports
   every other internal type, and it caught genuinely dead code the day this landed. (In `tests/` visibility
-  goes the other way: a test class stays `public`, because the runner discovers no other one — measured as
-  `Test run summary: Zero tests ran`. Its probes, fixtures and `Requires*Fact` attributes are internal like
-  everything else.)
+  goes the other way, and that is `specs/dotnet.md` §2.1's test-project exception rather than this repo's
+  choice: a test class stays `public`, because the runner discovers no other one — measured as
+  `Test run summary: Zero tests ran`, and the alternative is refused by the framework's own analyzer
+  (`error xUnit1000: Test classes must be public`). Its probes, fixtures and `Requires*Fact` attributes
+  are internal like everything else.)
   **`InternalsVisibleTo` is forbidden** — a test that needs it is testing an internal, and an internal carries
   no behaviour this program promises. So when a test reaches a production type today (building a queue file,
   parsing `keepassxc-cli --show`, reading a sidecar through `ProvenanceStore`), the test is rewritten to the

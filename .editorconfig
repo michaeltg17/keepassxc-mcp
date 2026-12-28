@@ -1,8 +1,9 @@
 root = true
 
 # The line endings this repository uses, stated where a tool can read them. `.gitattributes` decides what
-# the checkout contains (#94, specs/git.md §1); this line is the only way to tell the compiler the same
-# thing, and the IDE0055 note further down is what it costs to leave it untold.
+# the checkout contains (specs/git.md §1); this line is the only way to tell the compiler the same thing,
+# which is why specs/dotnet.md §1.2 asks for both halves (#94 is where this tree measured the cost), and the
+# IDE0055 note further down is what that cost looks like when one half is missing.
 [*]
 end_of_line = lf
 

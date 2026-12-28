@@ -12,9 +12,8 @@
 # scratch repo, editing a line inside a method: with only the default above, `git diff` labels the hunk
 # `@@ -11 +11 @@ internal sealed class Greeter`; with this line, `@@ -11 +11 @@ public string Greet()`. So
 # the C# driver is not selected by pathname on its own (`git check-attr diff -- Greeter.cs` reports
-# `unspecified` until the line exists), which is worth knowing because specs/git.md describes these drivers
-# as built in and needing no configuration — the driver is built in, the selection is not. Pushed back
-# upstream: https://github.com/michaeltg17/specs/issues/1
+# `unspecified` until the line exists). specs/git.md §1 states that now — the driver is built in, the
+# selection is not — from this measurement: https://github.com/michaeltg17/specs/issues/1
 *.cs text diff=csharp
 
 # The default covers the hazard this file used to carry its own line for: `install.sh` and
