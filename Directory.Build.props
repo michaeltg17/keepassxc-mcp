@@ -1,0 +1,51 @@
+<Project>
+
+  <!--
+    #57 (parent #51): the analyzer plumbing, in one place, for both projects.
+    This file says the analyzers RUN and that their findings are build warnings. What each finding is
+    worth — fix, or exempt with a reason — is decided per rule id in .editorconfig, never here and never
+    by category: Microsoft and Meziantou use the same category names (Design/Usage/Style/Naming), so a
+    category switch silences both rule sets at once and hides the difference.
+
+    Not here on purpose:
+      * Package versions — those are in Directory.Packages.props, one number per package (#94, adopting
+        specs/dotnet.md §1.3). This file used to say central package management was out of scope, and for
+        #51's chain it was; what changed the answer is a measurement from #93, written out where the numbers
+        live: the same analyzer was named in two csproj files, one was bumped, the other was not, and every
+        build stayed green.
+      * What a project is — its output type, assembly name, version, target framework. Those are the parts
+        that differ between the shipped program and the suite; everything below is what they share.
+  -->
+  <PropertyGroup>
+    <!-- The language stance, once (specs/dotnet.md §1.2). Both csproj files carried an identical
+          `Nullable=enable` / `ImplicitUsings=enable` pair, which is the same shape of defect as the two
+          analyzer versions in #93: a green build proves each project compiles with *a* nullable setting,
+          never that the two agree. The values are unchanged here; only where they live. -->
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <AnalysisLevel>latest</AnalysisLevel>
+    <AnalysisMode>AllEnabledByDefault</AnalysisMode>
+    <EnforceCodeAnalysisInBuild>true</EnforceCodeAnalysisInBuild>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+
+    <!-- #61: the gate this chain was built to reach. Measured on the commit that turns it on: a cold
+         release build of this tree (`dotnet build -c Release`, nothing reused from a previous build)
+         reports no warnings at all. The tree came down from
+         4,438 finding sites across 53 rules to 0 — 3,019 sites fixed in the code, the rest answered one
+         rule id at a time in .editorconfig, each with what was measured. From here a new finding stops
+         the build; the answer is always one of the two options that were used here — change the code, or
+         say by its id why this tree does not want the rule. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <!-- Both projects generate a documentation file. The test project says so again in its own file, and
+         why is recorded there (#61): a project-level csc warning about that property has been in every cold
+         build since #57, it carries no file:line, and the gate is what made it impossible to miss. That
+         same project silences CS1591 by compiler id — 125 sites of a test method with no XML comment, where
+         the documentation of a member is its name and its Given/When/Then narration. The shipped project
+         generates the file and reports no CS1591: its types carry the doc comments that state the
+         invariants, and an editor shows them. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+</Project>

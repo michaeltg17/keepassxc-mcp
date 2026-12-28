@@ -1,0 +1,34 @@
+
+namespace KeePassXC.MCP.Tests;
+
+/// <summary>SPEC.md open question 1, tested: entry UUIDs survive staging → merge. The
+/// provenance sidecar's corroborating UUID key relies on this.</summary>
+public class MergeUuidStabilityTests
+{
+    [RequiresPtyFact]
+    public async Task Promote_PreservesEntryUuid()
+    {
+        //Given a staged entry whose UUID is visible in the staging database, and a promotion request for
+        // it
+        using var h = await VaultHarness.CreateAsync();
+        await h.StageAsync("Inbox", "UuidCheck", "note body");
+        var stagingShow = TestCli.ParseShow(
+            (await h.Cli.ShowAsync(h.StagingPath, VaultHarness.StagingPassword, keyfilePath: null, "Inbox/UuidCheck")).StdOut);
+        stagingShow.Uuid.Should().NotBeEmpty();
+
+        await h.RecordPromotionRequestAsync();
+
+        //When the real promote flow runs end to end — a human at a real window saying y and
+        // typing the master password one key at a time
+        using var window = await PtyTerminal.StartAsync(h, "promote");
+        await window.OpenPromoteSessionAsync(approve: true);
+        window.WaitForExit(120_000).Should().BeTrue();
+
+        //Then: the merged entry in MAIN keeps the exact same UUID — SPEC.md open question 1 confirmed,
+        // and the provenance sidecar's corroborating UUID key survives promote
+        window.ExitCode.Should().Be(WindowExit.Merged);
+
+        var mainShow = TestCli.ParseShow(await h.ShowMainAsync("Inbox/UuidCheck"));
+        mainShow.Uuid.Should().Be(stagingShow.Uuid);
+    }
+}

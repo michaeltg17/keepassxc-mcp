@@ -1,0 +1,30 @@
+name: read-version
+description: >
+  The single place the version string is read. <Version> in the csproj stays the authority for
+  stable releases (bumping it is the human release decision, AGENTS.md), and everything that
+  carries a version — the release tag, the asset filenames, the build's -p:Version=, the beta
+  base — comes from this one step. The same grep used to exist three times (here, in
+  build-asset's Archive step, and in beta.yml) and each copy could break on its own; the
+  failure mode was silent: assets named keepassxc-mcp--win-x64.zip sitting next to a release
+  titled v0.4.1, with nothing linking the two. Here an unreadable version stops the run.
+outputs:
+  version:
+    description: >
+      The csproj <Version> value with no leading "v" — callers add the tag prefix
+      (v$version), beta appends -beta.N.
+    value: ${{ steps.read.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - name: Read <Version> from the csproj
+      id: read
+      shell: bash
+      run: |
+        # || true: a no-match grep would otherwise end the step on its own exit status
+        # (composite run steps get bash -e) and the useful line below would never print.
+        V=$(grep -oPm1 '(?<=<Version>)[^<]+' src/KeePassXC.MCP/KeePassXC.MCP.csproj || true)
+        if [ -z "$V" ]; then
+          echo "::error::no <Version> in src/KeePassXC.MCP/KeePassXC.MCP.csproj — refusing to tag or build a version with no name"
+          exit 1
+        fi
+        echo "version=$V" >> "$GITHUB_OUTPUT"

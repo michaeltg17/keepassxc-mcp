@@ -1,0 +1,49 @@
+<Project>
+
+  <!--
+    Every package version, once (specs/dotnet.md §1.3, adopted in #94). A csproj names a package and how it
+    is used; the number lives here. Same family as pinning the SDK in global.json: a bump is one edit in one
+    commit, and nothing else has to agree with it.
+
+    Directory.Build.props used to say this file was deliberately out of scope, and that was #51's honest
+    boundary for that chain. What changed the answer is not taste, it is something #93 measured while it was
+    still true: the same package id was written in two csproj files, one of them was bumped and the other was
+    not, and the build stayed green — a green build proves each project compiles with *an* analyzer, never
+    that the two agree. One place to be wrong is the fix for that, so the versions moved here and the
+    `Version=` attributes left the project files.
+
+    CentralPackageTransitivePinningEnabled is the other half of the template: it puts the transitive graph
+    under the same single source, which is also what keeps a vulnerability report about the graph a leg
+    really restored rather than about a guess.
+
+    One trap in writing this file, so the next edit does not lose it: an XML comment may not contain a double
+    hyphen. That happened here (a `dotnet list` invocation quoted with its flags), and the build did not
+    report a parse error - it reported NU1015, "the following PackageReference item(s) do not have a version
+    specified", because the file simply was not read. The symptom of a broken props file is that its contents
+    are absent.
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- the shipped binary -->
+    <PackageVersion Include="ModelContextProtocol" Version="2.5.0" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+    <PackageVersion Include="Spectre.Console" Version="0.57.2" />
+
+    <!-- an analyzer is a build-time dependency: the version lives here, PrivateAssets stays in the csproj.
+         Both projects reference it, which is the whole point — one number, held to the same rules (#57). -->
+    <PackageVersion Include="Meziantou.Analyzer" Version="3.0.363" />
+
+    <!-- the suite: the framework, the runner's host, the assertions, and the pseudo-terminal that carries
+         the keystroke contract (AGENTS.md: a pty is the only way to test what a window asks a human to
+         type) -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+    <PackageVersion Include="AwesomeAssertions" Version="9.6.0" />
+    <PackageVersion Include="Porta.Pty" Version="2.2.6" />
+  </ItemGroup>
+
+</Project>

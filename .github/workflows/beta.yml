@@ -39,6 +39,9 @@ concurrency:
   group: beta-${{ github.ref }}
   cancel-in-progress: false   # never kill a half-published release
 
+# No token scopes by default; each job asks for what it uses (#81).
+permissions: {}
+
 jobs:
   beta-meta:
     if: github.event_name == 'workflow_dispatch'
@@ -49,7 +52,9 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Refuse to beta an untested or failed commit
         env:
@@ -66,12 +71,18 @@ jobs:
             exit 1
           fi
 
+      # Same single read of the csproj the release path uses (read-version): the beta base and the
+      # stable version can never come from two different greps.
+      - name: Read version base from csproj
+        id: ver
+        uses: $/.github/actions/read-version
+
       - name: Reserve beta number (create the git tag before any build)
         id: meta
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE: ${{ steps.ver.outputs.version }}
         run: |
-          BASE=$(grep -oPm1 '(?<=<Version>)[^<]+' src/KeePassXCMcp/KeePassXCMcp.csproj)
           # Starting candidate from live tags (a prior run's reserved tag IS
           # listed, so a failed run's number is already out of the way). Names
           # burned by DELETED releases are invisible here but stay reserved —
@@ -108,12 +119,17 @@ jobs:
       matrix:
         rid: [win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, osx-arm64]
     runs-on: ubuntu-latest
+    # contents: read — the checkout (the build itself needs no GitHub access).
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # The shared build recipe (same action the release job uses) — the version
       # override is the only difference. It is EXACTLY the reserved tag's version.
-      - uses: ./.github/actions/build-asset
+      - uses: $/.github/actions/build-asset
         with:
           rid: ${{ matrix.rid }}
           version: ${{ needs.beta-meta.outputs.version }}
@@ -123,13 +139,16 @@ jobs:
     needs: [beta-meta, beta-assets]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write   # publishes the prerelease onto the tag beta-meta already reserved
     steps:
       # gh infers the repo from the git checkout — without this it fails with
-      # "failed to run git: not a git repository".
-      - uses: actions/checkout@v7
+      # "failed to run git: not a git repository". That needs the repository, not a
+      # credential: gh authenticates with GH_TOKEN below (#81).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: beta-asset-*
           merge-multiple: true

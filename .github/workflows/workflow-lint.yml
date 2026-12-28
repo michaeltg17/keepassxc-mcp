@@ -1,0 +1,65 @@
+name: Workflow lint
+
+# A static audit of .github/** itself, reported as code scanning — deliberately NOT a gate.
+#
+# Why this exists: about half of this repo's YAML is never executed by the gate. In ci.yml the
+# release-check, build-assets and publish jobs are `if: github.ref == 'refs/heads/main'`, so they
+# never run against a PR; beta.yml only runs on dispatch; macos.yml only on main and weekly. The
+# gate does catch the one failure mode it executes — a workflow file that does not parse produces
+# no check-runs at all, so the required checks never report and the PR cannot merge. What stays
+# invisible is the rest: a wrong `${{ }}` context, a `with:` input that no longer matches
+# .github/actions/build-asset/action.yml, a credential left on disk by checkout. Those are first
+# found by a run that ships binaries.
+#
+# Why not a required check: a lint opinion is not a merge blocker, and AGENTS.md's naming rule is
+# real — both the main ruleset and the beta gate match check-runs named `test*`, so a gate job
+# here would join a decision it has no business making. SARIF sidesteps that: findings land on the
+# diff as code scanning alerts, and the gate stays Windows + Linux with the same check-run names.
+on:
+  pull_request:
+    paths:
+      - '.github/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/**'
+  workflow_dispatch:
+
+# A newer push to the same ref supersedes an in-flight lint run; nothing here has state to
+# protect. (zizmor's own concurrency-limits audit asks for a group; every other workflow in this
+# repo has one for the same reason.)
+concurrency:
+  group: workflow-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+# Nothing in the ruleset requires this job, and it must never be able to hold a merge hostage —
+# same reasoning as the advisory macOS leg. Nothing is named `test…`, on purpose (AGENTS.md).
+permissions: {}
+
+jobs:
+  workflow-lint:
+    name: workflow-lint
+    runs-on: ubuntu-latest
+    # Without security-events: write the SARIF has nowhere to go and this file does nothing;
+    # the job would still be green. That is why the scope is asked for explicitly.
+    permissions:
+      contents: read          # the checkout
+      security-events: write  # posts the SARIF to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # zizmor, pinned like every other action here (#80). The action pins the zizmor build it
+      # uses internally, so `version: latest` is not a moving part of this job — that interior
+      # pinning is why zizmor's own unpinned-tools audit does not flag it.
+      #
+      # It audits the YAML plus the Dependabot config for the classes a runner never shows you:
+      # expressions expanded into shell (template-injection), permissions wider than the job needs,
+      # credentials checkout leaves on disk (artipacked), in-repo action references. Its findings
+      # go to code scanning under category `zizmor`, which is also how they get closed: a later
+      # upload without the finding closes the alert.
+      - name: Audit .github
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          inputs: .github

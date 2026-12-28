@@ -1,0 +1,115 @@
+name: notify
+
+# Alerting, not gating. Nothing in GitHub's own notification system can express this request:
+# Notification settings > Actions is account-wide and branch-blind ("only notify for failed
+# workflows" is as narrow as it gets), Watch > Custom event types has no CI entry, and the
+# notifications inbox has `reason:ci-activity` and `repo:` but no branch qualifier. So the
+# predicate lives in YAML - in the caller's `if:` for "is this a red worth telling a human
+# about", here for the message itself.
+#
+# WHY THIS FILE IS CALLED BY A RUN RATHER THAN WATCHING RUNS FROM OUTSIDE. It used to trigger on
+# `workflow_run` for two named workflows. zizmor - the linter workflow-lint.yml posts as code
+# scanning, never a gate - reported that trigger as an error under `dangerous-triggers`, and the
+# mechanism it describes is real even though nothing here runs the watched job's code: a
+# `workflow_run` job executes with the target repository's context while a run whose head commit
+# lives in someone else's fork can be what fired it, so every string this message prints (branch
+# name, workflow name, run URL, actor) is text a stranger chose. Measured with the same zizmor the
+# workflow pins (1.33.1, run against this tree):
+#
+#   change                                                     dangerous-triggers
+#   GitHub's own `check_create: true` on the trigger            still an error
+#   a head_repository.full_name == repository guard in the `if:`  still an error
+#   `workflow_call` instead of the trigger                      no findings
+#
+# The middle row is not a quirk: the audit's own docs say a repository check "is not effective on
+# `workflow_run`, since a `workflow_run` always runs in the context of the target repository". And
+# the first item on that page's remediation list is "Replace `workflow_run` triggers with
+# `workflow_call`", which is what this is. So the trigger is gone rather than excused.
+#
+# WHAT THAT BUYS: the message now describes the run that failed, from inside it - no run-id
+# indirection, no watch-list of workflow names, no dependence on a second workflow being scheduled
+# after the first one finished. The fork path is closed by construction: a job in the run can only
+# ever describe that run.
+#
+# WHAT IT COSTS, and it is paid in the callers: the watch-list used to be two names and knew
+# nothing about jobs. A called job needs `needs:`, and `needs:` IS the job list - so a job added to
+# ci.yml or macos.yml without being added there is a failure that stays unannounced. Both callers
+# say so at the job that pays it. The branch gate moved to the callers too, because "which runs are
+# worth a message" is a fact about the caller's triggers: ci.yml explains that expression, and
+# macos.yml restates it and says which case it is there for.
+#
+# WHO IS REPORTED, unchanged from the watcher: the CI gate, and the macOS advisory leg - the latter
+# asked for by the owner on 2026-12-26, with the reason and the no-issue/no-board-card rule kept
+# in macos.yml where they apply.
+#
+# A superseded run still stays silent, and now for a stronger reason than an `if:`: when a run is
+# cancelled, its remaining jobs never start, so there is no notify job to conclude anything. ci.yml
+# and macos.yml each already carry a per-ref `concurrency:` group, which covers this job the same
+# way it covers their others - the per-watched-run group this file used to keep has nothing left to
+# serialize.
+#
+# NOT REPORTED, deliberately, as before: `Beta` (on-demand pre-release tooling you start by hand)
+# and `Workflow lint` (a zizmor finding belongs on the diff as an annotation, not in a message).
+# The Monday `schedule:` in ci.yml IS reported, which is the point of that cron: a drift check that
+# goes red on main is exactly the signal worth being told about.
+#
+# No checkout, unchanged: this job reads only the run's own context. That is what makes it safe to
+# hand it the Telegram secrets - the code that failed never executes here, only its outcome.
+on:
+  workflow_call:
+    inputs:
+      # What the message calls the failing workflow. `github.workflow` is the FILE name ("ci.yml");
+      # the name a person actually reads is the `name:` at the top of that file, so each caller
+      # passes that instead. It is text the caller wrote, not text from an event payload, so it is
+      # safe to print verbatim.
+      label:
+        required: true
+        type: string
+    secrets:
+      TELEGRAM_BOT_TOKEN:
+        required: true
+      TELEGRAM_CHAT_ID:
+        required: true
+
+# No token permissions needed: the notifier installs its binary over anonymous HTTPS from a
+# public repository. Proven with this exact empty block in a scratch repo.
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # jtprogru/notiflow, pinned to the commit behind tag v2.0.2 (the tag object peeled:
+      # 28560153 -> 9064b97a). SHA-pinned so a re-pushed tag cannot change what runs; the
+      # binary version comes from the VERSION file in that same tree, not from "latest".
+      - uses: jtprogru/notiflow@9064b97a0dd7fec03ee304b1fd1742206bba3670 # v2.0.2
+        with:
+          bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # This job is reached only through a caller whose `if:` says failure(), so the status
+          # is a constant now. It is still passed as a value the tool checks, with notify_on
+          # repeating the gate inside the tool: a future edit to one caller's `if:` cannot make a
+          # green run message you.
+          status: failure
+          notify_on: failure
+          # Its own sha256 check proves the download was not corrupted in transit; cosign proves
+          # the archive is the one the project's release workflow built. The installer step above
+          # is what turns the second check on.
+          verify_signature: 'true'
+          # notiflow exits 0 when Telegram refuses the message, so the default failure mode of a
+          # notifier is silence: a bad token looks exactly like a quiet repo. fail_on_error turns
+          # that into a red *notify* job instead - visible, and never able to turn a green run
+          # red, because this job only exists in a run that is already red.
+          fail_on_error: 'true'
+          # `message` is sent verbatim: no placeholder substitution, no escaping. A branch name and
+          # an actor login are untrusted text, so plain text it is (parse_mode: none). Link
+          # previews are off by default in this action, so the run URL stays a link, not a card.
+          # `inputs.label` is the caller's own workflow name; the run's own number, attempt and
+          # actor come from its own context, which is the whole point of the shape change.
+          parse_mode: none
+          message: |-
+            ❌ ${{ github.repository }} · ${{ inputs.label }} failed on ${{ github.ref_name }}
+            run #${{ github.run_number }} attempt ${{ github.run_attempt }} · ${{ github.event_name }} · ${{ github.actor }}
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

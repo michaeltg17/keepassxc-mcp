@@ -1,0 +1,20 @@
+# Every `uses:` in this repo is pinned to a commit SHA with its version as a trailing comment (#80), so an
+# action release reaches this repo only when someone moves the SHA. Dependabot is what keeps those pins from
+# rotting: the `# vN` comment next to each SHA is the format it recognises and updates in step.
+#
+# Scope, stated so it is not over-read: github-actions only. The .NET SDK version is NOT auto-bumped here on
+# purpose - it is pinned exactly in global.json (AGENTS.md: one file, one commit), and ci/Dockerfile.test
+# takes its SDK version from a build arg read out of that same file, so there is no image tag in the
+# Dockerfile for a `docker` ecosystem entry to move. NuGet package bumps are left as they are today.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Dependabot's own default cooldown is 3 days; 7 is what zizmor's dependabot-cooldown audit
+    # asks for and what this repo wants: a new action release is usually fine, and the run that
+    # finds out it is not is the release run (AGENTS.md: the release jobs only ever run on main).
+    # A week lets someone else be the first to hit it.
+    cooldown:
+      default-days: 7
