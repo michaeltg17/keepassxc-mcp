@@ -12,11 +12,14 @@ name: macOS (advisory)
 # The job is deliberately NOT named `test…`: the beta workflow refuses a commit whose
 # `test*` check-runs are not all green, and this run must not join that decision.
 #
-# This file only runs the tests, and nothing automatic reports a failure here. There used to be
-# a second workflow (macos-report.yml) watching this run's conclusion and filing an issue and a
-# board card; it was dropped (d76b9ca) because what it kept filing was the hosted macOS runner
-# being unavailable — noise about the runner, not about the code. A red run reaches the owner by
-# Actions e-mail, and a human decides. Do not add a reporter back unless the owner asks (AGENTS.md).
+# This file only runs the tests. What reports a red run here is one Telegram message, from the
+# `notify` job at the bottom of this file — that path was asked for by the owner on 2026-12-26, and
+# it is the only automatic reporting this file has. There used to be a second workflow
+# (macos-report.yml) watching this run's conclusion and filing an issue and a board card; it was
+# dropped (d76b9ca) because what it kept filing was the hosted macOS runner being unavailable —
+# noise about the runner, not about the code. A message is a different thing from a card: it tells a
+# human and lets them decide, which is exactly what the dropped reporter stopped doing. Do not add an
+# issue/board reporter back unless the owner asks (AGENTS.md).
 on:
   push:
     branches: [main]
@@ -39,8 +42,9 @@ jobs:
   macos-tests:
     name: macos-tests
     runs-on: macos-latest
-    # The suite itself takes minutes; this ceiling only catches a runner that wedges —
-    # which is a conclusion the report workflow still hears about.
+    # The suite itself takes minutes; this ceiling only catches a runner that wedges, so it stops
+    # at the job timeout instead of sitting until GitHub's. Announcing a red leg is the notify
+    # job at the bottom of this file's business, not this step's.
     timeout-minutes: 40
 
     steps:
@@ -64,3 +68,30 @@ jobs:
       # provider, the probe skips them honestly and says why (never OS-guessed).
       - name: Test
         run: dotnet test -c Release --no-build
+
+  # One Telegram message when this advisory leg goes red. The owner asked for that path on
+  # 2026-12-26; it is the only reporting this file does, and it stays a message rather than an
+  # issue or a board card (see the note at the top of this file, and AGENTS.md).
+  #
+  # `needs:` is this file's job list — one entry today. A second job added above has to appear
+  # here too or its failure goes unannounced (notify.yml explains what that price is for).
+  #
+  # Same name for this job as in ci.yml, never `test…`, for the reason stated at the top of this
+  # file: both the main ruleset and the beta gate match `test*` check-runs.
+  #
+  # The branch gate is the same predicate as ci.yml's, restated here rather than shared: which runs
+  # are worth a message is a fact about the caller's triggers, and a called workflow cannot decide
+  # it. `push` here is main-only and `schedule` always runs on the default branch, so the case that
+  # still needs excluding is `workflow_dispatch` from a side branch — a macOS run started by hand off
+  # main is a question about that branch, not a signal about the release line.
+  notify:
+    needs: macos-tests
+    if: >-
+      failure() &&
+      (github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch)
+    uses: $/.github/workflows/notify.yml
+    with:
+      label: macOS (advisory)
+    secrets:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
