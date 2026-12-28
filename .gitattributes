@@ -16,11 +16,14 @@
 # selection is not — from this measurement: https://github.com/michaeltg17/specs/issues/1
 *.cs text diff=csharp
 
-# The default covers the hazard this file used to carry its own line for: `install.sh` and
-# `ci/test-in-container.sh` leave this repository inside a Linux container, where a CRLF shebang fails to
-# exec with an error that never mentions line endings. Under `eol=lf` that `*.sh` pin became a no-op, and
-# git.md asks for only the lines that change the default — so the line is gone and this comment is what
-# keeps the reason.
+# The default is what covers the hazard this file once carried its own line for. Two scripts here are
+# exec'd by path — `ci/test-in-container.sh` is `COPY`ed into the test image and is its ENTRYPOINT, and
+# `./install.sh` is a documented way to run the installer — and a CRLF shebang makes `execve` answer
+# "not found", with an error that never mentions line endings. (`curl … | bash` does not mind: to a shell
+# that reads the file, the shebang is a comment.) `eol=lf` gives this checkout LF endings on Windows too,
+# so a `*.sh` pin changes nothing here; what it would add is forced text for a script containing a NUL,
+# and neither script has one. specs/git.md §1 says that now, from this measurement:
+# https://github.com/michaeltg17/specs/issues/4 — the line is gone and this comment keeps the reason.
 
 # Deliberately not pinned, with the reason so the next reader does not "fix" it:
 #   *.slnx — git.md pins `.sln` because Visual Studio rewrites that format with fixed endings. Nothing

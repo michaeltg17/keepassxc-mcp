@@ -9,24 +9,25 @@ one, say why where the next reader will hit it — the list of those places is `
 ## Spec exceptions
 
 What core.md §2 asks for: the rules in `specs/` this repo answers differently, and where each reason lives.
-Anything not listed here the repo follows as written, and the `Verify` block inside the rule is the check.
+**There are none.** Anything not listed here the repo follows as written, and the `Verify` block inside the
+rule is the check.
 
-- **git.md's `*.sh text eol=lf` line is not in this repo's `.gitattributes`.** Under `* text=auto eol=lf` it is
-  one of the per-extension repeats the same section calls noise; the hazard it was there for (a CRLF shebang
-  inside a Linux container) is stated above the default instead, where a reader still meets it. That file says
-  so, because a reader who does not know why a line was deleted puts it back.
-
-Three entries that used to be in this list are now in the spec itself, so they are no longer places this
-repo answers differently — each one closed upstream with its measurement and is now spec text:
+Four places were in that list, and each one turned out to be a rule that was too wide rather than a rule this
+repo declines — so it went upstream with the measurement that came from this tree and is now spec text:
 
 - naming the C# userdiff driver is what gets member-level hunk headers (git.md §1,
   [michaeltg17/specs#1](https://github.com/michaeltg17/specs/issues/1));
 - the line-ending decision is stated in `.editorconfig` as well as `.gitattributes` (dotnet.md §1.2,
   [#3](https://github.com/michaeltg17/specs/issues/3));
 - a test class stays `public` because the runner asks, everything else in `tests/` stays internal
-  (dotnet.md §2.1's test-project exception, [#2](https://github.com/michaeltg17/specs/issues/2)).
+  (dotnet.md §2.1's test-project exception, [#2](https://github.com/michaeltg17/specs/issues/2));
+- `*.sh text eol=lf` is not in this repo's `.gitattributes`, and git.md §1 now says why that is fine: under
+  `* text=auto eol=lf` that line answers only forced text (a script with a NUL in it) or a default that gives
+  some other ending, while the CRLF-shebang hazard it was written for is the default's job
+  ([#4](https://github.com/michaeltg17/specs/issues/4)). The hazard itself stays stated above the default in
+  that file, because this is the repository that owns `install.sh` and `ci/test-in-container.sh`.
 
-Two of those three still have a paragraph under `## Flow` — the line-ending trap and the process-boundary
+Two of those four still have a paragraph under `## Flow` — the line-ending trap and the process-boundary
 paragraph — because an agent can undo them by "fixing" them, not because this repo disagrees with anything.
 
 ## Flow
