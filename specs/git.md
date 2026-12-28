@@ -21,7 +21,7 @@ warning: in the working copy of 'notes.md', LF will be replaced by CRLF the next
 
 ```sh
 git init probe && cd probe
-printf '* text=auto eol=lf\n*.sh text eol=lf\n*.sln text eol=crlf\n' > .gitattributes
+printf '* text=auto eol=lf\n*.sln text eol=crlf\n' > .gitattributes
 printf 'a\r\nb\r\n'        > notes.md          # written with CRLF on purpose
 printf 'a\r\nb\r\n'        > build.sh
 printf 'a\r\nb\r\n'        > App.sln
@@ -38,6 +38,24 @@ git describing what it is about to do: they appear in a repository with no `.git
 are the symptom, while here they are the file working. Note that only files actually re-created follow the
 attribute — a file still sitting on disk keeps whatever it had until it is next checked out or edited.
 
+One extension this probe deliberately leaves alone is `.sh`. A line like `*.sh text eol=lf` under that default
+changes nothing for a file git detects as text — measured, the same `i/lf`, the same zero CR bytes, and the only
+difference is the `attr/` column, where `text=auto` becomes `text`. What forcing text buys is the case detection
+gets wrong. In the same probe:
+
+```sh
+printf '#!/bin/sh\0echo a\r\nb\r\n' > weird.sh   # a NUL anywhere: git's sniffing calls this binary
+git add -A && rm weird.sh && git checkout -- weird.sh
+git ls-files --eol weird.sh                      # i/-text, attr/text=auto eol=lf
+tr -dc '\r' < weird.sh | wc -c                   # 2 — the CRLF was stored and came back, shebang included
+```
+
+Write `*.sh text eol=lf` into `.gitattributes` and run those three lines again: they answer `attr/text eol=lf`
+and **0** — measured both ways, with the attribute present before the `git add` and with it added afterwards and
+the file re-added, which re-hashes it under the new attribute and stores it normalized. The `i/-text` label does
+not change — the NUL is still in the blob — but the ending was normalized on the way in. That is the one thing a
+repeated ending answers that the default does not, apart from surviving a later change of the default itself.
+
 ### Writing one
 
 Start with the default and nothing else:
@@ -47,12 +65,16 @@ Start with the default and nothing else:
 ```
 
 Then add a line **only for a format in this repository that needs it**, and put the hazard in the comment above
-it. The comment is the part that makes the line maintainable: a reader who does not know why `*.sh` is pinned
+it. The comment is the part that makes the line maintainable: a reader who does not know why `.sln` is pinned
 will delete it. Hazards that recur:
 
-- **A shell script that leaves this repository.** A CRLF shebang inside a Linux container or on another machine
-  fails to exec with an error that never mentions line endings. The `.sh` may be fine here and broken where it
-  lands, which is exactly why the pin belongs in the repository that owns the script.
+- **A script that gets executed somewhere else.** A CRLF shebang makes the interpreter `/bin/sh\r`, and `execve`
+  answers "not found" with an error that never mentions line endings. Measured in a Linux container: exec by path
+  exits 127, while the same CRLF file handed to a shell as an argument (`sh build.sh`) or on stdin
+  (`curl … | bash`) runs, because to a reader of the file the shebang is a comment line. So the hazard is being
+  **executed**, not crossing a machine boundary — and an `eol=lf` default already covers it for a script that is
+  text. What a `*.sh` line adds is the forced-text case above, or a repository whose default gives some other
+  ending; the comment above the line names which of those it is.
 - **A format whose tool rewrites it with fixed endings.** `.sln` is the standing case: Visual Studio writes it
   with CRLF, so pinning it stops a whole-file churn diff. `.cmd`/`.bat` are read by a shell that wants CRLF.
 - **A binary format that is committed here.** Declare it `binary` so no merge driver tries to resolve it and
@@ -62,9 +84,10 @@ Not needed, and usually harmful:
 
 - Pinning `.csproj`/`.vbproj` "because Visual Studio": an SDK-style project file is rewritten by whichever CLI
   touched it last, on whichever OS that ran on. A pin there trades one flip for another.
-- Repeating the default per extension. Under `* text=auto eol=lf`, lines like `*.cs text eol=lf` are **no-ops**;
-  they read as documentation and behave as noise, and they hide the lines that do something. Keep only lines that
-  change the default or name a hazard.
+- Repeating the default per extension. Under `* text=auto eol=lf`, lines like `*.cs text eol=lf` and
+  `*.sh text eol=lf` are **no-ops** for anything git detects as text; they read as documentation and behave as
+  noise, and they hide the lines that do something. Keep only lines that change the default or name a hazard this
+  repository has — the forced-text case above is the one thing a repeated ending does answer.
 - A catalogue of binary formats the repository does not contain. It looks thorough and is unenforceable; add the
   entry when the format appears.
 
